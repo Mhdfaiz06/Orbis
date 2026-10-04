@@ -1,0 +1,1 @@
+"""OpenStreetMap data source integration."""
