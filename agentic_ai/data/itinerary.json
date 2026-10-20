@@ -1,0 +1,43 @@
+{
+  "trip_id": "TRIP001",
+  "date": "2026-09-21",
+  "destination": "Munnar",
+  "activities": [
+    {
+      "id": "A1",
+      "name": "Munnar Tea Museum",
+      "location": "Munnar",
+      "start_time": "09:00",
+      "end_time": "10:30",
+      "duration_minutes": 90,
+      "type": "sightseeing"
+    },
+    {
+      "id": "A2",
+      "name": "Mattupetty Dam",
+      "location": "Munnar",
+      "start_time": "11:00",
+      "end_time": "12:30",
+      "duration_minutes": 90,
+      "type": "outdoor"
+    },
+    {
+      "id": "A3",
+      "name": "Lunch",
+      "location": "Munnar",
+      "start_time": "13:00",
+      "end_time": "14:00",
+      "duration_minutes": 60,
+      "type": "food"
+    },
+    {
+      "id": "A4",
+      "name": "Eravikulam National Park",
+      "location": "Eravikulam National Park",
+      "start_time": "14:30",
+      "end_time": "17:00",
+      "duration_minutes": 150,
+      "type": "outdoor"
+    }
+  ]
+}
