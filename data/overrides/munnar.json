@@ -1,0 +1,70 @@
+{
+  "region": "munnar",
+  "note": "Curated facts merged at load time (backend/app/services/poi_repository.py). Every value below is an ESTIMATE from general knowledge, not checked against an official source. Verify each place (official site / signboard / recent visitor info) before the demo and replace 'source' with the URL when confirmed. closed_weekdays: 0=Mon ... 6=Sun.",
+  "places": [
+    {
+      "match": ["Eravikulam National Park", "Eravikulam", "Rajamala"],
+      "opening_windows": [["07:30", "16:00"]],
+      "entry_cost": 200,
+      "visit_duration_minutes": 150,
+      "source": "estimate"
+    },
+    {
+      "match": ["Tea Museum", "KDHP Tea Museum", "Tata Tea Museum", "Munnar Tea Museum"],
+      "opening_windows": [["09:00", "17:00"]],
+      "closed_weekdays": [0],
+      "visit_duration_minutes": 75,
+      "indoor": true,
+      "outdoor": false,
+      "source": "estimate"
+    },
+    {
+      "match": ["Mattupetty Dam", "Mattupetty"],
+      "opening_windows": [["09:00", "17:00"]],
+      "visit_duration_minutes": 60,
+      "source": "estimate"
+    },
+    {
+      "match": ["Top Station"],
+      "opening_windows": [["06:00", "18:00"]],
+      "visit_duration_minutes": 90,
+      "source": "estimate"
+    },
+    {
+      "match": ["Echo Point"],
+      "opening_windows": [["08:00", "18:00"]],
+      "visit_duration_minutes": 45,
+      "source": "estimate"
+    },
+    {
+      "match": ["Kundala Lake", "Kundala Dam"],
+      "opening_windows": [["09:00", "17:30"]],
+      "visit_duration_minutes": 60,
+      "source": "estimate"
+    },
+    {
+      "match": ["Attukad Waterfalls", "Attukal Waterfalls"],
+      "opening_windows": [["07:00", "17:00"]],
+      "visit_duration_minutes": 60,
+      "source": "estimate"
+    },
+    {
+      "match": ["Lockhart Gap View Point", "Lockhart Gap"],
+      "opening_windows": [["06:00", "18:00"]],
+      "visit_duration_minutes": 30,
+      "source": "estimate"
+    },
+    {
+      "match": ["Blossom Park", "Blossom Hydel Park"],
+      "opening_windows": [["09:00", "18:00"]],
+      "visit_duration_minutes": 60,
+      "source": "estimate"
+    },
+    {
+      "match": ["Rose Garden", "Munnar Rose Garden"],
+      "opening_windows": [["08:00", "18:00"]],
+      "visit_duration_minutes": 45,
+      "source": "estimate"
+    }
+  ]
+}

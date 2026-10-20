@@ -17,9 +17,10 @@ Core principle — **the LLM never invents places or numbers**:
 ## Pipeline & modules (status as of 2026-10-20)
 | # | Module | Location | Status |
 |---|--------|----------|--------|
-| 1 | Data fetch engine | `fetch_engine/` | **Implemented on branch `feature/fetch-engine`** (offline-tested; live APIs/DB untested) |
-| 2 | LLM recommender (Gemini) | `Trip planner llm/` (rename pending) | Working FastAPI (`/recommend`, `/recommend-demo`), tests present; needs requirements/.env.example |
-| 3 | Scheduler (TOPTW, ALNS) | `backend/app/scheduling/` | Algorithms done, 92 tests (need `pytest`); **no HTTP API yet** |
+| 1 | Data fetch engine | `fetch_engine/` | Merged to `main` (PR #3), offline-tested; live run failed 2026-10-20 (Overpass 502/timeouts), DB untested |
+| 2 | LLM recommender (Gemini) | `recommender/` | Package; `RECOMMENDER_MODE` = `live` or `canned`, validator on both; FastAPI `/recommend`, `/health`. Live Gemini call not yet run |
+| 3 | Scheduler (TOPTW, ALNS) | `backend/app/scheduling/` | Algorithms done |
+| 3b | Backend API + adapter + traces | `backend/app/{api,schemas,services}/`, `observability.py` | `/api/plan`, `/api/replan`, `/api/simulate/rain`, `/api/pois`, `/api/weather`, `/api/traces`, `WS /ws/traces`; offline demo `scripts/demo_backend.sh` works (canned + mock) |
 | 4 | Agentic monitor (n8n+LangGraph) | not in repo | **Not started in repo** (only a dummy-replanner prototype exists outside) |
 | 5 | Mobile app (Flutter) | not in repo | **Not started** |
 | 6 | Observability dashboard (React) | not in repo | **Not started** |
@@ -27,9 +28,12 @@ Core principle — **the LLM never invents places or numbers**:
 ## Repo layout
 ```
 fetch_engine/      sources/ (osm, wikidata, google), dedup.py, enrichment/, export.py, db.py, schema.sql, pipeline.py (CLI)
-Trip planner llm/  FastAPI recommender: main, models, prompt, recommendation, scoring, weather_scoring, validator, data/
-backend/app/       main.py (hello-world FastAPI), scheduling/ (models, travel, constraints, scoring, phase1, phase2, scheduler)
-tests/             scheduler tests + test_fetch_engine.py
+recommender/       service (mode switch), canned, recommendation (Gemini), prompt, scoring, weather_scoring, validator, main (FastAPI), data/
+backend/app/       main.py, config.py, observability.py, api/routes.py, schemas/, services/ (poi_repository, pipeline=adapter,
+                   planner, itinerary_store, weather), scheduling/ (models, travel, constraints, scoring, phase1, phase2, scheduler)
+data/overrides/    curated per-region facts (munnar.json — estimates)
+scripts/           demo_backend.sh, show_itinerary.py
+tests/             scheduler tests, test_fetch_engine.py, recommender/, backend/, fixtures/
 docs/              PROJECT, ARCHITECTURE, PHASES, TASKS, DEMO_PLAN, API_CONTRACTS, MONITORING, KNOWN_ISSUES
 ```
 
@@ -39,9 +43,10 @@ pip install -r requirements.txt            # UTF-8 now; includes requests, psyco
 cp .env.example .env                       # fill GEMINI_API_KEY (+ DATABASE_URL, GOOGLE_PLACES_API_KEY optional)
 python -m fetch_engine.pipeline --region munnar --llm --out data/munnar_pois.json
 python -m unittest tests.test_fetch_engine -v      # fetch engine, offline
-pytest tests/                                      # scheduler + fetch engine (needs pytest)
-uvicorn backend.app.main:app --reload              # backend (scheduler API to be added)
-cd "Trip planner llm" && uvicorn main:app --reload # recommender (needs GEMINI_API_KEY)
+pytest -q                                          # everything, offline (225 tests)
+bash scripts/demo_backend.sh                       # offline demo: plan -> simulate rain -> replan -> traces
+RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --reload   # backend API (:8000/docs)
+uvicorn recommender.main:app --port 8001           # standalone recommender (live mode needs GEMINI_API_KEY)
 ```
 
 ## Hard rules

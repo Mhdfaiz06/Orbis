@@ -17,9 +17,11 @@ It connects:
     - Dynamic Adaptive Replanning (handling disruptions like weather, closures, delays)
 """
 
+from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
-from typing import Optional, Sequence
+from typing import Callable, ContextManager, Iterator, Optional, Sequence
 
 from .models import (
     Disruption,
@@ -64,6 +66,29 @@ from .phase2.local_search import (
 )
 
 
+# Optional observer: called with a stage name, returns a context
+# manager that may yield a dict for a short output summary.
+# The scheduler never depends on the observability layer.
+StageHook = Callable[[str], ContextManager[Optional[dict]]]
+
+
+@contextmanager
+def _stage(hook: Optional[StageHook], name: str) -> Iterator[dict]:
+    if hook is None:
+        yield {}
+        return
+
+    with hook(name) as info:
+        yield info if info is not None else {}
+
+
+def _route_counts(itinerary: Itinerary) -> dict:
+    return {
+        str(day): len(route.visits)
+        for day, route in itinerary.daily_routes.items()
+    }
+
+
 def schedule_trip(
     pois: Sequence[POI],
     request: TripRequest,
@@ -74,6 +99,7 @@ def schedule_trip(
     local_search_config: Optional[LocalSearchConfig] = None,
     run_optimization: bool = True,
     run_local_refinement: bool = True,
+    stage_hook: Optional[StageHook] = None,
 ) -> SchedulingResult:
     """
     Generate an optimized, feasible multi-day travel itinerary.
@@ -103,106 +129,112 @@ def schedule_trip(
         )
 
     # 2. Phase 1: Initial Solution
-    itinerary = build_initial_itinerary(
-        pois=poi_list,
-        request=request,
-        travel_matrix=travel_matrix,
-        weights=weights,
-        config=scoring_config,
-    )
+    with _stage(stage_hook, "schedule.phase1") as info:
+        itinerary = build_initial_itinerary(
+            pois=poi_list,
+            request=request,
+            travel_matrix=travel_matrix,
+            weights=weights,
+            config=scoring_config,
+        )
+        info["visits_per_day"] = _route_counts(itinerary)
 
     warnings: list[str] = []
 
     # 3. Phase 2: ALNS Optimization per Day
-    if run_optimization:
-        for day, route in list(itinerary.daily_routes.items()):
-            if not route.visits:
-                continue
+    with _stage(stage_hook, "schedule.alns") as info:
+        if run_optimization:
+            for day, route in list(itinerary.daily_routes.items()):
+                if not route.visits:
+                    continue
 
-            day_request = TripRequest(
-                destination=request.destination,
-                start_date=request.start_date + timedelta(days=day - 1),
-                number_of_days=1,
-                budget=request.budget,
-                currency=request.currency,
-                daily_start_time=request.daily_start_time,
-                daily_end_time=request.daily_end_time,
-                travel_mode=request.travel_mode,
-                interests=list(request.interests),
-                preferred_categories=list(request.preferred_categories),
-                must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
-                start_location_id=request.start_location_id,
-                end_location_id=request.end_location_id,
-                return_to_start=request.return_to_start,
-                group_size=request.group_size,
-                accessibility_required=request.accessibility_required,
-                weather_condition=request.weather_condition,
-            )
+                day_request = TripRequest(
+                    destination=request.destination,
+                    start_date=request.start_date + timedelta(days=day - 1),
+                    number_of_days=1,
+                    budget=request.budget,
+                    currency=request.currency,
+                    daily_start_time=request.daily_start_time,
+                    daily_end_time=request.daily_end_time,
+                    travel_mode=request.travel_mode,
+                    interests=list(request.interests),
+                    preferred_categories=list(request.preferred_categories),
+                    must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
+                    start_location_id=request.start_location_id,
+                    end_location_id=request.end_location_id,
+                    return_to_start=request.return_to_start,
+                    group_size=request.group_size,
+                    accessibility_required=request.accessibility_required,
+                    weather_condition=request.weather_condition,
+                )
 
-            # Available candidate pool for this day (all POIs not scheduled on other days)
-            other_days_poi_ids = {
-                visit.poi.id
-                for d, r in itinerary.daily_routes.items()
-                if d != day
-                for visit in r.visits
-            }
-            day_candidates = [
-                p for p in poi_list
-                if p.id not in other_days_poi_ids
-            ]
+                # Available candidate pool for this day (all POIs not scheduled on other days)
+                other_days_poi_ids = {
+                    visit.poi.id
+                    for d, r in itinerary.daily_routes.items()
+                    if d != day
+                    for visit in r.visits
+                }
+                day_candidates = [
+                    p for p in poi_list
+                    if p.id not in other_days_poi_ids
+                ]
 
-            alns_res = run_alns(
-                route=route,
-                candidates=day_candidates,
-                request=day_request,
-                travel_matrix=travel_matrix,
-                weights=weights,
-                scoring_config=scoring_config,
-                config=alns_config,
-            )
+                alns_res = run_alns(
+                    route=route,
+                    candidates=day_candidates,
+                    request=day_request,
+                    travel_matrix=travel_matrix,
+                    weights=weights,
+                    scoring_config=scoring_config,
+                    config=alns_config,
+                )
 
-            if alns_res.feasible:
-                itinerary.daily_routes[day] = alns_res.best_route
-            else:
-                warnings.append(f"Day {day} ALNS yielded an infeasible route; retaining Phase 1 solution.")
+                if alns_res.feasible:
+                    itinerary.daily_routes[day] = alns_res.best_route
+                else:
+                    warnings.append(f"Day {day} ALNS yielded an infeasible route; retaining Phase 1 solution.")
+        info["visits_per_day"] = _route_counts(itinerary)
 
     # 4. Phase 3: Local Search Refinement per Day
-    if run_local_refinement:
-        for day, route in list(itinerary.daily_routes.items()):
-            if len(route.visits) < 2:
-                continue
+    with _stage(stage_hook, "schedule.local_search") as info:
+        if run_local_refinement:
+            for day, route in list(itinerary.daily_routes.items()):
+                if len(route.visits) < 2:
+                    continue
 
-            day_request = TripRequest(
-                destination=request.destination,
-                start_date=request.start_date + timedelta(days=day - 1),
-                number_of_days=1,
-                budget=request.budget,
-                currency=request.currency,
-                daily_start_time=request.daily_start_time,
-                daily_end_time=request.daily_end_time,
-                travel_mode=request.travel_mode,
-                interests=list(request.interests),
-                preferred_categories=list(request.preferred_categories),
-                must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
-                start_location_id=request.start_location_id,
-                end_location_id=request.end_location_id,
-                return_to_start=request.return_to_start,
-                group_size=request.group_size,
-                accessibility_required=request.accessibility_required,
-                weather_condition=request.weather_condition,
-            )
+                day_request = TripRequest(
+                    destination=request.destination,
+                    start_date=request.start_date + timedelta(days=day - 1),
+                    number_of_days=1,
+                    budget=request.budget,
+                    currency=request.currency,
+                    daily_start_time=request.daily_start_time,
+                    daily_end_time=request.daily_end_time,
+                    travel_mode=request.travel_mode,
+                    interests=list(request.interests),
+                    preferred_categories=list(request.preferred_categories),
+                    must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
+                    start_location_id=request.start_location_id,
+                    end_location_id=request.end_location_id,
+                    return_to_start=request.return_to_start,
+                    group_size=request.group_size,
+                    accessibility_required=request.accessibility_required,
+                    weather_condition=request.weather_condition,
+                )
 
-            ls_res = local_search(
-                route=route,
-                request=day_request,
-                travel_matrix=travel_matrix,
-                weights=weights,
-                scoring_config=scoring_config,
-                config=local_search_config,
-            )
+                ls_res = local_search(
+                    route=route,
+                    request=day_request,
+                    travel_matrix=travel_matrix,
+                    weights=weights,
+                    scoring_config=scoring_config,
+                    config=local_search_config,
+                )
 
-            if ls_res.feasible:
-                itinerary.daily_routes[day] = ls_res.best_route
+                if ls_res.feasible:
+                    itinerary.daily_routes[day] = ls_res.best_route
+        info["visits_per_day"] = _route_counts(itinerary)
 
     # 5. Itinerary Totals & Validation
     itinerary.total_cost = sum(r.total_cost for r in itinerary.daily_routes.values())
@@ -231,6 +263,8 @@ def replan_trip(
     weights: Optional[ScoringWeights] = None,
     scoring_config: Optional[ScoringConfig] = None,
     alns_config: Optional[ALNSConfig] = None,
+    destroy_config: Optional[DestroyConfig] = None,
+    stage_hook: Optional[StageHook] = None,
 ) -> SchedulingResult:
     """
     Intelligently replan an itinerary when a real-world disruption occurs.
@@ -260,11 +294,19 @@ def replan_trip(
 
     route = itinerary.get_route(day_number)
 
+    # Repair against the replanned day's own date, not the trip start.
+    day_req = replace(
+        req,
+        start_date=req.start_date + timedelta(days=day_number - 1),
+        number_of_days=1,
+    )
+
     # Destroy affected chunk
     destroy_res = destroy_affected_chunk(
         route=route,
         disruption=disruption,
-        request=req,
+        request=day_req,
+        config=destroy_config,
     )
 
     destroyed_route = destroy_res.route
@@ -272,22 +314,25 @@ def replan_trip(
     # Re-insert or replace candidates
     candidates = [p for p in poi_list if not destroyed_route.contains(p.id)]
 
-    # Use ALNS on the destroyed route for targeted repair
-    alns_res = run_alns(
-        route=destroyed_route,
-        candidates=candidates,
-        request=req,
-        travel_matrix=travel_matrix,
-        weights=weights,
-        scoring_config=scoring_config,
-        config=alns_config,
-        previous_route=route,
-    )
+    with _stage(stage_hook, "replan.alns") as info:
+        # Use ALNS on the destroyed route for targeted repair
+        alns_res = run_alns(
+            route=destroyed_route,
+            candidates=candidates,
+            request=day_req,
+            travel_matrix=travel_matrix,
+            weights=weights,
+            scoring_config=scoring_config,
+            config=alns_config,
+            previous_route=route,
+        )
 
-    if alns_res.feasible:
-        itinerary.daily_routes[day_number] = alns_res.best_route
-    else:
-        itinerary.daily_routes[day_number] = destroyed_route
+        if alns_res.feasible:
+            itinerary.daily_routes[day_number] = alns_res.best_route
+        else:
+            itinerary.daily_routes[day_number] = destroyed_route
+        info["removed_poi_ids"] = list(destroy_res.removed_poi_ids)
+        info["visits"] = len(itinerary.daily_routes[day_number].visits)
 
     # Recalculate totals
     itinerary.total_cost = sum(r.total_cost for r in itinerary.daily_routes.values())

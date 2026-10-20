@@ -11,40 +11,82 @@ Array of:
 Categories: `historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure`.
 `entry_cost` = 0 and duration/indoor are category defaults (not sourced).
 
-## 2. Recommender (existing, `Trip planner llm`)
+## 2. Recommender (`recommender/` package)
+In-process: `recommender.service.recommend(user_preferences, pois, mode=None) -> RecommendResponse` (validator always runs).
+`RECOMMENDER_MODE=live` (Gemini, needs `GEMINI_API_KEY`; model `GEMINI_MODEL`, default `gemini-3.5-flash-lite`) or `canned`
+(deterministic rules in `recommender/canned.py`, no network). The backend calls it in-process; the FastAPI app is optional.
+
+HTTP app (`uvicorn recommender.main:app --port 8001`): `GET /health` → `{status, service, mode}`;
 `POST /recommend` body: `{ "user_preferences": UserPreferences, "pois": [POI, ...] }` (FastAPI two-body form — keys are the parameter names).
 `UserPreferences`: destination, start_date, number_of_days, budget, currency, daily_start_time, daily_end_time, travel_mode,
 interests[], preferred_categories[], must_visit[] (poi names/ids), group_size, accessibility_required, weather_condition.
 Response `RecommendResponse.recommended_places[]`: `poi_id, name, score_breakdown{interest_match 0-3, category_match 0-2, must_visit 0-2, poi_relevance 0-1, budget_match 0-1, weather_suitability 0-1}, recommendation_score, reason, mandatory`.
-`POST /recommend-demo` reads `data/user_preferences.json` + `data/pois.json`, returns the scheduler-shaped list (`poi_id,name,recommendation_score,reason,mandatory`).
-TODO: add `GET /health`, requirements.txt, `.env.example`.
+`POST /recommend-demo` reads `recommender/data/user_preferences.json` + `recommender/data/pois.json`, returns the scheduler-shaped list (`poi_id,name,recommendation_score,reason,mandatory`).
+Weather words understood by the recommender's weather score: `clear, cloudy, rainy, hot` (anything else scores 0).
 
-## 3. Adapter: recommender → scheduler (`backend/app/services/pipeline.py`, to build)
-For each recommended place join with POI data by `poi_id` and create scheduler `POI`:
-`id=poi_id; location=Location(lat,lon); poi_type=MAP[category]; preference_score=recommendation_score; is_mandatory=mandatory; visit_duration_minutes; entry_cost; indoor; outdoor; opening_windows=default 09:00–18:00`.
-`MAP`: historical→heritage, nature→nature, religious→temple (church/mosque if tagged), museum→museum, adventure→attraction, wildlife→nature, shopping→shopping, viewpoint→viewpoint, beach→beach, leisure→park.
-`TripRequest` from UserPreferences (dates parsed, `weather_condition` → `WeatherCondition`).
+## 3. Adapter: recommender → scheduler (`backend/app/services/pipeline.py`)
+POIs are loaded by `services/poi_repository.py` from `data/<region>_pois.json` (or `POI_DATA_FILE`) and patched with
+`data/overrides/<region>.json` (match by `poi_id` or normalised name; keys `opening_windows [["HH:MM","HH:MM"]]`,
+`closed_weekdays [0=Mon..6]`, `entry_cost`, `visit_duration_minutes`, `indoor`, `outdoor`; `source` required: URL or `"estimate"`).
+The recommender only sees the §1 contract fields.
 
-## 4. Backend API (to build, `backend/app/api/`)
+For each recommended place join with POI data by `poi_id` (unknown id or renamed POI → rejected) and create scheduler `POI`:
+`id=poi_id; location=Location(lat,lon); poi_type=MAP[category]; preference_score=recommendation_score; is_mandatory=mandatory;
+visit_duration_minutes; entry_cost; indoor; outdoor; opening_windows=override or default 09:00–18:00; operating_days=all minus closed_weekdays;
+suitable_weather = all, except outdoor-only POIs exclude rain/heavy_rain/storm`.
+`MAP` (`CATEGORY_TO_POI_TYPE`): historical→heritage, nature→nature, religious→temple (church/mosque by name: church/cathedral/chapel, mosque/masjid/juma),
+museum→museum, adventure→attraction, wildlife→nature, shopping→shopping, viewpoint→viewpoint, beach→beach, leisure→park.
+`TripRequest` from UserPreferences: dates/times parsed; `weather_condition` via aliases (`clear, sunny, cloudy, rain, rainy, heavy_rain, storm, hot, unknown`);
+travel_mode aliases (`driving/car/taxi, walking, cycling, transit/bus`); **`budget` = trip budget / number_of_days** (the scheduler enforces budget per
+daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandatory`, because `validate_route` checks `request.must_visit` on every day);
+`return_to_start=false`. Bad values → HTTP 422.
+
+## 4. Backend API (`backend/app/api/routes.py`, schemas in `backend/app/schemas/`)
 `POST /api/plan`
 ```json
 {"preferences": { ...UserPreferences... }, "region": "munnar"}
 ```
-→ `{"trace_id":"...","itinerary":{"days":[{"day":1,"visits":[{"poi_id","name","lat","lon","arrival","departure","travel_minutes","reason"}],"totals":{"cost","distance_km","travel_minutes"}}],"score":0.0,"version":1}}`
+→
+```json
+{"trace_id":"...","recommender_mode":"canned|live","candidates":14,
+ "recommended":[{"poi_id","name","recommendation_score","score_breakdown":{...},"reason","mandatory"}],
+ "itinerary":{"itinerary_id":"...","region":"munnar","version":1,
+   "days":[{"day":1,"date":"2026-11-03","visits":[{"poi_id","name","category","lat","lon","arrival":"09:00","departure":"09:45",
+            "travel_minutes","travel_km","waiting_minutes","entry_cost","indoor","outdoor","mandatory","locked",
+            "status":"planned|completed|...","recommendation_score","reason"}],
+            "totals":{"cost","distance_km","travel_minutes"}}],
+   "totals":{"cost","distance_km","travel_minutes"},"budget":5000,"score":0.0,
+   "feasible":true,"violations":[],"warnings":[]}}
+```
+Errors: 422 invalid input or recommender reply rejected (e.g. unknown poi_id), 502 LLM unreachable / key missing, 503 POI file missing.
+`feasible=false` lists violations from the scheduler plus independent checks (opening hours, day window, weekday closures, total budget, duplicates, missing must-visits).
+A visit that is not in the POI data raises (HTTP 500) — it must never happen.
+
+`GET /api/itineraries/{itinerary_id}` → the stored `itinerary` object (404 if unknown).
 
 `POST /api/replan`
 ```json
-{"itinerary_id":"...","disruption":{"type":"weather|closure|delay","poi_id":null,"start":"14:00","end":"17:00","severity":"high","weather":"rain"},"day":1,"consent":true}
+{"itinerary_id":"...","disruption":{"type":"weather|closure|delay","poi_id":null,"start":"14:00","end":"17:00","severity":"low|medium|high","weather":"rain"},
+ "day":1,"consent":true,"completed_poi_ids":[],"locked_poi_ids":[]}
 ```
-→ same itinerary shape with `version+1`, plus `changes:[{"action":"removed|added|moved","poi_id","from","to"}]`.
-Rules: completed/locked visits unchanged; `consent:false` returns a *proposal* only (no persistence).
+→ `{"trace_id","status":"applied|proposal|unchanged","affected_poi_ids":[...],"changes":[{"action":"removed|added|moved","day","poi_id","name","from":"HH:MM|null","to":"HH:MM|null"}],"message","itinerary":{...version+1...}}`
+Rules: visits that are completed or end before `start` form a frozen prefix (exact times kept); affected = remaining visits overlapping the window that are
+unsuitable for the weather (weather), the `poi_id` (closure; required, never re-inserted), or overlapping the window (delay). Mandatory/locked affected visits
+are kept with a warning; other remaining visits are locked during repair; candidates exclude POIs used on other days. `consent:false` returns a *proposal* only
+(nothing stored); scheduling is seeded (`SCHEDULER_SEED`), so accepting reproduces the proposal.
 
-`GET /api/pois?region=munnar` → POI list (for map). `GET /api/health` → `{status}`.
-`POST /api/simulate/rain` → shortcut that builds the disruption for the demo.
+`POST /api/simulate/rain` `{"itinerary_id","day":1,"start":"14:00","end":"17:00","severity":"high","consent":false,"completed_poi_ids":[]}` → same as replan
+(weather `heavy_rain` if severity high, else `rain`).
+`GET /api/pois?region=munnar` → POI list (§1 fields + `opening_windows`, `closed_weekdays`, `override_source`).
+`GET /api/weather?lat=&lon=&day=YYYY-MM-DD[&start=HH:MM&end=HH:MM]` → `{provider:"open-meteo|mock", condition, hourly:[{at, condition, precipitation_mm}]}` (`WEATHER_MODE=live|mock`).
+`GET /api/health` → `{status, recommender_mode, weather_mode}`; `GET /health` → `{status, service}`.
 
-## 5. Observability (see MONITORING.md)
-`POST /trace`: `{"trace_id","span_id","parent_id","stage","component","status":"ok|error","started_at","duration_ms","input":{},"output":{},"meta":{}}`
-`WS /ws/traces` streams the same objects.
+## 5. Observability (see MONITORING.md; `backend/app/observability.py`)
+Span: `{"trace_id","span_id","parent_id","stage","component","status":"ok|error","started_at","duration_ms","input":{},"output":{},"meta":{}}`
+(input/output redacted and truncated to 2 KB; errors in `meta.error`, LLM rejects flag `meta.rejected`).
+`POST /trace` (202) stores an external span; `GET /api/traces?trace_id=&limit=` lists the ring buffer; `WS /ws/traces` streams new spans.
 
-## 6. Scheduler disruption (existing `Disruption` in `scheduling/models.py`)
-Map API `disruption` → `Disruption` (check fields in `models.py` before wiring). `replan_trip(itinerary, disruption, pois, day_number)`.
+## 6. Scheduler disruption (`Disruption` in `scheduling/models.py`)
+API `disruption` → `Disruption(reason, affected_poi_ids, new_weather)`. Called as
+`replan_trip(itinerary, disruption, pois, travel_matrix, day_number, alns_config, destroy_config=DestroyConfig(removal_count=len(affected)), stage_hook)`.
+`schedule_trip` / `replan_trip` accept an optional `stage_hook(name)` context manager used for spans (`schedule.phase1|alns|local_search`, `replan.alns`).

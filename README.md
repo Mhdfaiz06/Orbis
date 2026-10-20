@@ -28,3 +28,13 @@ python -m unittest tests.test_fetch_engine -v
 
 Notes: `entry_cost` is exported as 0 and visit duration / indoor flags are per-category defaults
 (OSM has no reliable data for them). Google backfill (`--google`) needs `GOOGLE_PLACES_API_KEY`.
+
+## Backend pipeline (plan / replan API)
+
+```bash
+bash scripts/demo_backend.sh                                           # offline demo: plan -> rain -> replan
+RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --port 8000   # API, Swagger at /docs
+uvicorn recommender.main:app --port 8001                               # standalone recommender (optional)
+pytest -q                                                              # all tests, offline
+```
+Endpoints and JSON shapes: `docs/API_CONTRACTS.md`. Settings: `.env.example`.

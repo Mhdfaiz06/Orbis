@@ -41,7 +41,7 @@ Travel times: Haversine now (`travel.py`); upgrade to OSRM/Google Directions lat
 Postgres (Supabase): `pois` (see `fetch_engine/schema.sql`), later `itineraries`, `disruptions`, `traces`. For the demo JSON files are acceptable.
 
 ## Deployment (demo)
-Local: backend :8000, recommender :8001, dashboard :5173, n8n :5678 (docker), optional Supabase. Single `make demo` / script (see DEMO_PLAN).
+Local: backend :8000 (calls the recommender in-process and hosts the trace gateway), optional standalone recommender :8001, dashboard :5173, n8n :5678 (docker), optional Supabase. Backend demo: `scripts/demo_backend.sh` (see DEMO_PLAN).
 
 ## Decisions log
 - Flutter over React Native: already committed in submitted report; one codebase for Android demo.

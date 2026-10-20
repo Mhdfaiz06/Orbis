@@ -45,8 +45,8 @@ pytest tests/ -q                                        # sanity check: should b
 
 ## 6. Demo-safety checklist
 - [ ] Munnar data cached; `--offline` run works with Wi-Fi off.
-- [ ] `recommend-demo` and a canned preference file work if Gemini is down.
-- [ ] "Simulate rain" button works without a weather API.
+- [x] `RECOMMENDER_MODE=canned` works if Gemini is down (`scripts/demo_backend.sh`).
+- [x] "Simulate rain" (`POST /api/simulate/rain`) works without a weather API.
 - [ ] One command starts everything (`docs/DEMO_PLAN.md` §Run).
 - [ ] Backup screen recording of a full run.
 

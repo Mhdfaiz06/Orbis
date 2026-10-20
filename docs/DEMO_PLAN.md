@@ -21,20 +21,28 @@ A user plans a **2-day Munnar trip**, gets a grounded itinerary, then a **rain d
 6. (60 s) Before/after map & diff: outdoor stops replaced; completed visit untouched; feasibility ✓.
 7. (30 s) Results slide (metrics) + roadmap.
 
-## Run (target one-liner — build in Phase 2)
+## Run
+Backend only (canned + mock mode makes no network calls; run end-to-end on 2026-10-20 — not yet rehearsed with Wi-Fi physically off):
 ```bash
 cp .env.example .env && pip install -r requirements.txt
-python -m fetch_engine.pipeline --region munnar --offline --out data/munnar_pois.json   # or live, with --llm
-uvicorn backend.app.main:app --port 8000 &          # API + trace gateway
-(cd dashboard && npm i && npm run dev) &            # http://localhost:5173
-# Flutter: flutter run (API base URL via --dart-define=API=http://<laptop-ip>:8000)
+bash scripts/demo_backend.sh     # starts uvicorn :8000, then plan -> simulate rain (proposal) -> accept -> traces
 ```
+The script defaults to `RECOMMENDER_MODE=canned WEATHER_MODE=mock` and uses `data/munnar_pois.json` if it exists, otherwise the
+curated sample `recommender/data/pois.json` (14 hand-entered Munnar places). Live Gemini: `RECOMMENDER_MODE=live bash scripts/demo_backend.sh`.
+
+Manual:
+```bash
+python -m fetch_engine.pipeline --region munnar --out data/munnar_pois.json   # needs internet once (Overpass/Wikidata); add --llm for Gemini categorisation
+RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --port 8000   # API + trace gateway; Swagger at /docs
+```
+Not built yet (later prompts): dashboard `(cd dashboard && npm i && npm run dev)` on :5173; Flutter `flutter run --dart-define=API=http://<laptop-ip>:8000`.
+With the sample data the rain diff is removals only (its one spare indoor place is used on day 2); fetched data with more indoor POIs gives swaps.
 
 ## Fallbacks
 | Risk | Fallback |
 |---|---|
 | No internet | `--offline` cached POIs; mock weather switch |
-| Gemini down/slow | canned recommender response (`recommend-demo`) behind `RECOMMENDER_MODE=canned` |
+| Gemini down/slow | `RECOMMENDER_MODE=canned` (rule-based ranking, same validator) |
 | Flutter device issue | web build / emulator / screen recording |
 | n8n not ready | "Simulate rain" button → same `/api/replan` |
 | Bad POI data on stage | curated overrides file for the ~15 headline places |
