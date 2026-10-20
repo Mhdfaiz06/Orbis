@@ -16,7 +16,9 @@ log = logging.getLogger(__name__)
 INCLUDED_TYPES = ["tourist_attraction", "museum", "park", "hindu_temple", "church", "mosque"]
 
 
-def fetch(region: config.Region, *, offline: bool = False) -> list[RawPOI]:
+def fetch(
+    region: config.Region, *, offline: bool = False, refresh: bool = False
+) -> list[RawPOI]:
     api_key = config.require_env("GOOGLE_PLACES_API_KEY")
     lat = (region.south + region.north) / 2
     lon = (region.west + region.east) / 2
@@ -35,6 +37,7 @@ def fetch(region: config.Region, *, offline: bool = False) -> list[RawPOI]:
         namespace="google",
         cache_key=f"{region}{INCLUDED_TYPES}",
         offline=offline,
+        refresh=refresh,
         json=body,
         headers={
             "X-Goog-Api-Key": api_key,

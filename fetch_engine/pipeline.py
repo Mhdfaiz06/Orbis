@@ -29,21 +29,35 @@ def run(
     use_google: bool = False,
     use_llm: bool = False,
     offline: bool = False,
+    refresh: bool = False,
+    osm_json: Optional[Path] = None,
+    wikidata_json: Optional[Path] = None,
     raws: Optional[list[RawPOI]] = None,
 ) -> list[POI]:
-    """Fetch -> conflate -> categorise. ``raws`` lets tests inject source data."""
+    """Fetch -> conflate -> categorise. ``raws`` lets tests inject source data.
+
+    ``osm_json`` / ``wikidata_json`` load a manually exported file instead of
+    calling the live service (fallback when a public server is down).
+    """
     if raws is None:
         raws = []
-        fetchers = [("osm", osm_source.fetch), ("wikidata", wikidata_source.fetch)]
+        fetchers = [
+            ("osm", (lambda: osm_source.load_file(osm_json)) if osm_json
+             else (lambda: osm_source.fetch(region, offline=offline, refresh=refresh))),
+            ("wikidata", (lambda: wikidata_source.load_file(wikidata_json)) if wikidata_json
+             else (lambda: wikidata_source.fetch(region, offline=offline, refresh=refresh))),
+        ]
         if use_google:
-            fetchers.append(("google", google_source.fetch))
+            fetchers.append(
+                ("google", lambda: google_source.fetch(region, offline=offline, refresh=refresh))
+            )
         for name, fetch in fetchers:
             try:
-                raws.extend(fetch(region, offline=offline))
+                raws.extend(fetch())
             except FetchError as exc:
                 if name == "osm":  # OSM is the backbone; others degrade gracefully
                     raise
-                log.error("Source %s failed and was skipped: %s", name, exc)
+                log.error("Source %s failed and was SKIPPED: %s", name, exc)
     pois = dedup.deduplicate(raws)
     log.info("Conflated %d raw records into %d POIs", len(raws), len(pois))
     return llm_categorize.categorize(pois, use_llm=use_llm)
@@ -57,6 +71,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--google", action="store_true", help="backfill from Google Places")
     ap.add_argument("--llm", action="store_true", help="Gemini fallback categorisation")
     ap.add_argument("--offline", action="store_true", help="use cached responses only")
+    ap.add_argument("--refresh", action="store_true", help="ignore cache and re-fetch live")
+    ap.add_argument("--osm-json", type=Path, help="use an Overpass JSON export instead of fetching")
+    ap.add_argument("--wikidata-json", type=Path, help="use a SPARQL JSON export instead of fetching")
+    ap.add_argument("--print-query", choices=["osm", "wikidata"],
+                    help="print the query for the region (paste into overpass-turbo.eu / query.wikidata.org), then exit")
     ap.add_argument("--db", action="store_true", help="upsert into Postgres (DATABASE_URL)")
     ap.add_argument("--apply-schema", action="store_true", help="create tables, then exit")
     ap.add_argument("--out", type=Path, help="recommender-format JSON output path")
@@ -78,7 +97,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             region = config.REGIONS[args.region]
         else:
             ap.error(f"unknown region {args.region!r}; use --bbox or one of {sorted(config.REGIONS)}")
-        pois = run(region, use_google=args.google, use_llm=args.llm, offline=args.offline)
+        if args.print_query:
+            query = (osm_source if args.print_query == "osm" else wikidata_source).build_query(region)
+            print(query)
+            return 0
+        pois = run(region, use_google=args.google, use_llm=args.llm, offline=args.offline,
+                   refresh=args.refresh, osm_json=args.osm_json, wikidata_json=args.wikidata_json)
     except (config.ConfigError, FetchError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
