@@ -1,34 +1,13 @@
-# Oris Agent Guide
+# Orbis Agent Guide
 
-## Scope
+The authoritative guidance is **[CLAUDE.md](CLAUDE.md)** (overview, rules, commands, status) and
+**[INSTRUCTIONS.md](INSTRUCTIONS.md)** (workflow and build order). Detailed docs live in `docs/`:
+`PROJECT`, `ARCHITECTURE`, `PHASES`, `TASKS`, `DEMO_PLAN`, `API_CONTRACTS`, `MONITORING`, `KNOWN_ISSUES`.
 
-This repository is an early Python package skeleton. `fetch_engine` currently
-contains module and package placeholders only. Work from the code that exists;
-do not treat prospective source, enrichment, spatial, database, or AI behavior
-as implemented.
-
-## Before editing
-
-1. Inspect the target module and neighboring package boundaries.
-2. Check `README.md` and `pyproject.toml` for project facts.
-3. Search for callers, tests, configuration, and dependency declarations
-   before adding an API.
-4. Define the smallest change that satisfies the request.
-
-## Implementation rules
-
-- Keep changes inside the appropriate `fetch_engine` boundary.
-- Do not add an external service, database, spatial library, model provider, or
-  command without an explicit requirement and corresponding configuration.
-- Keep secrets out of files and use explicit, typed interfaces for new code.
-- Separate retrieval, transformation, validation, enrichment, and persistence
-  if those responsibilities are introduced.
-- Do not silently discard invalid data or suppress exceptions.
-- Preserve unrelated worktree changes.
-
-## Validation and reporting
-
-No project-specific test, lint, type-check, or execution command currently
-exists. Do not invent one or report an unrun command as validation. If tooling
-is added, document and run the exact configured command. Report changed files,
-validation performed, and any validation that remains unavailable.
+Key points for agents:
+- Inspect the code that exists before editing; `fetch_engine/` is implemented (offline-tested), the scheduler algorithms are implemented, the recommender works, the agentic monitor / app / dashboard are not yet built.
+- The LLM only ranks given candidates; it must never invent places, coordinates, hours or prices.
+- No secrets in files; config via environment variables (`.env.example`).
+- Tests must not use live services. Report validation you ran and any you could not run.
+- Do not commit or push unless asked; work on a branch, never directly on `main`.
+- Note: `.github/copilot-instructions.md` is outdated; prefer `CLAUDE.md`.
