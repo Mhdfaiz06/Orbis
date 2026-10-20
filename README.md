@@ -38,3 +38,15 @@ uvicorn recommender.main:app --port 8001                               # standal
 pytest -q                                                              # all tests, offline
 ```
 Endpoints and JSON shapes: `docs/API_CONTRACTS.md`. Settings: `.env.example`.
+
+### If Overpass is down (HTTP 502/504)
+The fetcher splits the OSM query into 7 small ones, tries 3 public servers with retries, and caches every
+group that succeeded, so just re-run to retry the rest. A partial result is logged as `PARTIAL`.
+```bash
+python -m fetch_engine.pipeline --region munnar -v            # normal (uses cache <7 days old)
+python -m fetch_engine.pipeline --region munnar --refresh     # force re-fetch
+# Manual fallback: paste the printed query into https://overpass-turbo.eu -> Run -> Export -> raw OSM data (JSON)
+python -m fetch_engine.pipeline --region munnar --print-query osm
+python -m fetch_engine.pipeline --region munnar --osm-json export.json --out data/munnar_pois.json
+# Wikidata equivalent: --print-query wikidata, run at query.wikidata.org, Download -> JSON, then --wikidata-json file.json
+```

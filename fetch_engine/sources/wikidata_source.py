@@ -73,7 +73,25 @@ def parse_bindings(payload: dict[str, Any]) -> list[RawPOI]:
     return list(by_qid.values())
 
 
-def fetch(region: config.Region, *, offline: bool = False) -> list[RawPOI]:
+def load_file(path) -> list[RawPOI]:
+    """Load a saved SPARQL JSON result (query.wikidata.org -> Download -> JSON)."""
+    import json
+    from pathlib import Path
+
+    from ..http import FetchError
+
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FetchError(f"Cannot read Wikidata JSON file {path}: {exc}") from exc
+    if "results" not in payload:
+        raise FetchError(f"{path} is not a SPARQL JSON result (no 'results' key)")
+    return parse_bindings(payload)
+
+
+def fetch(
+    region: config.Region, *, offline: bool = False, refresh: bool = False
+) -> list[RawPOI]:
     query = build_query(region)
     payload = request_json(
         "GET",
@@ -81,6 +99,7 @@ def fetch(region: config.Region, *, offline: bool = False) -> list[RawPOI]:
         namespace="wikidata",
         cache_key=query,
         offline=offline,
+        refresh=refresh,
         params={"query": query, "format": "json"},
     )
     pois = parse_bindings(payload)
