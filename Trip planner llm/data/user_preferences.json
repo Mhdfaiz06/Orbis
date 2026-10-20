@@ -1,0 +1,19 @@
+{
+  "destination": "Munnar",
+  "start_date": "2026-10-10",
+  "number_of_days": 2,
+  "budget": 500,
+  "currency": "INR",
+  "daily_start_time": "09:00",
+  "daily_end_time": "18:00",
+  "travel_mode": "driving",
+  "interests": ["history"],
+  "preferred_categories": [
+    "nature",
+    "viewpoint"
+  ],
+  "must_visit": ["Tea Museum"],
+  "group_size": 2,
+  "accessibility_required": false,
+  "weather_condition": "clear"
+}
