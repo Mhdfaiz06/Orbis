@@ -5,3 +5,5 @@ __pycache__/
 .vscode/
 .pytest_cache/
 structure.txt
+.fetch_cache/
+data/*_pois.json
