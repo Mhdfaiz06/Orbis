@@ -22,7 +22,7 @@ Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
 | 4. Scheduling (`backend/app/scheduling/`) | Done: Phase-1 insertion → ALNS → local search; replanning |
 | 5. Interface (backend API, web, mobile) | Backend API done; React dashboard and Flutter app **not started** |
 
-Tests: **249 passed** (`pytest -q`, offline, ~8 s).
+Tests: **298 passed** (`pytest -q`, offline, ~8 s).
 
 ---
 
@@ -47,6 +47,10 @@ Fill `.env` (never commit it):
 | `RECOMMENDER_MODE` | backend | `canned` (offline, rule-based) or `live` (Gemini) |
 | `WEATHER_MODE`, `MOCK_WEATHER` | backend | `mock` + `clear/rainy/...`, or `live` (Open-Meteo) |
 | `OVERPASS_URLS` | fetch | optional; comma-separated mirrors, tried in order |
+| `RECOMMENDER_FALLBACK` | backend | `canned` = use the offline ranking if Gemini fails twice (labelled `canned_fallback`); `none` = HTTP 502 |
+| `RECOMMENDER_CACHE` | backend | `1` = reuse Gemini replies for identical requests (in memory, still validated) |
+| `ROUTING_MODE` | backend | `osrm` (road times, cached in `.route_cache/`) or `haversine` (straight line ×1.4, offline) |
+| `START_LAT`, `START_LON` | backend | day start point (default Munnar town centre) |
 
 OpenStreetMap (Overpass), Wikidata and Open-Meteo need **no API key**.
 
@@ -64,10 +68,10 @@ No `[brackets]` around the password; URL-encode special characters (`@` → `%40
 All tests are offline: no network, no database, no LLM calls (a fake LLM client is installed by `tests/conftest.py`).
 
 ```bash
-pytest -q                                   # everything (249)
+pytest -q                                   # everything (298)
 pytest -q tests/test_fetch_engine.py        # data fetching: parsing, dedup tiers, filters, categories (23)
-pytest -q tests/recommender                 # LLM recommender: prompt, scoring, validator (68)
-pytest -q tests/backend                     # API, adapter, replan, traces, weather (54)
+pytest -q tests/recommender                 # LLM recommender: shortlist, selection, cache, validator (101)
+pytest -q tests/backend                     # API, adapter, routing, replan, traces, weather (70)
 pytest -q tests --ignore=tests/recommender --ignore=tests/backend --ignore=tests/test_fetch_engine.py   # scheduler (104)
 python -m unittest tests.test_fetch_engine -v   # fetch engine without pytest
 ```
@@ -91,6 +95,12 @@ bash scripts/demo_backend.sh
 ---
 
 ## Running
+
+**Demo settings** (in `.env`): `RECOMMENDER_MODE=live`, `RECOMMENDER_FALLBACK=canned`, `RECOMMENDER_CACHE=1`,
+`ROUTING_MODE=osrm`. Warm the road-time cache once while online, so the demo works without OSRM:
+```bash
+python -m backend.app.services.routing --warm munnar     # ~16 OSRM calls, rate-limited; writes .route_cache/
+```
 
 ```bash
 # Backend API (Swagger UI at http://localhost:8000/docs)
@@ -124,6 +134,17 @@ python -m fetch_engine.pipeline --region munnar --osm-json export.json --out dat
 ---
 
 ## Changes log
+
+### 2026-10-21 (later) — road routing, start point, demo settings
+- Road travel times from OSRM (`backend/app/services/routing.py`): one `/table` matrix per plan (recommended + rain
+  reserve + start point), reused by replans; `/route` per day for the map geometry; disk cache `.route_cache/`;
+  10 s timeout, one retry, then an explicit Haversine ×1.4 fallback (`itinerary.routing.source`, warning, trace).
+- Each day starts at a start point (default Munnar town centre), so the first stop has a real travel leg.
+- Response: per day `route {geometry, legs, source}`, per visit `stay_minutes`; `cache_hit`, `itinerary.routing`,
+  `itinerary.start`.
+- Shortlist → Gemini → validator → diversity cap; one retry, `RECOMMENDER_FALLBACK`, in-memory `RECOMMENDER_CACHE`.
+- Data: schools/colleges and "Part of ..." fragments dropped (190 Munnar POIs); `wikidata_id` exported for the
+  backend; 15 more curated visit durations.
 
 ### 2026-10-21 — live data, cleanup, worship sub-types
 - **Supabase**: fetch engine writes its own table `fetched_pois` (RLS on, no policies) instead of the existing

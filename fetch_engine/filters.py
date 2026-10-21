@@ -20,6 +20,15 @@ _EXCLUDE_RE = re.compile(r"\b(" + "|".join(_EXCLUDE_WORDS) + r")\b", re.IGNORECA
 # Numbered placeholders such as "Point #9" or "Spot 3".
 _PLACEHOLDER_RE = re.compile(r"^(point|spot|view\s*point)\s*#?\s*\d+$", re.IGNORECASE)
 _MIN_NAME_LEN = 4  # "Tea" says nothing about the place
+# Schools and colleges (often tagged as worship sites when they run a chapel).
+_SCHOOL_RE = re.compile(
+    r"\b(school|schools|college|polytechnic|academy|institute|university|vidyalaya|vidyalayam|kindergarten|nursery)\b",
+    re.IGNORECASE,
+)
+# Kerala school acronyms, upper case only: GHSS, LFGHS, SMHSS, GLPS, AUPS.
+_SCHOOL_ACRONYM_RE = re.compile(r"\b[A-Z]{0,6}(HSS?|LPS|UPS)\b")
+# OSM fragments of a larger place ("Part of Mount Carmel Church").
+_PART_OF_RE = re.compile(r"^part of\s", re.IGNORECASE)
 
 
 def exclusion_reason(name: str) -> str | None:
@@ -30,6 +39,13 @@ def exclusion_reason(name: str) -> str | None:
         return f"name contains '{match.group(1).lower()}'"
     if _PLACEHOLDER_RE.match(clean):
         return "placeholder name"
+    school = _SCHOOL_RE.search(clean)
+    if school:
+        return f"name contains '{school.group(1).lower()}' (school/college)"
+    if _SCHOOL_ACRONYM_RE.search(clean):
+        return "school acronym in name"
+    if _PART_OF_RE.match(clean):
+        return "fragment of another place ('Part of ...')"
     if len(re.sub(r"[^A-Za-z0-9]", "", clean)) < _MIN_NAME_LEN:
         return "name too short to identify the place"
     return None

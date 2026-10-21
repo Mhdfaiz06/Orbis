@@ -135,3 +135,33 @@ def test_repository_keeps_subcategory_for_the_adapter(tmp_path, poi_rows):
     assert loaded["subcategory"] == "temple"
     # Without the kept subcategory the name guess would say church.
     assert poi.poi_type is POIType.TEMPLE
+
+
+def test_plan_reports_cache_hit_with_recommender_cache(client, monkeypatch):
+    from recommender.service import clear_cache
+
+    clear_cache()
+    monkeypatch.setenv("RECOMMENDER_CACHE", "1")
+    reply = {
+        "recommended_places": [
+            {
+                "poi_id": poi_id,
+                "name": FIXTURE_POIS[poi_id]["name"],
+                "score_breakdown": {"interest_match": 2, "category_match": 2, "must_visit": 0, "poi_relevance": 1},
+                "reason": "fits",
+                "mandatory": False,
+            }
+            for poi_id in ("fx_002", "fx_003", "fx_005")
+        ]
+    }
+
+    with _live_app(monkeypatch, [reply], None) as live_client:
+        prefs = make_preferences(must_visit=[])
+        first = live_client.post("/api/plan", json={"preferences": prefs}).json()
+        # A second Gemini call would fail: the fake has only one reply queued.
+        second = live_client.post("/api/plan", json={"preferences": prefs}).json()
+
+    clear_cache()
+    assert (first["recommender_mode"], first["cache_hit"]) == ("live", False)
+    assert (second["recommender_mode"], second["cache_hit"]) == ("live", True)
+    assert [r["poi_id"] for r in second["recommended"]] == [r["poi_id"] for r in first["recommended"]]

@@ -11,7 +11,7 @@ from .models import (
     Visit,
     WeatherCondition,
 )
-from .travel import TravelMatrix, get_travel_info
+from .travel import TravelMatrix, get_travel_info, start_leg
 
 
 # ============================================================
@@ -398,8 +398,8 @@ def calculate_candidate_visit(
             request.daily_start_time,
         )
 
-        travel_time = 0
-        travel_distance = 0.0
+        travel_time, travel_distance = start_leg(request, candidate.id, travel_matrix)
+        current_time += timedelta(minutes=travel_time)
 
     else:
         previous_visit = route.visits[-1]

@@ -18,8 +18,12 @@ select(...)     the backend chain: deterministic shortlist -> LLM
                 mode="canned_fallback".
 """
 
+import copy
+import hashlib
+import json
 import math
 import os
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,7 +31,7 @@ from types import SimpleNamespace
 
 from .canned import canned_recommendations
 from .models import POI, RecommendResponse
-from .recommendation import get_recommendations
+from .recommendation import MODEL, get_recommendations
 from .shortlist import Shortlist, _env_float, _env_int, build_shortlist
 from .validator import validate_recommendations
 
@@ -41,6 +45,10 @@ RECOMMENDER_RETRIES = _env_int("RECOMMENDER_RETRIES", 1)
 # visits fit in a day; the LLM is asked for MIN..MAX times that many
 # places so the scheduler can choose.
 RECOMMEND_SLOT_MINUTES = _env_int("RECOMMEND_SLOT_MINUTES", 75)
+# With a candidate list, a stop = the median candidate visit duration plus this
+# travel allowance (Munnar OSRM legs are mostly 5-20 min), never below the minimum.
+RECOMMEND_TRAVEL_MINUTES = _env_int("RECOMMEND_TRAVEL_MINUTES", 15)
+RECOMMEND_MIN_SLOT_MINUTES = _env_int("RECOMMEND_MIN_SLOT_MINUTES", 30)
 RECOMMEND_MIN_FACTOR = _env_float("RECOMMEND_MIN_FACTOR", 2.0)
 RECOMMEND_MAX_FACTOR = _env_float("RECOMMEND_MAX_FACTOR", 3.0)
 RECOMMEND_MAX = _env_int("RECOMMEND_MAX", 40)
@@ -50,6 +58,36 @@ RECOMMEND_MAX = _env_int("RECOMMEND_MAX", 40)
 RECOMMEND_CATEGORY_SHARE = _env_float("RECOMMEND_CATEGORY_SHARE", 0.6)
 
 CONTRACT_FIELDS = tuple(POI.model_fields)
+
+# RECOMMENDER_CACHE=1: reuse a live Gemini reply for the same preferences,
+# shortlist and model (in-memory, per process). The cached reply is
+# validated again on every hit.
+_CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def cache_enabled(flag=None):
+    value = flag if flag is not None else os.getenv("RECOMMENDER_CACHE", "0")
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def cache_key(user_preferences, view, minimum, maximum):
+    payload = json.dumps(
+        {
+            "preferences": user_preferences,
+            "ids": [p["poi_id"] for p in view],
+            "model": MODEL,
+            "limits": [minimum, maximum],
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def clear_cache():
+    with _CACHE_LOCK:
+        _CACHE.clear()
 
 
 class RecommenderUnavailable(RuntimeError):
@@ -65,8 +103,12 @@ class Selection:
     attempts: int
     min_results: int
     max_results: int
+    # Estimated visits for the trip (from the shortlist's visit durations).
+    visits_needed: int
     # Places dropped by the diversity cap (lowest-scored of an over-full category).
     capped_ids: list
+    # The live reply came from RECOMMENDER_CACHE (validated again).
+    cache_hit: bool = False
 
 
 def get_mode(mode=None):
@@ -124,20 +166,37 @@ def recommend(user_preferences, pois, mode=None) -> RecommendResponse:
     return validate_recommendations(result, pois, user_preferences)
 
 
-def visits_needed(user_preferences):
-    """Rough number of visits that fit the trip (RECOMMEND_SLOT_MINUTES per stop)."""
+def slot_minutes(pois=None):
+    """
+    Minutes per stop: median visit duration of the candidates + travel
+    allowance; RECOMMEND_SLOT_MINUTES when no durations are known.
+    """
+
+    durations = sorted(p["visit_duration_minutes"] for p in pois or [] if "visit_duration_minutes" in p)
+
+    if not durations:
+        return RECOMMEND_SLOT_MINUTES
+
+    middle = len(durations) // 2
+    median = durations[middle] if len(durations) % 2 else (durations[middle - 1] + durations[middle]) / 2
+
+    return max(RECOMMEND_MIN_SLOT_MINUTES, math.ceil(median + RECOMMEND_TRAVEL_MINUTES))
+
+
+def visits_needed(user_preferences, pois=None):
+    """Rough number of visits that fit the trip (day length / slot_minutes(pois) per day)."""
 
     start = datetime.strptime(user_preferences["daily_start_time"], "%H:%M")
     end = datetime.strptime(user_preferences["daily_end_time"], "%H:%M")
-    per_day = max(1, int((end - start).total_seconds() // 60) // RECOMMEND_SLOT_MINUTES)
+    per_day = max(1, int((end - start).total_seconds() // 60) // slot_minutes(pois))
 
     return per_day * max(1, user_preferences["number_of_days"])
 
 
-def result_limits(user_preferences, candidates):
+def result_limits(user_preferences, candidates, pois=None):
     """(min, max) number of places to ask for: 2-3x the visits that fit the trip."""
 
-    needed = visits_needed(user_preferences)
+    needed = visits_needed(user_preferences, pois)
     maximum = min(RECOMMEND_MAX, math.ceil(needed * RECOMMEND_MAX_FACTOR), candidates)
     minimum = min(maximum, math.ceil(needed * RECOMMEND_MIN_FACTOR))
 
@@ -157,13 +216,13 @@ def top_results(response: RecommendResponse, maximum: int) -> RecommendResponse:
     return RecommendResponse(recommended_places=mandatory + others)
 
 
-def category_cap(user_preferences):
+def category_cap(user_preferences, pois=None):
     """Max places per category, or None when the user lists fewer than two categories."""
 
     if len(set(user_preferences.get("preferred_categories", []))) < 2:
         return None
 
-    return max(1, math.ceil(visits_needed(user_preferences) * RECOMMEND_CATEGORY_SHARE))
+    return max(1, math.ceil(visits_needed(user_preferences, pois) * RECOMMEND_CATEGORY_SHARE))
 
 
 def diversify(response: RecommendResponse, pois, user_preferences):
@@ -173,14 +232,28 @@ def diversify(response: RecommendResponse, pois, user_preferences):
 
     Returns (response, dropped poi_ids). The scheduler then cannot fill a
     trip with one category when the user asked for several.
+
+    The cap never drops a place that is needed to fill the trip: per
+    category it is max(share x visits, visits - places of the other
+    categories). Example: a 3-day heritage + religious + museum trip in
+    Munnar (no historical places, 2 museums) keeps 19 worship sites, not 13,
+    so day 3 is not left empty.
     """
 
-    cap = category_cap(user_preferences)
+    base = category_cap(user_preferences, pois)
 
-    if cap is None:
+    if base is None:
         return response, []
 
+    needed = visits_needed(user_preferences, pois)
     category = {poi["poi_id"]: poi["category"] for poi in pois}
+    totals = {}
+
+    for rec in response.recommended_places:
+        totals[category[rec.poi_id]] = totals.get(category[rec.poi_id], 0) + 1
+
+    total = len(response.recommended_places)
+    caps = {cat: max(base, needed - (total - count)) for cat, count in totals.items()}
     places = sorted(
         response.recommended_places,
         key=lambda r: (not r.mandatory, -r.recommendation_score, r.poi_id),
@@ -191,7 +264,7 @@ def diversify(response: RecommendResponse, pois, user_preferences):
     for rec in places:
         cat = category[rec.poi_id]
 
-        if not rec.mandatory and counts.get(cat, 0) >= cap:
+        if not rec.mandatory and counts.get(cat, 0) >= caps[cat]:
             dropped.append(rec.poi_id)
             continue
 
@@ -241,7 +314,9 @@ def _canned(user_preferences, view, hook, fallback_reason=None):
     return _validated(raw, view, user_preferences, hook), label
 
 
-def select(user_preferences, pois, mode=None, *, fallback=None, stage_hook=None, shortlist=True) -> Selection:
+def select(
+    user_preferences, pois, mode=None, *, fallback=None, stage_hook=None, shortlist=True, use_cache=None
+) -> Selection:
     """
     Shortlist, rank and validate.
 
@@ -271,9 +346,10 @@ def select(user_preferences, pois, mode=None, *, fallback=None, stage_hook=None,
 
     # The recommender only ever sees the contract fields.
     view = [{key: poi[key] for key in CONTRACT_FIELDS} for poi in selected.pois]
-    minimum, maximum = result_limits(user_preferences, len(view))
+    minimum, maximum = result_limits(user_preferences, len(view), view)
+    needed = visits_needed(user_preferences, view)
 
-    def done(response, label, attempts):
+    def done(response, label, attempts, cache_hit=False):
         diverse, capped = diversify(response, view, user_preferences)
 
         return Selection(
@@ -283,12 +359,28 @@ def select(user_preferences, pois, mode=None, *, fallback=None, stage_hook=None,
             attempts=attempts,
             min_results=minimum,
             max_results=maximum,
+            visits_needed=needed,
             capped_ids=capped,
+            cache_hit=cache_hit,
         )
 
     if mode == "canned":
         response, label = _canned(user_preferences, view, hook)
         return done(response, label, 1)
+
+    caching = cache_enabled(use_cache)
+    key = cache_key(user_preferences, view, minimum, maximum) if caching else None
+
+    if caching:
+        with _CACHE_LOCK:
+            cached = copy.deepcopy(_CACHE.get(key))
+
+        if cached is not None:
+            with hook("recommend.llm", {"mode": "live", "attempt": 0, "candidates": len(view)}) as s:
+                s.output = _summary(cached)
+                s.meta["cache_hit"] = True
+
+            return done(_validated(cached, view, user_preferences, hook), "live", 0, cache_hit=True)
 
     last_error = None
     attempts = 0
@@ -316,7 +408,14 @@ def select(user_preferences, pois, mode=None, *, fallback=None, stage_hook=None,
 
                 s.output = _summary(raw)
 
+                if caching:
+                    s.meta["cache_hit"] = False
+
             response = _validated(raw, view, user_preferences, hook)
+
+            if caching:
+                with _CACHE_LOCK:
+                    _CACHE[key] = copy.deepcopy(raw)
         except ValueError as e:
             last_error = e
             continue

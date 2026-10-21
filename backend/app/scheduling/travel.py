@@ -210,3 +210,24 @@ def get_travel_info(
         )
 
     return matrix[key]
+
+def start_leg(request, poi_id: str, matrix: TravelMatrix) -> tuple[int, float]:
+    """
+    (minutes, km) from the day's start location to the first stop.
+
+    Used only when request.start_location_id is set AND the matrix has
+    that leg (the backend adds the start point to the matrix); otherwise
+    the first stop starts at daily_start_time with no travel, as before.
+    """
+
+    start = getattr(request, "start_location_id", None)
+
+    if start is None or (start, poi_id) not in matrix:
+        return 0, 0.0
+
+    info = matrix[(start, poi_id)]
+
+    if isinstance(info, dict):
+        return info["travel_time_minutes"], info["distance_km"]
+
+    return info.travel_time_minutes, info.distance_km

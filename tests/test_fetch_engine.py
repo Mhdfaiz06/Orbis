@@ -193,6 +193,13 @@ class FilterTests(unittest.TestCase):
         self.assertIn("shop", filters.exclusion_reason("FISH SHOP"))
         self.assertEqual(filters.exclusion_reason("Point #9"), "placeholder name")
         self.assertIsNotNone(filters.exclusion_reason("Tea"))
+        self.assertIn("school", filters.exclusion_reason("St. Mary's Higher Secondary School"))
+        self.assertIn("college", filters.exclusion_reason("Mar Baselios College of Engineering"))
+        self.assertEqual(filters.exclusion_reason("LFGHS Munnar"), "school acronym in name")
+        self.assertIn("Part of", filters.exclusion_reason("Part of Mount Carmel Church"))
+        # Acronyms must be upper case; ordinary words containing "hs" are kept.
+        self.assertIsNone(filters.exclusion_reason("Ghss viewpoint road"))
+        self.assertIsNone(filters.exclusion_reason("Mount Carmel Church"))
 
     def test_real_places_are_kept(self):
         for name in ("Spice Garden", "Top Station", "Kundala Dam", "Photo Point", "Eravikulam National Park",
@@ -215,7 +222,7 @@ class ExportTests(unittest.TestCase):
                             raws=osm_source.parse_elements(OSM_PAYLOAD))
         rows = export.to_recommender_json(pois, "munnar")
         self.assertEqual(len(rows), 2)  # ambiguous tourism=attraction POIs excluded
-        expected = {"poi_id", "name", "category", "subcategory", "description", "latitude", "longitude",
+        expected = {"poi_id", "name", "category", "subcategory", "wikidata_id", "description", "latitude", "longitude",
                     "visit_duration_minutes", "entry_cost", "indoor", "outdoor"}
         for row in rows:
             self.assertEqual(set(row), expected)

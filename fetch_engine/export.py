@@ -54,6 +54,8 @@ def to_recommender_json(pois: list[POI], region: str) -> list[dict]:
                 "category": RECOMMENDER_CATEGORY[p.category],
                 # church | temple | mosque for "religious", else None. Not sent to the LLM.
                 "subcategory": p.subcategory,
+                # Popularity signal for the backend shortlist. Not sent to the LLM.
+                "wikidata_id": p.wikidata_id,
                 "description": p.description or f"{p.name} ({p.category.replace('_', ' ')}).",
                 "latitude": round(p.latitude, 6),
                 "longitude": round(p.longitude, 6),

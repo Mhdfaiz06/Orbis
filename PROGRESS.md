@@ -3,7 +3,7 @@
 What has been built, how it works, what was verified, what changed and what is next, for each of the five modules.
 Keep this file up to date at the end of every working session (newest entries at the top of each "Changes" list).
 
-Last updated: **2026-10-21** · Tests: **281 passed** (`pytest -q`, offline)
+Last updated: **2026-10-21** · Tests: **298 passed** (`pytest -q`, offline)
 
 **End-to-end flow**
 
@@ -105,6 +105,11 @@ sources (OSM Overpass, Wikidata SPARQL, optional Google Places)
 - 23 offline tests (`tests/test_fetch_engine.py`).
 
 ### Changes
+- **2026-10-21 (branch `feature/road-routing`)**
+  - Name filter also drops schools/colleges (`LFGHS Munnar`, `Mar Baselios College ...`, `carmelgiri college
+    Chappel`) and OSM fragments (`Part of Mount Carmel Church`): Munnar 194 → 190 (re-exported from the cache).
+  - Recommender export carries `wikidata_id` (26 of 190 places) for the backend shortlist; the LLM never sees it.
+  - Supabase not re-synced yet (command in "Environment & ops notes").
 - **2026-10-21**
   - Writes to a new `fetched_pois` table, because the existing `pois` table has a different design and would
     have made `--db` fail.
@@ -309,6 +314,13 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
   travel 7–14% of the planned time (table in Module 2).
 
 ### Changes
+- **2026-10-21 (branch `feature/road-routing`)**: **road travel times**. `backend/app/services/routing.py` builds one
+  OSRM `/table` matrix per plan (recommended + rain reserve + start point), passed to `schedule_trip` and stored for
+  replans (no more Haversine at 30 km/h inside ALNS). Disk cache `.route_cache/` + `--warm munnar` (191 points,
+  16 calls); 10 s timeout, one retry, then Haversine ×1.4 with `routing.source="haversine_fallback"` + warning.
+  Each day starts at a **start point** (default Munnar town centre): `travel.start_leg` makes the first stop carry a
+  real leg — a 2-place change in the scheduler (`check_visit_timing`, `rebuild_route`) using the existing
+  `TripRequest.start_location_id`, active only when the matrix contains the start.
 - **2026-10-21**: the adapter uses `subcategory` instead of guessing from the name. Unknown sub-types are
   rejected. (It only took effect after the `poi_repository` fix the same day.)
 - **2026-10-21**: **rain reserve** (KNOWN_ISSUES #20): shortlisted indoor places the recommender skipped are stored as
@@ -322,7 +334,18 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
     budget per day and uses `is_mandatory`.
 
 ### Known issues / next
-- Travel times are straight-line Haversine distances; Munnar is hilly. Planned: a road factor (×1.4) or OSRM.
+- Verified on the real data (3 profiles × 3 days, live Gemini + OSRM): all feasible, no repeated places, per-day
+  budget kept, `legs[i].minutes == visits[i].travel_minutes` on every day; 3 legs checked against OSRM `/route`
+  directly (9/1/29 min vs 8.3/0.7/28.9). Stop order changed vs Haversine on 7 of 9 days.
+- Heritage+religious 3-day plan left day 3 empty (Munnar data: 0 historical, 2 museum places; cap kept 13 worship).
+  **Fixed**: the cap per category is now `max(60% × visits, visits − places in the other categories)` → 21 places,
+  days 11 / 8 / 2. **Then fixed** the visit estimate: a stop = median shortlisted visit duration + 15 min travel
+  (`RECOMMEND_TRAVEL_MINUTES`), instead of a fixed 75 min. 3-day re-run (live + OSRM): A 7/7/4 (21 places, was
+  9/7/5 with 34), B 11/10/6 (27 places), C 7/6/6; all feasible, no repeats, budget kept.
+- The estimate still undercounts mixed lists (A: 5/day estimated, scheduler fits 7): short viewpoints sit next to
+  90-min nature places. It now tightens A's diversity cap (34 → 21 places). If A looks thin, raise
+  `RECOMMEND_CATEGORY_SHARE` or lower `RECOMMEND_TRAVEL_MINUTES`.
+- The scheduler fills early days first instead of balancing days (A: 9/7/5 visits).
 - Costs ignore `group_size`; `accessibility_required=true` rejects everything (there is no accessibility data).
 - A `delay` drops overlapping visits instead of shifting the day; `replan_trip` mutates the request's weather.
 
@@ -335,7 +358,7 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/plan` | preferences → recommend → schedule → itinerary (+ `trace_id`) |
+| `POST /api/plan` | preferences (+ optional `start`) → shortlist → recommend → road matrix → schedule → itinerary with per-day `route` (GeoJSON + legs), `stay_minutes`, `routing.source`, `cache_hit`. Example: `docs/examples/plan_response_munnar_3day.json` |
 | `POST /api/replan` | disruption (weather / closure / delay) on a day; `consent:false` = proposal, `true` = apply |
 | `POST /api/simulate/rain` | demo shortcut for a weather disruption window |
 | `GET /api/itineraries/{id}` | stored itinerary (in memory) |
@@ -391,3 +414,11 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
 - Python 3.11.9 on Windows, venv `.venv`. Secrets live only in `.env` (git-ignored).
 - If the DB password contains `%` or `@`, URL-encode it in `DATABASE_URL` (`%` → `%25`, `@` → `%40`).
 - Branches: work happens on feature branches; the team commits and merges.
+- Supabase re-sync after the 2026-10-21 filter change (not run yet). `fetched_pois` already has `wikidata_id`; only the
+  4 dropped places must go (the upsert never deletes rows):
+  ```bash
+  python -c "import os, psycopg; from dotenv import load_dotenv; load_dotenv(); c = psycopg.connect(os.environ['DATABASE_URL']); n = c.execute(\"DELETE FROM fetched_pois WHERE region = 'munnar' AND name = ANY(%s)\", (['LFGHS Munnar', 'Mar Baselios College of Engineering And Technology', 'Part of Mount Carmel Church', 'carmelgiri college Chappel'],)).rowcount; c.commit(); print('deleted', n)"
+  ```
+- Road-time cache: `python -m backend.app.services.routing --warm munnar` once while online (writes `.route_cache/`,
+  git-ignored). Day geometries are cached per exact stop sequence, so a new plan offline gets straight-line maps
+  (labelled `straight_line`) while its travel times still come from the warmed matrix.

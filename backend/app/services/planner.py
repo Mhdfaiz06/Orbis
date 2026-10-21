@@ -9,14 +9,13 @@ output come from the POI data and the deterministic scheduler.
 from __future__ import annotations
 
 import logging
-import math
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Optional
 
 from recommender.models import RecommendResponse, UserPreferences
-from recommender.service import RECOMMEND_MIN_FACTOR, get_mode, select
+from recommender.service import get_mode, select
 
 from ..config import Settings
 from ..observability import new_id, span, stage_hook, trace
@@ -47,6 +46,7 @@ from .pipeline import (
     to_trip_request,
 )
 from .poi_repository import load_region_pois
+from .routing import START_ID, DayRoute, Point, Router, get_router
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ class PlanOutcome:
     candidates: int
     shortlisted: int
     rain_reserve: list[str]
+    cache_hit: bool
     feasible: bool
     violations: list[str]
     warnings: list[str]
@@ -212,9 +213,30 @@ def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
 
 
 class PlannerService:
-    def __init__(self, settings: Settings, repository: ItineraryRepository) -> None:
+    def __init__(self, settings: Settings, repository: ItineraryRepository, router: Optional[Router] = None) -> None:
         self.settings = settings
         self.repository = repository
+        self.router = router or get_router(settings.routing_mode)
+
+    def _day_routes(self, itinerary: Itinerary, start: Point, matrix, source: str, days=None) -> dict[int, DayRoute]:
+        """Geometry + legs per day; legs read from the same matrix the scheduler used."""
+
+        routes = {}
+
+        for day, route in sorted(itinerary.daily_routes.items()):
+            if days is not None and day not in days:
+                continue
+
+            stops = [start] + [
+                Point(v.poi.id, v.poi.location.latitude, v.poi.location.longitude) for v in route.visits
+            ]
+
+            with span("routing.route", component="routing", input={"day": day, "stops": len(stops)}) as s:
+                routes[day] = self.router.day_route(stops, matrix, source)
+                s.output = {"legs": len(routes[day].legs), "source": routes[day].source}
+                s.meta["routing_source"] = routes[day].source
+
+        return routes
 
     def _alns_config(self) -> ALNSConfig:
         return ALNSConfig(
@@ -229,7 +251,12 @@ class PlannerService:
     # PLAN
     # --------------------------------------------------------
 
-    def plan(self, preferences: UserPreferences, region: str) -> PlanOutcome:
+    def plan(
+        self,
+        preferences: UserPreferences,
+        region: str,
+        start: Optional[tuple[float, float]] = None,
+    ) -> PlanOutcome:
         mode = get_mode(self.settings.recommender_mode)
         user = preferences.model_dump()
 
@@ -255,6 +282,7 @@ class PlannerService:
                     mode,
                     fallback=self.settings.recommender_fallback,
                     stage_hook=recommender_span,
+                    use_cache=self.settings.recommender_cache,
                 )
             except ValueError as e:
                 # A canned ranking that fails validation; live failures raise
@@ -284,7 +312,7 @@ class PlannerService:
                     if poi_id not in recommended_ids
                 ]
 
-                needed = math.ceil(selection.min_results / RECOMMEND_MIN_FACTOR)
+                needed = selection.visits_needed
 
                 if len(pois) < needed:
                     plan_warnings.append(
@@ -301,12 +329,40 @@ class PlannerService:
                     "per_day_budget": request.budget,
                 }
 
+            # Road travel matrix over recommended + reserve POIs + the day start point.
+            origin = Point(START_ID, *(start or self.settings.start_location))
+            points = [origin] + [Point(p.id, p.location.latitude, p.location.longitude) for p in pois + reserve]
+
+            with span(
+                "routing.matrix",
+                component="routing",
+                input={"points": len(points), "mode": self.router.mode},
+            ) as s:
+                routed = self.router.matrix(points, request.travel_mode)
+                s.output = {"pairs": len(routed.matrix), "requests": routed.requests}
+                s.meta["routing_source"] = routed.source
+
+                if routed.warning:
+                    s.meta["warning"] = routed.warning
+
+            if routed.warning:
+                plan_warnings.append(routed.warning)
+
+            request = replace(request, start_location_id=START_ID)
+
             result = schedule_trip(
                 pois,
                 request,
+                travel_matrix=routed.matrix,
                 alns_config=self._alns_config(),
                 stage_hook=stage_hook,
             )
+
+            day_routes = self._day_routes(result.itinerary, origin, routed.matrix, routed.source)
+
+            for day_route in day_routes.values():
+                if day_route.warning and day_route.warning not in plan_warnings:
+                    plan_warnings.append(day_route.warning)
 
             mandatory_ids = {p.id for p in pois if p.is_mandatory}
 
@@ -328,6 +384,10 @@ class PlannerService:
                 trip_budget=preferences.budget,
                 violations=violations,
                 warnings=plan_warnings + list(result.warnings),
+                travel_matrix=routed.matrix,
+                routing={"source": routed.source, "warning": routed.warning},
+                day_routes=day_routes,
+                start=origin,
             )
             self.repository.save(stored)
 
@@ -347,6 +407,7 @@ class PlannerService:
             candidates=len(poi_data),
             shortlisted=len(selection.shortlist.pois),
             rain_reserve=list(selection.shortlist.reserve_ids),
+            cache_hit=selection.cache_hit,
             feasible=not violations,
             violations=violations,
             warnings=stored.warnings,
@@ -482,7 +543,18 @@ class PlannerService:
                 s.output = {"feasible": not violations, "violations": violations}
 
             changes = compute_changes(day, route, new_route)
-            new_stored = replace(stored, itinerary=updated, violations=violations, warnings=warnings)
+            day_routes = dict(stored.day_routes)
+
+            if stored.start is not None:
+                day_routes.update(
+                    self._day_routes(
+                        updated, stored.start, stored.travel_matrix, stored.routing.get("source", "haversine"), {day}
+                    )
+                )
+
+            new_stored = replace(
+                stored, itinerary=updated, violations=violations, warnings=warnings, day_routes=day_routes
+            )
 
             if consent:
                 self.repository.save(new_stored)
@@ -537,7 +609,9 @@ class PlannerService:
             used_elsewhere.add(closed_poi)
 
         candidates = [p for p in stored.pois if p.id not in used_elsewhere]
-        travel_matrix = build_travel_matrix(stored.pois, travel_mode=request.travel_mode)
+        # Same matrix (OSRM or fallback) as the original plan, so replanned
+        # travel minutes stay consistent with the stored legs.
+        travel_matrix = stored.travel_matrix or build_travel_matrix(stored.pois, travel_mode=request.travel_mode)
 
         # Schedule only the remainder of the day, starting when the prefix ends.
         suffix_start = prefix[-1].departure_time.time() if prefix else request.daily_start_time
@@ -547,6 +621,8 @@ class PlannerService:
             number_of_days=1,
             daily_start_time=suffix_start,
             weather_condition=new_weather or request.weather_condition,
+            # The remainder departs from the last frozen stop (or the day start point).
+            start_location_id=prefix[-1].poi.id if prefix else request.start_location_id,
         )
 
         suffix_route = Route(visits=deepcopy(suffix))
@@ -620,14 +696,24 @@ class PlannerService:
             if start.date() == day_date:
                 rebuilt = rebuild_route(
                     remainder,
-                    replace(request, start_date=day_date, number_of_days=1, daily_start_time=start.time()),
+                    replace(
+                        request,
+                        start_date=day_date,
+                        number_of_days=1,
+                        daily_start_time=start.time(),
+                        # With a prefix the leg is already in `start`; without one, rebuild adds the start leg.
+                        start_location_id=None if prefix else request.start_location_id,
+                    ),
                     travel_matrix,
                 )
 
                 if rebuilt is not None:
-                    first = rebuilt.visits[0]
-                    first.travel_time_from_previous = travel_minutes
-                    first.travel_distance_from_previous = travel_km
+                    if prefix:
+                        # rebuild_route started the clock after this leg; record it on the visit.
+                        first = rebuilt.visits[0]
+                        first.travel_time_from_previous = travel_minutes
+                        first.travel_distance_from_previous = travel_km
+
                     return rebuilt.visits
 
             dropped = remainder.pop()

@@ -198,14 +198,16 @@ def test_diversity_cap_limits_one_category_when_several_are_listed():
     cap = category_cap(user)  # 7 visits fit a 09:00-18:00 day -> ceil(7 * 0.6)
     assert cap == 5
 
-    recs = [_rec(f"r{i}", 9 - i * 0.1) for i in range(8)] + [_rec("m1", 3), _rec("r9", 1, mandatory=True)]
-    rows = _cat_rows([(f"r{i}", "religious") for i in range(10)] + [("m1", "museum")])
+    recs = [_rec(f"r{i}", 9 - i * 0.1) for i in range(8)] + [
+        _rec("m1", 3), _rec("m2", 2), _rec("r9", 1, mandatory=True),
+    ]
+    rows = _cat_rows([(f"r{i}", "religious") for i in range(10)] + [("m1", "museum"), ("m2", "museum")])
 
     kept, dropped = diversify(RecommendResponse(recommended_places=recs), rows, user)
     kept_ids = [r.poi_id for r in kept.recommended_places]
 
     # The must-visit stays and counts towards the cap; the lowest-scored extras go.
-    assert "r9" in kept_ids and "m1" in kept_ids
+    assert "r9" in kept_ids and {"m1", "m2"} <= set(kept_ids)
     assert sum(i.startswith("r") for i in kept_ids) == cap
     assert dropped == ["r4", "r5", "r6", "r7"]
 
@@ -235,5 +237,110 @@ def test_selection_applies_the_diversity_cap(monkeypatch):
     by_id = {p["poi_id"]: p for p in rows}
     cats = [by_id[r.poi_id]["category"] for r in selection.response.recommended_places]
 
-    assert cats.count("religious") == 5
-    assert len(selection.capped_ids) == 5
+    # Only worship sites were returned, so the cap keeps enough to fill the day (7 visits).
+    assert cats.count("religious") == 7
+    assert len(selection.capped_ids) == 3
+
+
+def test_cap_never_leaves_days_empty_when_other_categories_are_thin():
+    from recommender.service import diversify
+
+    # 3-day heritage + religious + museum trip: 21 visits fit, only 2 museums exist.
+    user = prefs(number_of_days=3, preferred_categories=["historical", "religious", "museum"])
+    recs = [_rec(f"r{i:02d}", 9 - i * 0.1) for i in range(25)] + [_rec("m1", 5), _rec("m2", 4)]
+    rows = _cat_rows([(f"r{i:02d}", "religious") for i in range(25)] + [("m1", "museum"), ("m2", "museum")])
+
+    kept, dropped = diversify(RecommendResponse(recommended_places=recs), rows, user)
+    ids = [r.poi_id for r in kept.recommended_places]
+
+    # 21 visits - 2 museums = 19 worship sites (the plain 60% cap would allow only 13).
+    assert sum(i.startswith("r") for i in ids) == 19
+    assert {"m1", "m2"} <= set(ids)
+    assert len(dropped) == 6
+
+
+@pytest.fixture
+def empty_cache():
+    from recommender.service import clear_cache
+
+    clear_cache()
+    yield
+    clear_cache()
+
+
+def test_cache_reuses_a_validated_live_reply(monkeypatch, empty_cache):
+    rows = dataset()
+    prompts = fake_llm(monkeypatch, [valid_reply(rows)])
+    hook = Recorder()
+
+    first = select(prefs(), rows, "live", fallback="none", use_cache=True)
+    second = select(prefs(), rows, "live", fallback="none", use_cache=True, stage_hook=hook)
+
+    assert len(prompts) == 1
+    assert (first.cache_hit, second.cache_hit) == (False, True)
+    assert second.response == first.response
+    llm = next(s for s in hook.spans if s["stage"] == "recommend.llm")
+    assert llm["meta"]["cache_hit"] is True
+    # The validator still runs on a cache hit.
+    assert "recommend.validate" in hook.stages()
+
+
+def test_cache_key_changes_with_preferences(monkeypatch, empty_cache):
+    rows = dataset()
+    prompts = fake_llm(monkeypatch, [valid_reply(rows), valid_reply(rows)])
+
+    select(prefs(), rows, "live", fallback="none", use_cache=True)
+    other = select(prefs(budget=4000), rows, "live", fallback="none", use_cache=True)
+
+    assert len(prompts) == 2 and not other.cache_hit
+
+
+def test_corrupted_cache_entry_is_rejected_not_trusted(monkeypatch, empty_cache):
+    from recommender import service
+
+    rows = dataset()
+    fake_llm(monkeypatch, [valid_reply(rows)])
+    select(prefs(), rows, "live", fallback="none", use_cache=True)
+    [key] = service._CACHE
+    service._CACHE[key]["recommended_places"][0]["poi_id"] = "munnar_999"
+
+    with pytest.raises(ValueError, match="munnar_999"):
+        select(prefs(), rows, "live", fallback="none", use_cache=True)
+
+
+def test_cache_is_off_by_default(monkeypatch, empty_cache):
+    monkeypatch.delenv("RECOMMENDER_CACHE", raising=False)
+    rows = dataset()
+    prompts = fake_llm(monkeypatch, [valid_reply(rows), valid_reply(rows)])
+
+    select(prefs(), rows, "live", fallback="none")
+    again = select(prefs(), rows, "live", fallback="none")
+
+    assert len(prompts) == 2 and not again.cache_hit
+
+
+def test_visit_estimate_follows_candidate_durations():
+    from recommender.service import RECOMMEND_SLOT_MINUTES, slot_minutes, visits_needed
+
+    short = [{"visit_duration_minutes": m} for m in (30, 45, 45, 45, 75)]   # median 45 + 15 travel
+    long = [{"visit_duration_minutes": m} for m in (90, 120, 150)]          # median 120 + 15
+
+    assert slot_minutes(short) == 60
+    assert slot_minutes(long) == 135
+    assert slot_minutes([]) == RECOMMEND_SLOT_MINUTES
+    # 09:00-18:00 = 540 min: 9 short stops a day vs 4 long ones; 3 days.
+    assert visits_needed(prefs(number_of_days=3), short) == 27
+    assert visits_needed(prefs(number_of_days=3), long) == 12
+    assert visits_needed(prefs(number_of_days=3)) == 3 * (540 // RECOMMEND_SLOT_MINUTES)
+
+
+def test_short_worship_stops_raise_the_cap_and_the_request():
+    from recommender.service import category_cap, result_limits
+
+    user = prefs(number_of_days=3, preferred_categories=["religious", "museum"])
+    worship = [{"poi_id": f"r{i}", "category": "religious", "visit_duration_minutes": 45} for i in range(40)]
+
+    # 60-min slots -> 9 a day -> 27 visits: cap ceil(27 * 0.6) = 17 (was 13 with the fixed 75-min slot).
+    assert category_cap(user, worship) == 17
+    assert result_limits(user, 40, worship) == (40, 40)
+    assert category_cap(user) == 13

@@ -17,6 +17,9 @@ from ..schemas import (
     ItineraryOut,
     PlanRequest,
     PlanResponse,
+    RouteOut,
+    RoutingOut,
+    StartOut,
     RecommendationOut,
     ReplanRequest,
     ReplanResponse,
@@ -64,6 +67,7 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                 lat=v.poi.location.latitude,
                 lon=v.poi.location.longitude,
                 arrival=v.arrival_time.strftime("%H:%M"),
+                stay_minutes=int((v.departure_time - v.arrival_time).total_seconds() // 60),
                 departure=v.departure_time.strftime("%H:%M"),
                 travel_minutes=v.travel_time_from_previous,
                 travel_km=round(v.travel_distance_from_previous, 2),
@@ -89,6 +93,7 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                     distance_km=round(route.total_distance_km, 2),
                     travel_minutes=route.total_travel_time_minutes,
                 ),
+                route=_route_out(stored.day_routes.get(day)),
             )
         )
 
@@ -107,7 +112,16 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
         feasible=feasible,
         violations=violations,
         warnings=warnings,
+        routing=RoutingOut(**stored.routing) if stored.routing else None,
+        start=StartOut(poi_id=stored.start.id, lat=stored.start.lat, lon=stored.start.lon) if stored.start else None,
     )
+
+
+def _route_out(day_route) -> Optional[RouteOut]:
+    if day_route is None:
+        return None
+
+    return RouteOut(geometry=day_route.geometry, legs=day_route.legs, source=day_route.source)
 
 
 def _http_error(e: Exception) -> HTTPException:
@@ -186,13 +200,15 @@ def get_itinerary(itinerary_id: str, planner: PlannerService = Depends(get_plann
 @router.post("/api/plan", response_model=PlanResponse)
 def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
     try:
-        outcome = planner.plan(body.preferences, body.region)
+        start = (body.start.lat, body.start.lon) if body.start else None
+        outcome = planner.plan(body.preferences, body.region, start)
     except Exception as e:
         raise _http_error(e) from e
 
     return PlanResponse(
         trace_id=outcome.trace_id,
         recommender_mode=outcome.recommender_mode,
+        cache_hit=outcome.cache_hit,
         candidates=outcome.candidates,
         shortlisted=outcome.shortlisted,
         rain_reserve=outcome.rain_reserve,

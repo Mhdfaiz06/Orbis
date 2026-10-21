@@ -9,7 +9,7 @@
 | 5 | Agentic monitor (n8n+LangGraph) not in repo; earlier prototype used a dummy replanner | No automatic replan | Phase 3 |
 | 6 | Scheduler tests need `pytest` | `unittest discover` shows import errors | `pip install -r requirements.txt` (old numpy/pandas pins required Py ≥3.12; removed — unused) |
 | 7 | `entry_cost`, durations, indoor flags and opening hours are defaults, not real data; `data/overrides/munnar.json` values are all estimates | Plans less realistic | Verify overrides, add source URLs; real data in Phase 4 |
-| 8 | Travel times are Haversine, not road distance (Munnar is hilly) | Optimistic timings | Road factor or OSRM |
+| 8 | ~~Travel times are Haversine, not road distance~~ | — | **Fixed**: OSRM `/table` matrix + disk cache; Haversine x1.4 only as a labelled fallback. Public OSRM server is rate-limited: warm the cache before demos |
 | 9 | Category vocabulary differs (Orbis 10 vs recommender vocab vs scheduler `POIType`) | Mapping bugs | Single mapping table in `docs/API_CONTRACTS.md` + code; test it |
 | 10 | Two LLM providers appeared in designs (Claude vs Gemini) | Confusion | Gemini only (decided) |
 | 11 | In-memory conflation, not PostGIS | Scale/consistency | Phase 4 |
@@ -21,7 +21,7 @@
 | 17 | Costs ignore `group_size` (entry_cost is per person) | Budget check optimistic for groups | Multiply in scheduler or adapter once prices are real |
 | 18 | `accessibility_required=true` rejects every POI (no `wheelchair_accessible` data) | Empty plan | Add accessibility data/overrides before exposing the toggle |
 | 19 | Replan weather applies to the whole rest of the day; `delay` drops overlapping visits instead of shifting the day | Coarser than real conditions | Time-windowed weather in the scheduler; real delay model |
-| 20 | Replacements come only from recommended POIs; with the sample data there is no spare indoor place, so rain only removes stops | Weak rain demo | Use fetched data; optionally keep a rain-reserve of indoor POIs in /api/plan |
+| 20 | (Mitigated: indoor rain reserve in the shortlist.) Replacements come only from recommended POIs; with the sample data there is no spare indoor place, so rain only removes stops | Weak rain demo | Use fetched data; optionally keep a rain-reserve of indoor POIs in /api/plan |
 | 21 | `replan_trip` used the trip start date for day N (fixed in this change) and mutates `current_itinerary.trip_request.weather_condition` | Wrong dates / side effects for direct callers | Date fixed; backend passes copies. Remove the mutation in the scheduler |
 | 22 | Itineraries and traces are in memory | Lost on restart | Postgres repository (interface ready) |
 | 23 | Supabase already has a hand-designed `pois` table (districts, climate, opening hours; 0 rows) that does not match the fetch engine | `--db` would fail on the old table name | Fetch engine writes `fetched_pois` instead; decide later whether to migrate into `pois` |

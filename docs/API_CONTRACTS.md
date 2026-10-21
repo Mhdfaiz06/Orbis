@@ -10,7 +10,8 @@ Array of:
 ```
 Categories: `historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure`.
 `subcategory`: `church | temple | mosque` for `religious` (null if unknown or another category); from the OSM `religion`
-tag, else name/label words. Not part of the recommender's input model (the backend strips it before the LLM).
+tag, else name/label words. `wikidata_id` (e.g. `"Q1234"` or null): popularity signal for the backend shortlist.
+Neither is part of the recommender's input model (the backend strips them before the LLM).
 `entry_cost` = 0 and duration/indoor are category defaults (not sourced).
 
 ## 2. Recommender (`recommender/` package)
@@ -37,10 +38,12 @@ Weather words understood by the recommender's weather score: `clear, cloudy, rai
    `SHORTLIST_TOPUP_MAX` popular non-matching places. Must-visits always in; plus `SHORTLIST_INDOOR_RESERVE` indoor
    places (museums first) as the rain reserve. Span output counts `matching`, `topup`, `reserve`.
 2. `recommend.llm` + `recommend.validate` on the shortlist only (contract fields). The LLM is asked for 2-3x the visits
-   that fit (`RECOMMEND_SLOT_MINUTES` per stop; `RECOMMEND_MIN_FACTOR`/`RECOMMEND_MAX_FACTOR`, cap `RECOMMEND_MAX`); the
+   that fit (a stop = median shortlisted `visit_duration_minutes` + `RECOMMEND_TRAVEL_MINUTES` (15), min
+   `RECOMMEND_MIN_SLOT_MINUTES` (30); `RECOMMEND_SLOT_MINUTES` (75) when no durations are known; `RECOMMEND_MIN_FACTOR`/`RECOMMEND_MAX_FACTOR`, cap `RECOMMEND_MAX`); the
    validated list is cut to the max, keeping must-visits.
    **Diversity cap**: when `preferred_categories` has 2+ entries, each category keeps at most
-   `ceil(visits_needed x RECOMMEND_CATEGORY_SHARE)` places (best scores first; must-visits stay and count). Dropped ids
+   `max(ceil(visits_needed x RECOMMEND_CATEGORY_SHARE), visits_needed - places of the other categories)` places
+   (best scores first; must-visits stay and count), so the cap never leaves days empty when other categories are thin. Dropped ids
    are in the `adapter` span as `category_capped`.
 3. Invalid live reply (bad JSON, unknown id, renamed POI, bad score) -> one retry (`RECOMMENDER_RETRIES`, each attempt
    is a `recommend.llm` span; rejected ones have `meta.rejected=true`). Then `RecommenderUnavailable` (HTTP 502), unless
@@ -61,6 +64,7 @@ Weather words understood by the recommender's weather score: `clear, cloudy, rai
 | `SHORTLIST_SAME_NAME_RADIUS_KM` | 3 | "Anamudi" vs "Anamudi Peak" counted once within this radius |
 | `RECOMMEND_SLOT_MINUTES`, `RECOMMEND_MIN_FACTOR`, `RECOMMEND_MAX_FACTOR`, `RECOMMEND_MAX` | 75, 2.0, 3.0, 40 | how many places to ask for |
 | `RECOMMEND_CATEGORY_SHARE` | 0.6 | diversity cap (share of the estimated visits per category) |
+| `RECOMMENDER_CACHE` | 0 | `1`: reuse live replies in memory, keyed by preferences + shortlist ids + model + limits; validated on every hit; `recommend.llm` span `meta.cache_hit` |
 
 `recommend(...)` (used by the standalone app) ranks exactly the list it is given: no shortlist, no retry.
 
@@ -81,30 +85,57 @@ visit_duration_minutes; entry_cost; indoor; outdoor; opening_windows=override or
 suitable_weather = all, except outdoor-only POIs exclude rain/heavy_rain/storm`.
 `MAP` (`CATEGORY_TO_POI_TYPE`): historical→heritage, nature→nature, religious→`subcategory` (church/temple/mosque); without one, temple unless the name says church/cathedral/chapel or mosque/masjid/juma,
 museum→museum, adventure→attraction, wildlife→nature, shopping→shopping, viewpoint→viewpoint, beach→beach, leisure→park.
+**Start point.** Each day starts at a start point (`/api/plan` `"start": {"lat","lon"}`, default `START_LAT`/`START_LON` =
+Munnar town centre). It is not a POI and never a visit: the backend adds it to the travel matrix as `__start__` and sets
+`TripRequest.start_location_id="__start__"`; the scheduler (`travel.start_leg`, used by `check_visit_timing` and
+`rebuild_route`) then times the first stop after the start leg. Without a matrix entry for the start (old callers) the
+first stop starts at `daily_start_time` with no travel, as before.
+
+**Travel matrix** (`backend/app/services/routing.py`): one OSRM `/table` matrix over recommended + rain-reserve POIs +
+start point (max `OSRM_MAX_COORDS`=100 coordinates per request; larger sets are chunked into source/destination blocks),
+passed to `schedule_trip` and stored with the itinerary; replans reuse it. Minutes = ceil(OSRM seconds / 60), km = metres
+/ 1000. Every OSRM response is cached in `.route_cache/` (key = hash of URL, profile, coordinates, query); cached `/table`
+responses are indexed per pair, so any subset of warmed POIs needs no network
+(`python -m backend.app.services.routing --warm munnar`). `ROUTING_MODE=haversine` or an OSRM failure
+(`ROUTING_TIMEOUT_S`=10, `ROUTING_RETRIES`=1) gives straight-line km x `HAVERSINE_ROAD_FACTOR` (1.4) at 30 km/h; a
+failure is reported as `source="haversine_fallback"` plus a warning, never silently.
+
 `TripRequest` from UserPreferences: dates/times parsed; `weather_condition` via aliases (`clear, sunny, cloudy, rain, rainy, heavy_rain, storm, hot, unknown`);
 travel_mode aliases (`driving/car/taxi, walking, cycling, transit/bus`); **`budget` = trip budget / number_of_days** (the scheduler enforces budget per
 daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandatory`, because `validate_route` checks `request.must_visit` on every day);
-`return_to_start=false`. Bad values → HTTP 422.
+`return_to_start=false`; `start_location_id="__start__"`. Bad values → HTTP 422.
 
 ## 4. Backend API (`backend/app/api/routes.py`, schemas in `backend/app/schemas/`)
 `POST /api/plan`
 ```json
-{"preferences": { ...UserPreferences... }, "region": "munnar"}
+{"preferences": { ...UserPreferences... }, "region": "munnar", "start": {"lat": 10.0889, "lon": 77.0595}}
 ```
+(`start` optional.) Full real example: `docs/examples/plan_response_munnar_3day.json`.
 →
 ```json
-{"trace_id":"...","recommender_mode":"live|canned|canned_fallback","candidates":194,"shortlisted":42,
+{"trace_id":"...","recommender_mode":"live|canned|canned_fallback","cache_hit":false,"candidates":190,"shortlisted":42,
  "rain_reserve":["munnar_064","..."],
  "recommended":[{"poi_id","name","recommendation_score","score_breakdown":{...},"reason","mandatory"}],
  "itinerary":{"itinerary_id":"...","region":"munnar","version":1,
    "days":[{"day":1,"date":"2026-11-03","visits":[{"poi_id","name","category","lat","lon","arrival":"09:00","departure":"09:45",
-            "travel_minutes","travel_km","waiting_minutes","entry_cost","indoor","outdoor","mandatory","locked",
+            "stay_minutes":45,"travel_minutes","travel_km","waiting_minutes","entry_cost","indoor","outdoor","mandatory","locked",
             "status":"planned|completed|...","recommendation_score","reason"}],
-            "totals":{"cost","distance_km","travel_minutes"}}],
+            "totals":{"cost","distance_km","travel_minutes"},
+            "route":{"geometry":{"type":"LineString","coordinates":[[lon,lat],...]},
+                     "legs":[{"from_poi_id":"__start__","to_poi_id":"munnar_108","minutes":9,"km":4.99}, ...],
+                     "source":"osrm|cache|haversine|haversine_fallback|straight_line"}}],
    "totals":{"cost","distance_km","travel_minutes"},"budget":5000,"score":0.0,
-   "feasible":true,"violations":[],"warnings":[]}}
+   "feasible":true,"violations":[],"warnings":[],
+   "routing":{"source":"osrm|cache|haversine|haversine_fallback","warning":null},
+   "start":{"poi_id":"__start__","lat":10.0889,"lon":77.0595}}}
 ```
-`candidates` = places in the data, `shortlisted` = places sent to the recommender, `rain_reserve` = indoor reserve ids.
+`candidates` = places in the data, `shortlisted` = places sent to the recommender, `rain_reserve` = indoor reserve ids,
+`cache_hit` = the live ranking came from `RECOMMENDER_CACHE` (validated again).
+Per visit: `stay_minutes` = departure − arrival; `travel_minutes`/`travel_km` = from the previous stop (the start point for
+the first visit). Per day `route.legs[i]` is the leg into `visits[i]` (same matrix, so `legs[i].minutes ==
+visits[i].travel_minutes`); `route.geometry` is the OSRM road shape (`overview=full`, ~100-4000 points per day) or straight
+lines between stops when `route.source` is `straight_line`/`haversine*`. `routing.source` is the matrix source:
+`osrm` (fetched), `cache` (from `.route_cache/`), `haversine` (configured), `haversine_fallback` (OSRM failed; warning set).
 Errors: 422 invalid input or canned result rejected; 502 live recommender failed after the retry (invalid replies,
 unreachable, key missing) and no fallback; 503 POI file missing.
 `feasible=false` lists violations from the scheduler plus independent checks (opening hours, day window, weekday closures, total budget, duplicates, missing must-visits).

@@ -21,6 +21,7 @@ from ..scoring import (
 from ..travel import (
     TravelMatrix,
     get_travel_info,
+    start_leg,
 )
 
 
@@ -68,7 +69,12 @@ def rebuild_route(
         travel_time = 0
         travel_distance = 0.0
 
-        if previous_poi_id is not None:
+        if previous_poi_id is None:
+            # First stop: travel from the start location when the matrix has it.
+            travel_time, travel_distance = start_leg(request, poi.id, travel_matrix)
+            current_time += timedelta(minutes=travel_time)
+
+        else:
 
             travel_info = get_travel_info(
                 travel_matrix,

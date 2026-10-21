@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 structure.txt
 .fetch_cache/
+.route_cache/
 data/*_pois.json
 
 # Markdown docs stay local; only README.md and PROGRESS.md are tracked

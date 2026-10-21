@@ -11,9 +11,16 @@ from recommender.models import ScoreBreakdown, UserPreferences
 HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
+class StartIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class PlanRequest(BaseModel):
     preferences: UserPreferences
     region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
+    # Each day's origin; default START_LAT/START_LON (Munnar town centre).
+    start: Optional[StartIn] = None
 
 
 class VisitOut(BaseModel):
@@ -24,6 +31,9 @@ class VisitOut(BaseModel):
     lon: float
     arrival: str
     departure: str
+    # departure - arrival
+    stay_minutes: int
+    # from the previous stop (the day start point for the first visit)
     travel_minutes: int
     travel_km: float
     waiting_minutes: int
@@ -43,11 +53,39 @@ class DayTotals(BaseModel):
     travel_minutes: int
 
 
+class LegOut(BaseModel):
+    from_poi_id: str
+    to_poi_id: str
+    minutes: int
+    km: float
+
+
+class RouteOut(BaseModel):
+    # GeoJSON LineString, [lon, lat] pairs
+    geometry: dict
+    legs: list[LegOut]
+    # osrm | cache | haversine | haversine_fallback | straight_line
+    source: str
+
+
 class DayOut(BaseModel):
     day: int
     date: str
     visits: list[VisitOut]
     totals: DayTotals
+    route: Optional[RouteOut] = None
+
+
+class StartOut(BaseModel):
+    poi_id: str
+    lat: float
+    lon: float
+
+
+class RoutingOut(BaseModel):
+    # osrm | cache | haversine | haversine_fallback
+    source: str
+    warning: Optional[str] = None
 
 
 class ItineraryOut(BaseModel):
@@ -61,6 +99,8 @@ class ItineraryOut(BaseModel):
     feasible: bool
     violations: list[str]
     warnings: list[str]
+    routing: Optional[RoutingOut] = None
+    start: Optional[StartOut] = None
 
 
 class RecommendationOut(BaseModel):
@@ -76,6 +116,8 @@ class PlanResponse(BaseModel):
     trace_id: str
     # live | canned | canned_fallback
     recommender_mode: str
+    # true when the live ranking came from RECOMMENDER_CACHE (validator still applied)
+    cache_hit: bool
     candidates: int
     shortlisted: int
     rain_reserve: list[str]

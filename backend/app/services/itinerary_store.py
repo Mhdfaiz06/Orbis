@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Optional, Protocol
 
 from ..scheduling.models import POI, Itinerary
 
@@ -32,6 +32,14 @@ class StoredItinerary:
     trip_budget: float = 0.0
     violations: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # Travel matrix used to schedule (OSRM or fallback); reused by replans.
+    travel_matrix: dict = field(default_factory=dict)
+    # {"source": osrm|cache|haversine|haversine_fallback, "warning": str|None}
+    routing: dict = field(default_factory=dict)
+    # day -> routing.DayRoute (geometry + legs)
+    day_routes: dict = field(default_factory=dict)
+    # routing.Point of the day origin (id routing.START_ID)
+    start: Optional[object] = None
 
 
 class ItineraryRepository(Protocol):

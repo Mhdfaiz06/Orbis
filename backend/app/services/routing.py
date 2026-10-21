@@ -1,0 +1,356 @@
+"""
+Road travel times and day geometry from OSRM, with a disk cache.
+
+    ROUTING_MODE=osrm       (default) OSRM /table for the matrix, /route for geometry
+    ROUTING_MODE=haversine  straight-line distance x HAVERSINE_ROAD_FACTOR, no network
+
+Every OSRM response is cached under .route_cache/ (git-ignored), keyed by a
+hash of the request (coordinates + options). Cached /table responses are
+also indexed pair by pair, so a matrix for any subset of warmed POIs is
+built without the network:
+
+    python -m backend.app.services.routing --warm munnar
+
+Failure policy: ROUTING_TIMEOUT_S per request, ROUTING_RETRIES retries,
+then the WHOLE matrix falls back to Haversine x HAVERSINE_ROAD_FACTOR and
+the result says so (source="haversine_fallback" + a warning). Never silent.
+
+Leg minutes/km reported per day are read from the same matrix the
+scheduler used, so visit.travel_minutes always equals the leg minutes;
+/route only adds the drawn geometry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import math
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+import requests
+
+from ..config import REPO_ROOT
+from ..scheduling.models import TravelInfo, TravelMode
+from ..scheduling.travel import TravelMatrix, estimate_travel_time, haversine_distance
+
+logger = logging.getLogger(__name__)
+
+ROUTING_MODES = ("osrm", "haversine")
+
+OSRM_URL = os.getenv("OSRM_URL", "https://router.project-osrm.org").rstrip("/")
+OSRM_PROFILE = os.getenv("OSRM_PROFILE", "driving")
+ROUTING_TIMEOUT_S = float(os.getenv("ROUTING_TIMEOUT_S", "10"))
+ROUTING_RETRIES = int(os.getenv("ROUTING_RETRIES", "1"))
+# OSRM's public server accepts at most 100 coordinates per /table request.
+OSRM_MAX_COORDS = int(os.getenv("OSRM_MAX_COORDS", "100"))
+# Seconds between requests while warming (the public server is rate-limited).
+OSRM_WARM_SLEEP_S = float(os.getenv("OSRM_WARM_SLEEP_S", "1.5"))
+# Straight line -> road distance in hilly Munnar (KNOWN_ISSUES #8).
+HAVERSINE_ROAD_FACTOR = float(os.getenv("HAVERSINE_ROAD_FACTOR", "1.4"))
+ROUTE_CACHE_DIR = Path(os.getenv("ROUTE_CACHE_DIR", str(REPO_ROOT / ".route_cache")))
+
+# Pseudo-POI id of the day's start point in the travel matrix.
+START_ID = "__start__"
+
+SOURCES = ("osrm", "cache", "haversine", "haversine_fallback")
+
+
+class RoutingError(RuntimeError):
+    """OSRM failed after the retry (only raised internally; callers get a fallback)."""
+
+
+@dataclass(frozen=True)
+class Point:
+    id: str
+    lat: float
+    lon: float
+
+    @property
+    def coord(self) -> str:
+        return f"{self.lon:.6f},{self.lat:.6f}"
+
+
+@dataclass
+class MatrixResult:
+    matrix: TravelMatrix
+    # osrm | cache | haversine | haversine_fallback
+    source: str
+    warning: Optional[str] = None
+    requests: int = 0
+
+
+@dataclass
+class DayRoute:
+    geometry: dict
+    legs: list[dict]
+    # osrm | cache | straight_line (no geometry from OSRM) | haversine*
+    source: str
+    warning: Optional[str] = None
+
+
+@dataclass
+class Router:
+    mode: str = "osrm"
+    url: str = OSRM_URL
+    profile: str = OSRM_PROFILE
+    # None = ROUTE_CACHE_DIR (read at use time so tests can redirect it).
+    cache_dir: Optional[Path] = None
+    timeout: float = ROUTING_TIMEOUT_S
+    retries: int = ROUTING_RETRIES
+    max_coords: int = OSRM_MAX_COORDS
+    road_factor: float = HAVERSINE_ROAD_FACTOR
+    # None = requests.get (looked up at call time so tests can block it).
+    http_get: Optional[Callable] = None
+    sleep: Callable[[float], None] = time.sleep
+    _pairs: Optional[dict] = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.cache_dir is None:
+            self.cache_dir = ROUTE_CACHE_DIR
+
+        if self.mode not in ROUTING_MODES:
+            raise ValueError(f"Unknown ROUTING_MODE '{self.mode}'. Expected one of: {', '.join(ROUTING_MODES)}.")
+
+    # --------------------------------------------------------
+    # HTTP + cache
+    # --------------------------------------------------------
+
+    def _cache_path(self, service: str, coords: str, query: str) -> Path:
+        key = hashlib.sha256(f"{self.url}|{service}|{self.profile}|{coords}|{query}".encode()).hexdigest()[:32]
+        return self.cache_dir / f"{service}_{key}.json"
+
+    def _get(self, service: str, coords: str, query: str) -> tuple[dict, bool]:
+        """(OSRM JSON, from_cache). Raises RoutingError after the retries."""
+
+        path = self._cache_path(service, coords, query)
+
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))["response"], True
+
+        url = f"{self.url}/{service}/v1/{self.profile}/{coords}?{query}"
+        last: Optional[Exception] = None
+
+        for attempt in range(1, self.retries + 2):
+            try:
+                get = self.http_get or requests.get
+                resp = get(url, timeout=self.timeout, headers={"User-Agent": "Orbis-capstone/0.1"})
+                resp.raise_for_status()
+                body = resp.json()
+
+                if body.get("code") != "Ok":
+                    raise RoutingError(f"OSRM {service} answered {body.get('code')}: {body.get('message')}")
+
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    json.dumps({"service": service, "coords": coords, "query": query, "response": body}),
+                    encoding="utf-8",
+                )
+                self._pairs = None  # re-index on next use
+                return body, False
+            except (requests.RequestException, ValueError, RoutingError) as e:
+                last = e
+                logger.warning("OSRM %s attempt %d failed: %s", service, attempt, e)
+
+                if attempt <= self.retries:
+                    self.sleep(1.0)
+
+        raise RoutingError(f"OSRM {service} failed after {self.retries + 1} attempt(s): {last}")
+
+    def _pair_index(self) -> dict:
+        """(from 'lon,lat', to 'lon,lat') -> (seconds, metres) from every cached /table response."""
+
+        if self._pairs is not None:
+            return self._pairs
+
+        pairs: dict = {}
+
+        for path in sorted(self.cache_dir.glob("table_*.json")) if self.cache_dir.exists() else []:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                logger.warning("Ignoring unreadable route cache file %s.", path)
+                continue
+
+            _index_table(pairs, data["coords"], data["query"], data["response"])
+
+        self._pairs = pairs
+        return pairs
+
+    # --------------------------------------------------------
+    # MATRIX
+    # --------------------------------------------------------
+
+    def matrix(self, points: list[Point], travel_mode: TravelMode = TravelMode.DRIVING) -> MatrixResult:
+        if self.mode == "haversine":
+            return MatrixResult(self._haversine(points, travel_mode), "haversine")
+
+        coords = sorted({p.coord for p in points})
+        pairs = self._pair_index()
+        missing = [c for c in coords if any((c, d) not in pairs for d in coords if d != c)]
+
+        if not missing:
+            return MatrixResult(_from_pairs(points, pairs), "cache")
+
+        try:
+            count = self._fetch_tables(coords)
+            matrix = _from_pairs(points, self._pair_index())
+        except (RoutingError, KeyError) as e:
+            # KeyError: OSRM could not route some pair (null duration).
+            warning = f"Road routing unavailable ({e}); travel times are straight-line x{self.road_factor}."
+            logger.warning(warning)
+            return MatrixResult(self._haversine(points, travel_mode), "haversine_fallback", warning)
+
+        return MatrixResult(matrix, "osrm" if count else "cache", requests=count)
+
+    def _fetch_tables(self, coords: list[str], pause: float = 0.0) -> int:
+        """Fetch /table blocks covering every pair of coords; returns the number of network calls."""
+
+        half = max(1, self.max_coords // 2)
+        groups = [coords[i : i + half] for i in range(0, len(coords), half)] if len(coords) > self.max_coords else [coords]
+        calls = 0
+
+        for a in groups:
+            for b in groups:
+                block = a if a is b else a + b
+                query = "annotations=duration,distance"
+
+                if a is not b:
+                    query += "&sources=" + ";".join(map(str, range(len(a))))
+                    query += "&destinations=" + ";".join(map(str, range(len(a), len(block))))
+
+                _, cached = self._get("table", ";".join(block), query)
+
+                if not cached:
+                    calls += 1
+
+                    if pause:
+                        self.sleep(pause)
+
+        return calls
+
+    def _haversine(self, points: list[Point], travel_mode: TravelMode) -> TravelMatrix:
+        matrix: TravelMatrix = {}
+
+        for a in points:
+            for b in points:
+                km = 0.0 if a.id == b.id else haversine_distance(a.lat, a.lon, b.lat, b.lon) * self.road_factor
+                matrix[(a.id, b.id)] = TravelInfo(
+                    from_poi_id=a.id,
+                    to_poi_id=b.id,
+                    distance_km=km,
+                    travel_time_minutes=estimate_travel_time(km, travel_mode),
+                    travel_mode=travel_mode,
+                    is_estimated=True,
+                )
+
+        return matrix
+
+    # --------------------------------------------------------
+    # DAY ROUTE
+    # --------------------------------------------------------
+
+    def day_route(self, stops: list[Point], matrix: TravelMatrix, matrix_source: str) -> DayRoute:
+        """Geometry for the ordered stops; leg minutes/km always come from the matrix."""
+
+        legs = [
+            {
+                "from_poi_id": a.id,
+                "to_poi_id": b.id,
+                "minutes": matrix[(a.id, b.id)].travel_time_minutes,
+                "km": round(matrix[(a.id, b.id)].distance_km, 2),
+            }
+            for a, b in zip(stops, stops[1:])
+        ]
+        straight = {"type": "LineString", "coordinates": [[p.lon, p.lat] for p in stops]}
+
+        if len(stops) < 2 or self.mode == "haversine" or matrix_source == "haversine_fallback":
+            return DayRoute(straight, legs, matrix_source)
+
+        try:
+            body, cached = self._get(
+                "route", ";".join(p.coord for p in stops), "overview=full&geometries=geojson&steps=false"
+            )
+        except RoutingError as e:
+            warning = f"Road geometry unavailable ({e}); the map shows straight lines between stops."
+            logger.warning(warning)
+            return DayRoute(straight, legs, "straight_line", warning)
+
+        return DayRoute(body["routes"][0]["geometry"], legs, "cache" if cached else "osrm")
+
+    # --------------------------------------------------------
+    # WARM
+    # --------------------------------------------------------
+
+    def warm(self, points: list[Point]) -> int:
+        coords = sorted({p.coord for p in points})
+        return self._fetch_tables(coords, pause=OSRM_WARM_SLEEP_S)
+
+
+def _index_table(pairs: dict, coords: str, query: str, body: dict) -> None:
+    coord_list = coords.split(";")
+    params = dict(part.split("=", 1) for part in query.split("&") if "=" in part)
+    src = [int(i) for i in params["sources"].split(";")] if "sources" in params else list(range(len(coord_list)))
+    dst = [int(i) for i in params["destinations"].split(";")] if "destinations" in params else list(range(len(coord_list)))
+
+    for i, s in enumerate(src):
+        for j, d in enumerate(dst):
+            seconds = body["durations"][i][j]
+            metres = body["distances"][i][j]
+
+            if seconds is not None and metres is not None:
+                pairs[(coord_list[s], coord_list[d])] = (seconds, metres)
+
+
+def _from_pairs(points: list[Point], pairs: dict) -> TravelMatrix:
+    matrix: TravelMatrix = {}
+
+    for a in points:
+        for b in points:
+            if a.coord == b.coord:
+                seconds, metres = 0.0, 0.0
+            else:
+                seconds, metres = pairs[(a.coord, b.coord)]
+
+            matrix[(a.id, b.id)] = TravelInfo(
+                from_poi_id=a.id,
+                to_poi_id=b.id,
+                distance_km=metres / 1000.0,
+                travel_time_minutes=0 if a.id == b.id else max(1, math.ceil(seconds / 60)),
+                travel_mode=TravelMode.DRIVING,
+                is_estimated=False,
+            )
+
+    return matrix
+
+
+def get_router(mode: Optional[str] = None) -> Router:
+    return Router(mode=(mode or os.getenv("ROUTING_MODE", "osrm")).strip().lower())
+
+
+def _warm_main(argv: Optional[list[str]] = None) -> None:
+    from ..config import get_settings
+    from .poi_repository import load_region_pois
+
+    ap = argparse.ArgumentParser(description="Precompute the OSRM travel matrix for a region's POIs.")
+    ap.add_argument("--warm", metavar="REGION", required=True)
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    settings = get_settings()
+    pois = load_region_pois(args.warm, settings.data_dir, settings.poi_data_file)
+    points = [Point(p["poi_id"], p["latitude"], p["longitude"]) for p in pois]
+    points.append(Point(START_ID, *settings.start_location))
+
+    router = Router(mode="osrm")
+    calls = router.warm(points)
+    print(f"Warmed {len(points)} points with {calls} OSRM /table call(s); cache: {router.cache_dir}")
+
+
+if __name__ == "__main__":
+    _warm_main()
