@@ -5,10 +5,12 @@ Source of truth for JSON between modules. Change code and this file together.
 ## 1. Fetch engine → recommender (`data/<region>_pois.json`)
 Array of:
 ```json
-{"poi_id":"munnar_001","name":"Mattupetty Dam","category":"nature","description":"...",
+{"poi_id":"munnar_001","name":"Mattupetty Dam","category":"nature","subcategory":null,"description":"...",
  "latitude":10.1056,"longitude":77.1266,"visit_duration_minutes":90,"entry_cost":0,"indoor":false,"outdoor":true}
 ```
 Categories: `historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure`.
+`subcategory`: `church | temple | mosque` for `religious` (null if unknown or another category); from the OSM `religion`
+tag, else name/label words. Not part of the recommender's input model (the backend strips it before the LLM).
 `entry_cost` = 0 and duration/indoor are category defaults (not sourced).
 
 ## 2. Recommender (`recommender/` package)
@@ -34,7 +36,7 @@ For each recommended place join with POI data by `poi_id` (unknown id or renamed
 `id=poi_id; location=Location(lat,lon); poi_type=MAP[category]; preference_score=recommendation_score; is_mandatory=mandatory;
 visit_duration_minutes; entry_cost; indoor; outdoor; opening_windows=override or default 09:00–18:00; operating_days=all minus closed_weekdays;
 suitable_weather = all, except outdoor-only POIs exclude rain/heavy_rain/storm`.
-`MAP` (`CATEGORY_TO_POI_TYPE`): historical→heritage, nature→nature, religious→temple (church/mosque by name: church/cathedral/chapel, mosque/masjid/juma),
+`MAP` (`CATEGORY_TO_POI_TYPE`): historical→heritage, nature→nature, religious→`subcategory` (church/temple/mosque); without one, temple unless the name says church/cathedral/chapel or mosque/masjid/juma,
 museum→museum, adventure→attraction, wildlife→nature, shopping→shopping, viewpoint→viewpoint, beach→beach, leisure→park.
 `TripRequest` from UserPreferences: dates/times parsed; `weather_condition` via aliases (`clear, sunny, cloudy, rain, rainy, heavy_rain, storm, hot, unknown`);
 travel_mode aliases (`driving/car/taxi, walking, cycling, transit/bus`); **`budget` = trip budget / number_of_days** (the scheduler enforces budget per

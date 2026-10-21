@@ -26,14 +26,14 @@ def apply_schema() -> None:
 
 def upsert_pois(pois: list[POI], region: str) -> int:
     sql = """
-    INSERT INTO pois (poi_key, region, name, category, latitude, longitude, geom,
+    INSERT INTO fetched_pois (poi_key, region, name, category, subcategory, latitude, longitude, geom,
                       osm_id, wikidata_id, google_place_id, description, sources, hints)
-    VALUES (%(key)s, %(region)s, %(name)s, %(category)s, %(lat)s, %(lon)s,
+    VALUES (%(key)s, %(region)s, %(name)s, %(category)s, %(subcategory)s, %(lat)s, %(lon)s,
             ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
             %(osm_id)s, %(wikidata_id)s, %(google_place_id)s, %(description)s,
             %(sources)s, %(hints)s::jsonb)
     ON CONFLICT (poi_key) DO UPDATE SET
-        name = EXCLUDED.name, category = EXCLUDED.category,
+        name = EXCLUDED.name, category = EXCLUDED.category, subcategory = EXCLUDED.subcategory,
         latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,
         geom = EXCLUDED.geom, osm_id = EXCLUDED.osm_id,
         wikidata_id = EXCLUDED.wikidata_id, google_place_id = EXCLUDED.google_place_id,
@@ -43,6 +43,7 @@ def upsert_pois(pois: list[POI], region: str) -> int:
     rows = [
         {
             "key": p.key, "region": region, "name": p.name, "category": p.category,
+            "subcategory": p.subcategory,
             "lat": p.latitude, "lon": p.longitude, "osm_id": p.osm_id,
             "wikidata_id": p.wikidata_id, "google_place_id": p.google_place_id,
             "description": p.description, "sources": p.sources,

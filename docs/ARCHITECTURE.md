@@ -38,7 +38,7 @@ Entry points: `schedule_trip(pois, request, ...) -> SchedulingResult`, `replan_t
 Travel times: Haversine now (`travel.py`); upgrade to OSRM/Google Directions later.
 
 ## Data stores
-Postgres (Supabase): `pois` (see `fetch_engine/schema.sql`), later `itineraries`, `disruptions`, `traces`. For the demo JSON files are acceptable.
+Postgres (Supabase): `fetched_pois` written by the fetch engine (see `fetch_engine/schema.sql`; kept apart from the hand-designed `pois` + `kerala_districts` tables already in the project), later `itineraries`, `disruptions`, `traces`. For the demo JSON files are acceptable.
 
 ## Deployment (demo)
 Local: backend :8000 (calls the recommender in-process and hosts the trace gateway), optional standalone recommender :8001, dashboard :5173, n8n :5678 (docker), optional Supabase. Backend demo: `scripts/demo_backend.sh` (see DEMO_PLAN).

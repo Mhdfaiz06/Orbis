@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional
 
-from . import config, dedup, export
+from . import config, dedup, export, filters
 from .enrichment import llm_categorize
 from .http import FetchError
 from .models import POI, RawPOI
@@ -34,7 +34,7 @@ def run(
     wikidata_json: Optional[Path] = None,
     raws: Optional[list[RawPOI]] = None,
 ) -> list[POI]:
-    """Fetch -> conflate -> categorise. ``raws`` lets tests inject source data.
+    """Fetch -> conflate -> name filter -> categorise. ``raws`` lets tests inject source data.
 
     ``osm_json`` / ``wikidata_json`` load a manually exported file instead of
     calling the live service (fallback when a public server is down).
@@ -60,6 +60,7 @@ def run(
                 log.error("Source %s failed and was SKIPPED: %s", name, exc)
     pois = dedup.deduplicate(raws)
     log.info("Conflated %d raw records into %d POIs", len(raws), len(pois))
+    pois = filters.drop_non_tourist(pois)
     return llm_categorize.categorize(pois, use_llm=use_llm)
 
 

@@ -38,6 +38,8 @@ class POI:
     hints: list[str] = field(default_factory=list)
     tags: dict[str, str] = field(default_factory=dict)
     category: Optional[str] = None
+    # Only for worship_site: "church" | "temple" | "mosque" (None if unknown).
+    subcategory: Optional[str] = None
 
     @property
     def key(self) -> str:

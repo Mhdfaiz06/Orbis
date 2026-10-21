@@ -52,6 +52,8 @@ def to_recommender_json(pois: list[POI], region: str) -> list[dict]:
                 "poi_id": f"{prefix}_{n:03d}",
                 "name": p.name,
                 "category": RECOMMENDER_CATEGORY[p.category],
+                # church | temple | mosque for "religious", else None. Not sent to the LLM.
+                "subcategory": p.subcategory,
                 "description": p.description or f"{p.name} ({p.category.replace('_', ' ')}).",
                 "latitude": round(p.latitude, 6),
                 "longitude": round(p.longitude, 6),
@@ -70,6 +72,7 @@ def to_full_json(pois: list[POI]) -> list[dict]:
             "key": p.key,
             "name": p.name,
             "category": p.category,
+            "subcategory": p.subcategory,
             "latitude": p.latitude,
             "longitude": p.longitude,
             "osm_id": p.osm_id,

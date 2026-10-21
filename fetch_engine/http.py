@@ -68,7 +68,8 @@ def request_json(
         for target in urls:
             try:
                 resp = requests.request(
-                    method, target, headers=headers, timeout=config.HTTP_TIMEOUT_S, **kwargs
+                    method, target, headers=headers,
+                    timeout=(config.HTTP_CONNECT_TIMEOUT_S, config.HTTP_TIMEOUT_S), **kwargs
                 )
                 if resp.status_code in _RETRY_STATUS:
                     raise FetchError(f"HTTP {resp.status_code}")

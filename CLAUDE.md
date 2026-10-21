@@ -65,6 +65,7 @@ React + TypeScript + Vite + React Flow + Recharts (dashboard).
 
 ## Taxonomy & contracts (do not drift)
 - Orbis 10 categories: `heritage_monument, natural_landscape, worship_site, museum_gallery, adventure_sports, wildlife_reserve, local_market, viewpoint, beach_waterfront, urban_leisure`.
+  `worship_site` carries a `subcategory` (`church | temple | mosque`) - a field, not extra categories.
 - The fetch engine exports recommender-vocabulary categories (`historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure`); mapping lives in `fetch_engine/export.py`.
 - Exact JSON shapes: `docs/API_CONTRACTS.md`.
 

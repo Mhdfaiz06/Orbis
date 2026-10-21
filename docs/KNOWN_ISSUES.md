@@ -2,7 +2,7 @@
 
 | # | Issue | Impact | Fix |
 |---|---|---|---|
-| 1 | Fetch engine live paths (Overpass, Wikidata, Gemini categoriser, Postgres) never run against real services. 2026-10-20 attempt: overpass-api.de HTTP 502, kumi mirror timeouts | Possible query/class-ID bugs; demo uses the 14-place sample | Retry Munnar with internet (try `OVERPASS_URL` mirrors); fix; add recorded fixtures |
+| 1 | Fetch engine live paths (Overpass, Wikidata, Gemini categoriser, Postgres) never run against real services. 2026-10-20 attempt: overpass-api.de HTTP 502, kumi mirror timeouts | Possible query/class-ID bugs; demo uses the 14-place sample | 2026-10-21: cause found - the shared overpass-api.de name round-robins to an overloaded backend (z); `lz4.` answered. Default `OVERPASS_URLS` now lists lz4/z directly; add recorded fixtures |
 | 2 | `.github/copilot-instructions.md` and `AGENTS.md` say "nothing implemented" | Misleads AI assistants | Replace with pointers to `CLAUDE.md` |
 | 3 | ~~Folder `Trip planner llm/` has spaces~~ | — | **Fixed**: `recommender/` package, tests in `tests/recommender/`, root requirements/.env.example |
 | 4 | ~~Scheduler has no HTTP API~~ | — | **Fixed**: `/api/plan`, `/api/replan`, `/api/simulate/rain` (API_CONTRACTS §4) |
@@ -24,3 +24,5 @@
 | 20 | Replacements come only from recommended POIs; with the sample data there is no spare indoor place, so rain only removes stops | Weak rain demo | Use fetched data; optionally keep a rain-reserve of indoor POIs in /api/plan |
 | 21 | `replan_trip` used the trip start date for day N (fixed in this change) and mutates `current_itinerary.trip_request.weather_condition` | Wrong dates / side effects for direct callers | Date fixed; backend passes copies. Remove the mutation in the scheduler |
 | 22 | Itineraries and traces are in memory | Lost on restart | Postgres repository (interface ready) |
+| 23 | Supabase already has a hand-designed `pois` table (districts, climate, opening hours; 0 rows) that does not match the fetch engine | `--db` would fail on the old table name | Fetch engine writes `fetched_pois` instead; decide later whether to migrate into `pois` |
+| 24 | Supabase direct host is IPv6-only; campus/home networks without IPv6 cannot resolve it | `DATABASE_URL` connect fails | Use the Session pooler URL (port 5432; the 6543 transaction pooler breaks psycopg prepared statements) |

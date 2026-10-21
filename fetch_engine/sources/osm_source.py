@@ -23,7 +23,7 @@ GROUPS: dict[str, str] = {
     "tourism": 'nwr["tourism"~"^(attraction|viewpoint|museum|gallery|zoo|theme_park|picnic_site)$"]["name"]',
     "historic": 'nwr["historic"~"^(monument|memorial|castle|fort|ruins|archaeological_site)$"]["name"]',
     "natural": 'nwr["natural"~"^(waterfall|peak|beach|hot_spring)$"]["name"]',
-    "worship": 'nwr["amenity"="place_of_worship"]["name"]["wikidata"]',
+    "worship": 'nwr["amenity"="place_of_worship"]["name"]',
     "leisure": 'nwr["leisure"~"^(nature_reserve|park|garden|water_park)$"]["name"]',
     "protected": 'nwr["boundary"="national_park"]["name"]',
     "market": 'nwr["amenity"="marketplace"]["name"]',
@@ -34,9 +34,14 @@ def _bbox(region: config.Region) -> str:
     return f"{region.south},{region.west},{region.north},{region.east}"
 
 
+# Declaring a small memory budget (default is 512 MiB) lets a busy server admit the
+# query sooner; one group's result is a few hundred KB at most.
+_SETTINGS = "[out:json][timeout:90][maxsize:67108864]"
+
+
 def build_group_query(region: config.Region, group: str) -> str:
     return (
-        "[out:json][timeout:90];\n"
+        f"{_SETTINGS};\n"
         f"({GROUPS[group]}({_bbox(region)}););\n"
         "out center tags;"
     )

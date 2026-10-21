@@ -3,9 +3,10 @@
 """
 import json
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from fetch_engine import config, dedup, export, pipeline
+from fetch_engine import config, dedup, export, filters, pipeline
 from fetch_engine.enrichment import llm_categorize
 from fetch_engine.sources import osm_source, wikidata_source
 
@@ -81,6 +82,30 @@ class DedupTests(unittest.TestCase):
         pois = dedup.deduplicate([a, b, far, diff])
         self.assertEqual(len(pois), 3)  # a+b merged; far and diff separate
 
+    def test_tier3_same_name_with_wikidata_within_2km(self):
+        from fetch_engine.models import RawPOI
+        peak = RawPOI("osm", "node/1", "Meesapulimala", 10.0, 77.0, osm_id="node/1")
+        wd = RawPOI("wikidata", "Q1", "Meesapulimala", 10.0099, 77.0, wikidata_id="Q1")  # ~1.1 km
+        far = RawPOI("wikidata", "Q2", "Meesapulimala", 10.05, 77.0, wikidata_id="Q2")  # ~5.5 km
+        pois = dedup.deduplicate([peak, wd, far])
+        self.assertEqual(len(pois), 2)
+        self.assertEqual(sorted(pois[0].sources), ["osm", "wikidata"])
+
+    def test_tier3_generic_names_without_wikidata_stay_separate(self):
+        from fetch_engine.models import RawPOI
+        a = RawPOI("osm", "node/1", "Photo Point", 10.0, 77.0, osm_id="node/1")
+        b = RawPOI("osm", "node/2", "photo point", 10.005, 77.0, osm_id="node/2")  # ~550 m
+        self.assertEqual(len(dedup.deduplicate([a, b])), 2)
+
+    def test_tier3_national_park_matches_by_name_alone(self):
+        from fetch_engine.models import RawPOI
+        node = RawPOI("osm", "node/1", "Eravikulam National Park", 10.15, 77.05, osm_id="node/1",
+                      hints=["tourism=attraction"])
+        rel = RawPOI("osm", "relation/2", "Eravikulam National Park", 10.20, 77.08, osm_id="relation/2",
+                     wikidata_id="Q1194252", hints=["boundary=national_park"])
+        [park] = dedup.deduplicate([node, rel])
+        self.assertEqual(park.wikidata_id, "Q1194252")
+
     def test_similarity_properties(self):
         self.assertEqual(dedup.similarity("Tea Museum", "tea museum"), 1.0)
         self.assertLess(dedup.similarity("Tea Museum", "Fort Kochi"), 0.2)
@@ -98,6 +123,49 @@ class CategorizeTests(unittest.TestCase):
         self.assertEqual(cats["Tea Museum"], "museum_gallery")
         self.assertEqual(cats["Attukad Waterfalls"], "natural_landscape")
         self.assertIsNone(cats["Mystery Spot"])  # tourism=attraction alone is ambiguous
+
+    def test_rules_match_wikidata_labels_with_spaces(self):
+        # Wikidata-only POIs carry "national park", not OSM's "national_park"; must not fall through to "park".
+        poi = SimpleNamespace(name="Some Shola", hints=["National Park"])
+        self.assertEqual(llm_categorize.rule_category(poi), "wildlife_reserve")
+
+    def test_worship_word_in_name_beats_weak_tag(self):
+        poi = SimpleNamespace(name="St Jude church", hints=["leisure=garden"])
+        self.assertEqual(llm_categorize.rule_category(poi), "worship_site")
+
+    def test_worship_subcategory_from_tag_then_name(self):
+        def sub(name, hints):
+            return llm_categorize.worship_subcategory(SimpleNamespace(name=name, hints=hints))
+
+        self.assertEqual(sub("St Mary's", ["amenity=place_of_worship", "religion=christian"]), "church")
+        self.assertEqual(sub("Juma Masjid", ["amenity=place_of_worship"]), "mosque")
+        self.assertEqual(sub("Sree Subramanya Kshetram", []), "temple")
+        self.assertEqual(sub("Mount Carmel", ["church building"]), "church")
+        self.assertIsNone(sub("CSI Munnar", ["amenity=place_of_worship"]))
+
+    def test_subcategory_set_only_for_worship_sites_and_exported(self):
+        from fetch_engine.models import RawPOI
+        raws = [RawPOI("osm", "node/1", "Juma Masjid Munnar", 10.0, 77.0, osm_id="node/1",
+                       hints=["amenity=place_of_worship", "religion=muslim"]),
+                RawPOI("osm", "node/2", "Tea Museum", 10.1, 77.1, osm_id="node/2", hints=["tourism=museum"])]
+        pois = pipeline.run(config.REGIONS["munnar"], raws=raws)
+        rows = {r["name"]: r for r in export.to_recommender_json(pois, "munnar")}
+        self.assertEqual((rows["Juma Masjid Munnar"]["category"], rows["Juma Masjid Munnar"]["subcategory"]),
+                         ("religious", "mosque"))
+        self.assertIsNone(rows["Tea Museum"]["subcategory"])
+
+    def test_llm_may_answer_skip_and_place_is_dropped(self):
+        reply = json.dumps({"results": [{"i": 0, "category": "skip"}, {"i": 1, "category": "made_up"}]})
+        self.assertEqual(llm_categorize.parse_llm_response(reply, 2), {0: "skip"})
+
+        raws = osm_source.parse_elements(OSM_PAYLOAD)
+        # Rule-less places sent to the LLM, in order: Mattupetty Dam, Mystery Spot.
+        with mock.patch.object(llm_categorize, "_call_gemini", return_value={0: "natural_landscape", 1: "skip"}):
+            pois = pipeline.run(config.REGIONS["munnar"], raws=raws, use_llm=True)
+        names = {p.name for p in pois}
+        self.assertNotIn("Mystery Spot", names)
+        self.assertIn("Mattupetty Dam", names)
+        self.assertIn("Tea Museum", names)
 
     def test_llm_response_validation_rejects_bad_answers(self):
         reply = json.dumps({"results": [
@@ -117,13 +185,37 @@ class CategorizeTests(unittest.TestCase):
         self.assertEqual(cats["Tea Museum"], "museum_gallery")  # rule result untouched
 
 
+class FilterTests(unittest.TestCase):
+    def test_exclusion_reasons(self):
+        self.assertIn("parking", filters.exclusion_reason("Matha parking"))
+        self.assertIn("resort", filters.exclusion_reason("The Fog Resort & Spa"))
+        self.assertIn("stay", filters.exclusion_reason("Munnar Stay Place"))
+        self.assertIn("shop", filters.exclusion_reason("FISH SHOP"))
+        self.assertEqual(filters.exclusion_reason("Point #9"), "placeholder name")
+        self.assertIsNotNone(filters.exclusion_reason("Tea"))
+
+    def test_real_places_are_kept(self):
+        for name in ("Spice Garden", "Top Station", "Kundala Dam", "Photo Point", "Eravikulam National Park",
+                     "Workshop Church"):  # whole words only: "Workshop" is not "shop"
+            self.assertIsNone(filters.exclusion_reason(name), name)
+
+    def test_pipeline_drops_and_logs(self):
+        from fetch_engine.models import RawPOI
+        raws = [RawPOI("osm", "node/1", "church parking", 10.0, 77.0, osm_id="node/1", hints=["leisure=park"]),
+                RawPOI("osm", "node/2", "Tea Museum", 10.1, 77.1, osm_id="node/2", hints=["tourism=museum"])]
+        with self.assertLogs("fetch_engine.filters", level="INFO") as logs:
+            pois = pipeline.run(config.REGIONS["munnar"], raws=raws)
+        self.assertEqual([p.name for p in pois], ["Tea Museum"])
+        self.assertTrue(any("church parking" in line and "parking" in line for line in logs.output))
+
+
 class ExportTests(unittest.TestCase):
     def test_recommender_schema_matches_poi_model(self):
         pois = pipeline.run(config.REGIONS["munnar"],
                             raws=osm_source.parse_elements(OSM_PAYLOAD))
         rows = export.to_recommender_json(pois, "munnar")
         self.assertEqual(len(rows), 2)  # ambiguous tourism=attraction POIs excluded
-        expected = {"poi_id", "name", "category", "description", "latitude", "longitude",
+        expected = {"poi_id", "name", "category", "subcategory", "description", "latitude", "longitude",
                     "visit_duration_minutes", "entry_cost", "indoor", "outdoor"}
         for row in rows:
             self.assertEqual(set(row), expected)

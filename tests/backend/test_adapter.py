@@ -54,6 +54,14 @@ def test_religious_places_split_by_name():
     assert poi_type_for("religious", "Sree Subramanya Temple") is POIType.TEMPLE
 
 
+def test_religious_subcategory_beats_name_guess():
+    # "Christ Church Temple Road" would be guessed as a church; the data says temple.
+    assert poi_type_for("religious", "Christ Church Temple Road", "temple") is POIType.TEMPLE
+    assert poi_type_for("religious", "CSI Munnar", "church") is POIType.CHURCH
+    with pytest.raises(AdapterError, match="subcategory"):
+        poi_type_for("religious", "X", "synagogue")
+
+
 def test_unknown_category_is_rejected():
     with pytest.raises(AdapterError, match="No POIType mapping"):
         poi_type_for("spaceport", "Moon Base")

@@ -115,12 +115,21 @@ def parse_travel_mode(value: str) -> TravelMode:
     return TRAVEL_MODE_ALIASES[key]
 
 
-def poi_type_for(category: str, name: str) -> POIType:
+_WORSHIP_SUBCATEGORY_TYPES = {"church": POIType.CHURCH, "mosque": POIType.MOSQUE, "temple": POIType.TEMPLE}
+
+
+def poi_type_for(category: str, name: str, subcategory: str | None = None) -> POIType:
     if category not in CATEGORY_TO_POI_TYPE:
         raise AdapterError(f"No POIType mapping for category '{category}'.")
 
     poi_type = CATEGORY_TO_POI_TYPE[category]
 
+    if poi_type is POIType.TEMPLE and subcategory is not None:
+        if subcategory not in _WORSHIP_SUBCATEGORY_TYPES:
+            raise AdapterError(f"Unknown worship subcategory '{subcategory}' for '{name}'.")
+        return _WORSHIP_SUBCATEGORY_TYPES[subcategory]
+
+    # Older data without a subcategory: guess from the name.
     if poi_type is POIType.TEMPLE:
         lowered = name.lower()
 
@@ -156,7 +165,7 @@ def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
         id=poi["poi_id"],
         name=poi["name"],
         location=Location(latitude=poi["latitude"], longitude=poi["longitude"]),
-        poi_type=poi_type_for(poi["category"], poi["name"]),
+        poi_type=poi_type_for(poi["category"], poi["name"], poi.get("subcategory")),
         categories=[poi["category"]],
         description=poi["description"],
         visit_duration_minutes=poi["visit_duration_minutes"],

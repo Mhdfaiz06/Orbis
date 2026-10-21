@@ -79,15 +79,22 @@ def region_from_bbox(name: str, bbox: str) -> Region:
 # Tunables for conflation (match the design doc).
 DEDUP_RADIUS_M = 50.0
 DEDUP_NAME_SIMILARITY = 0.4
+# Tier 3: identical names this far apart are one place when one side is a Wikidata
+# entity (peaks, dams and parks are mapped as points far from each other).
+DEDUP_SAME_NAME_RADIUS_M = 2000.0
 
 # Public Overpass servers, tried in order. Override with OVERPASS_URLS (comma separated).
+# overpass-api.de round-robins between lz4 and z; when one is at capacity the shared
+# name keeps failing, so both backends are listed directly (2026-10-21: lz4 answered
+# in 30 s while z and the shared name returned 502 "request queue is full").
 OVERPASS_URLS = [
     u.strip()
     for u in os.getenv(
         "OVERPASS_URLS",
         os.getenv(
             "OVERPASS_URL",
-            "https://overpass-api.de/api/interpreter,"
+            "https://lz4.overpass-api.de/api/interpreter,"
+            "https://z.overpass-api.de/api/interpreter,"
             "https://overpass.private.coffee/api/interpreter,"
             "https://overpass.kumi.systems/api/interpreter",
         ),
@@ -99,6 +106,8 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GOOGLE_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 HTTP_TIMEOUT_S = 120
+# A mirror that will not even accept a connection is skipped quickly.
+HTTP_CONNECT_TIMEOUT_S = 15
 RETRY_BACKOFF_S = float(os.getenv("FETCH_RETRY_BACKOFF_S", "5"))
 OVERPASS_GROUP_DELAY_S = float(os.getenv("OVERPASS_GROUP_DELAY_S", "1.5"))
 CACHE_TTL_S = int(os.getenv("FETCH_CACHE_TTL_S", str(7 * 24 * 3600)))
