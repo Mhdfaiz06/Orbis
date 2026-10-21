@@ -100,6 +100,9 @@ responses are indexed per pair, so any subset of warmed POIs needs no network
 (`ROUTING_TIMEOUT_S`=10, `ROUTING_RETRIES`=1) gives straight-line km x `HAVERSINE_ROAD_FACTOR` (1.4) at 30 km/h; a
 failure is reported as `source="haversine_fallback"` plus a warning, never silently.
 
+**Multi-day trips** are planned cluster-first (`scheduling/phase1/clustering.py`): places are grouped per day by
+travel time (at most ceil(n/days)+1 per day); a place more than 40 min from every day's stops may stay unscheduled.
+
 `TripRequest` from UserPreferences: dates/times parsed; `weather_condition` via aliases (`clear, sunny, cloudy, rain, rainy, heavy_rain, storm, hot, unknown`);
 travel_mode aliases (`driving/car/taxi, walking, cycling, transit/bus`); **`budget` = trip budget / number_of_days** (the scheduler enforces budget per
 daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandatory`, because `validate_route` checks `request.must_visit` on every day);
@@ -108,9 +111,9 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
 ## 4. Backend API (`backend/app/api/routes.py`, schemas in `backend/app/schemas/`)
 `POST /api/plan`
 ```json
-{"preferences": { ...UserPreferences... }, "region": "munnar", "start": {"lat": 10.0889, "lon": 77.0595}}
+{"preferences": { ...UserPreferences... }, "region": "munnar", "start": {"lat": 10.0889, "lon": 77.0595}, "include_lunch": true}
 ```
-(`start` optional.) Full real example: `docs/examples/plan_response_munnar_3day.json`.
+(`start`, `include_lunch` optional.) Full real example: `docs/examples/plan_response_munnar_3day.json`.
 →
 ```json
 {"trace_id":"...","recommender_mode":"live|canned|canned_fallback","cache_hit":false,"candidates":190,"shortlisted":42,
@@ -121,6 +124,7 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
             "stay_minutes":45,"travel_minutes","travel_km","waiting_minutes","entry_cost","indoor","outdoor","mandatory","locked",
             "status":"planned|completed|...","recommendation_score","reason"}],
             "totals":{"cost","distance_km","travel_minutes"},
+            "breaks":[{"type":"lunch","start":"13:00","end":"14:00"}],
             "route":{"geometry":{"type":"LineString","coordinates":[[lon,lat],...]},
                      "legs":[{"from_poi_id":"__start__","to_poi_id":"munnar_108","minutes":9,"km":4.99}, ...],
                      "source":"osrm|cache|haversine|haversine_fallback|straight_line"}}],
@@ -129,6 +133,13 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
    "routing":{"source":"osrm|cache|haversine|haversine_fallback","warning":null},
    "start":{"poi_id":"__start__","lat":10.0889,"lon":77.0595}}}
 ```
+**Lunch break** (`LUNCH_START`=13:00, `LUNCH_MINUTES`=60; request `include_lunch`, default true): no visit and no
+travel leg overlaps it. The scheduler knows the break (`TripRequest.lunch_start/lunch_minutes`,
+`constraints.after_lunch`): a drive that would cross it starts at the break's end; an arrival before the break with a
+visit that would overlap it waits until the break ends (lunch is not counted as `waiting_minutes`). A break that starts
+outside the day window is dropped; one that runs past `daily_end_time` is clipped. `check_itinerary` reports any visit
+that overlaps a break as a violation. `breaks` is empty when no break applies.
+
 `candidates` = places in the data, `shortlisted` = places sent to the recommender, `rain_reserve` = indoor reserve ids,
 `cache_hit` = the live ranking came from `RECOMMENDER_CACHE` (validated again).
 Per visit: `stay_minutes` = departure − arrival; `travel_minutes`/`travel_km` = from the previous stop (the start point for
@@ -149,8 +160,9 @@ A visit that is not in the POI data raises (HTTP 500) — it must never happen.
  "day":1,"consent":true,"completed_poi_ids":[],"locked_poi_ids":[]}
 ```
 → `{"trace_id","status":"applied|proposal|unchanged","affected_poi_ids":[...],"changes":[{"action":"removed|added|moved","day","poi_id","name","from":"HH:MM|null","to":"HH:MM|null"}],"message","itinerary":{...version+1...}}`
-Rules: visits that are completed or end before `start` form a frozen prefix (exact times kept); affected = remaining visits overlapping the window that are
-unsuitable for the weather (weather), the `poi_id` (closure; required, never re-inserted), or overlapping the window (delay). Mandatory/locked affected visits
+Rules: visits that are completed or end before `start` form a frozen prefix (exact times kept); affected (weather) = if any
+remaining unsuitable visit overlaps the window, every remaining unsuitable visit ending after `start` (the repair applies
+the new weather to the rest of the day, KNOWN_ISSUES #19), otherwise none; the `poi_id` (closure; required, never re-inserted), or overlapping the window (delay). Mandatory/locked affected visits
 are kept with a warning; other remaining visits are locked during repair; candidates exclude POIs used on other days. `consent:false` returns a *proposal* only
 (nothing stored); scheduling is seeded (`SCHEDULER_SEED`), so accepting reproduces the proposal.
 

@@ -11,7 +11,7 @@ from ..models import (
     Visit,
     VisitStatus,
 )
-from ..constraints import check_candidate
+from ..constraints import after_lunch, check_candidate
 from ..scoring import (
     ScoringConfig,
     ScoringWeights,
@@ -72,7 +72,7 @@ def rebuild_route(
         if previous_poi_id is None:
             # First stop: travel from the start location when the matrix has it.
             travel_time, travel_distance = start_leg(request, poi.id, travel_matrix)
-            current_time += timedelta(minutes=travel_time)
+            current_time = after_lunch(current_time, travel_time, poi.visit_duration_minutes, request)
 
         else:
 
@@ -89,9 +89,7 @@ def rebuild_route(
                 travel_time = travel_info.travel_time_minutes
                 travel_distance = travel_info.distance_km
 
-            current_time += timedelta(
-                minutes=travel_time
-            )
+            current_time = after_lunch(current_time, travel_time, poi.visit_duration_minutes, request)
 
         # ----------------------------------------------------
         # Find feasible arrival time
@@ -136,6 +134,8 @@ def rebuild_route(
                 )
 
                 candidate_arrival = max(arrival_time, window_start)
+                # Waiting for the window may push the visit into lunch.
+                candidate_arrival = after_lunch(candidate_arrival, 0, poi.visit_duration_minutes, request)
                 candidate_departure = candidate_arrival + timedelta(
                     minutes=poi.visit_duration_minutes
                 )

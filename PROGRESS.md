@@ -3,7 +3,7 @@
 What has been built, how it works, what was verified, what changed and what is next, for each of the five modules.
 Keep this file up to date at the end of every working session (newest entries at the top of each "Changes" list).
 
-Last updated: **2026-10-21** · Tests: **298 passed** (`pytest -q`, offline)
+Last updated: **2026-10-21** · Tests: **310 passed** (`pytest -q`, offline)
 
 **End-to-end flow**
 
@@ -314,6 +314,22 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
   travel 7–14% of the planned time (table in Module 2).
 
 ### Changes
+- **2026-10-21 (branch `feature/road-routing`, after commit 5ae3b61)**:
+  - **Lunch break** (`LUNCH_START` 13:00, `LUNCH_MINUTES` 60, request `include_lunch`): the scheduler's two timing
+    sites use `constraints.after_lunch`, so ALNS plans around it; the backend clips it to the day, shows
+    `day.breaks` and `check_itinerary` flags overlaps. Scheduler diff: constraints.py +43/−4, models.py +4,
+    insertion.py +5/−5, initial_solution.py +6, scheduler.py +4 (the per-day `TripRequest` copies carry the break).
+  - **Rain replan fix**: an outdoor stop after the rain window was kept and locked, the repair (rain for the rest of
+    the day) then found every insertion infeasible, and re-timing moved that stop into the rain. Now later unsuitable
+    stops are affected too once the rain hits a visit. Real profile A, day 1, rain 11:00–17:00: 5 outdoor stops out,
+    Munnar Daily Vegetable Market + oasis (indoor reserve) in, Lockhart Tea Museum moved up; legs = stored OSRM values.
+  - **Day balance (Step A)**: first attempts (angle sweep + per-day cap, higher travel weight) were reverted.
+  - **Cluster-first multi-day plans** (new `phase1/clustering.py`, 135 lines; `initial_solution.py` +37/−7,
+    `scheduler.py` +12/−1): capacitated k-medoids on the OSRM travel-time matrix, one group per day
+    (multi-start, regret assignment, at most ceil(n/days)+1 places). Phase 1 fills each day from its group, then
+    gives leftovers to the nearest day, then to any day — only if a stop is within 40 min
+    (`clustering.MAX_DETOUR_MINUTES`); each day's ALNS only sees unscheduled places whose nearest day it is.
+    Single-day trips are unchanged.
 - **2026-10-21 (branch `feature/road-routing`)**: **road travel times**. `backend/app/services/routing.py` builds one
   OSRM `/table` matrix per plan (recommended + rain reserve + start point), passed to `schedule_trip` and stored for
   replans (no more Haversine at 30 km/h inside ALNS). Disk cache `.route_cache/` + `--warm munnar` (191 points,
@@ -345,7 +361,14 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
 - The estimate still undercounts mixed lists (A: 5/day estimated, scheduler fits 7): short viewpoints sit next to
   90-min nature places. It now tightens A's diversity cap (34 → 21 places). If A looks thin, raise
   `RECOMMEND_CATEGORY_SHARE` or lower `RECOMMEND_TRAVEL_MINUTES`.
-- The scheduler fills early days first instead of balancing days (A: 9/7/5 visits).
+- 3 profiles × 3 days with lunch (real Gemini replies replayed, OSRM from cache), before → after cluster-first:
+  A 7/6/4 → 4/6/6 visits, driving 329 → 283 min; B 10/8/7 → 8/9/8, 227 → 201 min; C 5/4/8 → 5/5/7, 253 → 302 min.
+  Travel share ≤ 35% on 8 of 9 days; C day 3 is 44% (7 viewpoints of 30 min in three directions). A day 1 and
+  C day 2 now end early (15:00 / 14:30) because far stragglers are dropped instead of bolted on. All feasible, no
+  repeats, budget kept.
+- **Open (KNOWN_ISSUES #25):** hub-and-spoke roads make 3 compact groups hard when places sit in 4–5 directions;
+  short-stop profiles (C) still drive a lot. Next options: allow a day to be shorter than the others when a cluster
+  is small (accept it), raise `MAX_DETOUR_MINUTES` for more stops, or a multi-day ALNS objective (rewrite).
 - Costs ignore `group_size`; `accessibility_required=true` rejects everything (there is no accessibility data).
 - A `delay` drops overlapping visits instead of shifting the day; `replan_trip` mutates the request's weather.
 

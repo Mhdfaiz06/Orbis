@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from ..config import get_settings
 from ..observability import get_trace_store, record_span
 from ..schemas import (
+    BreakOut,
     ChangeOut,
     DayOut,
     DayTotals,
@@ -30,6 +31,7 @@ from ..schemas import (
 from ..services.itinerary_store import ItineraryNotFound, StoredItinerary
 from ..services.pipeline import AdapterError, parse_hhmm, parse_weather
 from ..services.planner import (
+    day_breaks,
     GroundingError,
     PlannerService,
     RecommendationRejected,
@@ -94,6 +96,7 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                     travel_minutes=route.total_travel_time_minutes,
                 ),
                 route=_route_out(stored.day_routes.get(day)),
+                breaks=[BreakOut(**b) for b in day_breaks(itinerary.trip_request)],
             )
         )
 
@@ -201,7 +204,7 @@ def get_itinerary(itinerary_id: str, planner: PlannerService = Depends(get_plann
 def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
     try:
         start = (body.start.lat, body.start.lon) if body.start else None
-        outcome = planner.plan(body.preferences, body.region, start)
+        outcome = planner.plan(body.preferences, body.region, start, include_lunch=body.include_lunch)
     except Exception as e:
         raise _http_error(e) from e
 

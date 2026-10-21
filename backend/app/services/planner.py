@@ -33,6 +33,7 @@ from ..scheduling import (
     schedule_trip,
     validate_itinerary,
 )
+from ..scheduling.constraints import after_lunch
 from ..scheduling.phase1.insertion import rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
 from ..scheduling.phase2.destroy import DestroyConfig
@@ -113,6 +114,29 @@ def _recalculate_totals(itinerary: Itinerary) -> None:
     itinerary.score = sum(r.score for r in routes)
 
 
+def day_breaks(request) -> list[dict]:
+    """The day's fixed breaks as API dicts (same for every day)."""
+
+    if request.lunch_start is None or request.lunch_minutes <= 0:
+        return []
+
+    start = datetime.combine(request.start_date, request.lunch_start)
+    return [{"type": "lunch", "start": _hhmm(start), "end": _hhmm(start + timedelta(minutes=request.lunch_minutes))}]
+
+
+def with_lunch(request, lunch_start: str, lunch_minutes: int):
+    """Add the lunch break if it starts inside the day; clip it at the day's end."""
+
+    begin = parse_hhmm(lunch_start)
+
+    if lunch_minutes <= 0 or not (request.daily_start_time <= begin < request.daily_end_time):
+        return request
+
+    day = request.start_date
+    room = int((datetime.combine(day, request.daily_end_time) - datetime.combine(day, begin)).total_seconds() // 60)
+    return replace(request, lunch_start=begin, lunch_minutes=min(lunch_minutes, room))
+
+
 def check_itinerary(
     itinerary: Itinerary,
     poi_data: list[dict],
@@ -164,6 +188,15 @@ def check_itinerary(
                     f"Day {day}: {poi.name} {_hhmm(visit.arrival_time)}-"
                     f"{_hhmm(visit.departure_time)} is outside its opening hours."
                 )
+
+            for brk in day_breaks(request):
+                begin, end = parse_hhmm(brk["start"]), parse_hhmm(brk["end"])
+
+                if visit.arrival_time.time() < end and visit.departure_time.time() > begin:
+                    violations.append(
+                        f"Day {day}: {poi.name} {_hhmm(visit.arrival_time)}-{_hhmm(visit.departure_time)} "
+                        f"overlaps the lunch break {brk['start']}-{brk['end']}."
+                    )
 
             if visit.arrival_time.time() < request.daily_start_time or (
                 visit.departure_time.time() > request.daily_end_time
@@ -256,6 +289,7 @@ class PlannerService:
         preferences: UserPreferences,
         region: str,
         start: Optional[tuple[float, float]] = None,
+        include_lunch: bool = True,
     ) -> PlanOutcome:
         mode = get_mode(self.settings.recommender_mode)
         user = preferences.model_dump()
@@ -349,6 +383,9 @@ class PlannerService:
                 plan_warnings.append(routed.warning)
 
             request = replace(request, start_location_id=START_ID)
+
+            if include_lunch:
+                request = with_lunch(request, self.settings.lunch_start, self.settings.lunch_minutes)
 
             result = schedule_trip(
                 pois,
@@ -482,13 +519,17 @@ class PlannerService:
                 suffix = route.visits[frozen_until:]
 
                 if kind == "weather":
-                    affected = [
+                    unsuitable = [
                         v
                         for v in suffix
-                        if _overlaps(v, window_start, window_end)
-                        and new_weather is not None
-                        and not v.poi.is_weather_suitable(new_weather)
+                        if new_weather is not None and not v.poi.is_weather_suitable(new_weather)
                     ]
+                    # The repair applies the new weather to the rest of the day
+                    # (KNOWN_ISSUES #19): once the rain hits a visit, later unsuitable
+                    # visits are affected too; kept, they would make every repair
+                    # infeasible and could be re-timed into the rain.
+                    hit = any(_overlaps(v, window_start, window_end) for v in unsuitable)
+                    affected = [v for v in unsuitable if v.departure_time > window_start] if hit else []
                 elif kind == "closure":
                     affected = [v for v in suffix if v.poi.id == closed_poi]
                 else:
@@ -691,7 +732,10 @@ class PlannerService:
             if prefix:
                 info = get_travel_info(travel_matrix, prefix[-1].poi.id, remainder[0].poi.id)
                 travel_minutes, travel_km = info.travel_time_minutes, info.distance_km
-                start = prefix[-1].departure_time + timedelta(minutes=travel_minutes)
+                # Same lunch rule as the scheduler: do not drive through the break.
+                start = after_lunch(
+                    prefix[-1].departure_time, travel_minutes, remainder[0].poi.visit_duration_minutes, request
+                )
 
             if start.date() == day_date:
                 rebuilt = rebuild_route(

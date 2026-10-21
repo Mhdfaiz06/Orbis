@@ -22,7 +22,7 @@ Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
 | 4. Scheduling (`backend/app/scheduling/`) | Done: Phase-1 insertion → ALNS → local search; replanning |
 | 5. Interface (backend API, web, mobile) | Backend API done; React dashboard and Flutter app **not started** |
 
-Tests: **298 passed** (`pytest -q`, offline, ~8 s).
+Tests: **310 passed** (`pytest -q`, offline, ~8 s).
 
 ---
 
@@ -51,6 +51,7 @@ Fill `.env` (never commit it):
 | `RECOMMENDER_CACHE` | backend | `1` = reuse Gemini replies for identical requests (in memory, still validated) |
 | `ROUTING_MODE` | backend | `osrm` (road times, cached in `.route_cache/`) or `haversine` (straight line ×1.4, offline) |
 | `START_LAT`, `START_LON` | backend | day start point (default Munnar town centre) |
+| `LUNCH_START`, `LUNCH_MINUTES` | backend | daily lunch break (default 13:00, 60 min; `0` = off; request `include_lunch`) |
 
 OpenStreetMap (Overpass), Wikidata and Open-Meteo need **no API key**.
 
@@ -68,11 +69,11 @@ No `[brackets]` around the password; URL-encode special characters (`@` → `%40
 All tests are offline: no network, no database, no LLM calls (a fake LLM client is installed by `tests/conftest.py`).
 
 ```bash
-pytest -q                                   # everything (298)
+pytest -q                                   # everything (310)
 pytest -q tests/test_fetch_engine.py        # data fetching: parsing, dedup tiers, filters, categories (23)
 pytest -q tests/recommender                 # LLM recommender: shortlist, selection, cache, validator (101)
-pytest -q tests/backend                     # API, adapter, routing, replan, traces, weather (70)
-pytest -q tests --ignore=tests/recommender --ignore=tests/backend --ignore=tests/test_fetch_engine.py   # scheduler (104)
+pytest -q tests/backend                     # API, adapter, routing, replan, traces, weather (76)
+pytest -q tests --ignore=tests/recommender --ignore=tests/backend --ignore=tests/test_fetch_engine.py   # scheduler (110)
 python -m unittest tests.test_fetch_engine -v   # fetch engine without pytest
 ```
 

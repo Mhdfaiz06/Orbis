@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Optional
 from datetime import timedelta
 
@@ -17,6 +18,7 @@ from ..scoring import (
 from ..travel import TravelMatrix
 from ..constraints import validate_route
 
+from .clustering import MAX_DETOUR_MINUTES, cluster_by_day, nearest_day, travel_minutes
 from .insertion import (
     insert_best_candidate,
     find_best_insertion,
@@ -181,9 +183,10 @@ def insert_optional_pois(
     travel_matrix: TravelMatrix,
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
+    max_visits: Optional[int] = None,
 ) -> Route:
     """
-    Greedily insert optional POIs.
+    Greedily insert optional POIs (stopping at max_visits, if given).
 
     Every candidate insertion is evaluated against the
     complete current route.
@@ -200,7 +203,7 @@ def insert_optional_pois(
         and not poi.is_mandatory
     ]
 
-    while remaining:
+    while remaining and (max_visits is None or len(route.visits) < max_visits):
 
         (
             candidate_route,
@@ -439,6 +442,8 @@ def build_initial_itinerary(
                     mandatory_poi.id
                 ],
                 start_location_id=request.start_location_id,
+                lunch_start=request.lunch_start,
+                lunch_minutes=request.lunch_minutes,
                 end_location_id=request.end_location_id,
                 return_to_start=request.return_to_start,
                 group_size=request.group_size,
@@ -523,14 +528,29 @@ def build_initial_itinerary(
     # FILL REMAINING CAPACITY WITH OPTIONAL POIs
     # ========================================================
 
+    # Cluster-first: one compact group of places per day (capacitated
+    # k-medoids on travel time). Days that already hold a must-visit take the
+    # nearest group. Pass 1 fills each day from its group; pass 2 offers each
+    # leftover to the day whose stops are nearest; pass 3 to any day with room.
+    # Passes 2-3 need a stop within MAX_DETOUR_MINUTES (far stragglers are dropped).
+    # At most ceil(n/days)+1 stops per day.
+    days = request.number_of_days
+    day_cap = math.ceil(len(pois) / days) + 1 if days > 1 else None
+    groups = cluster_by_day(optional_pois, days, travel_matrix, day_cap)
+    order = sorted(range(1, days + 1), key=lambda d: not itinerary.daily_routes[d].visits)
+    own: dict[int, list[POI]] = {}
+
+    for d in order:
+        stops = [v.poi for v in itinerary.daily_routes[d].visits]
+        free = [g for g in groups if all(g is not o for o in own.values())]
+        own[d] = min(free, key=lambda g: min((travel_minutes(travel_matrix, s, p) for s in stops for p in g),
+                                             default=0)) if stops else free[0]
+
     remaining_optional = list(
         optional_pois
     )
 
-    for day in range(
-        1,
-        request.number_of_days + 1,
-    ):
+    for step, day in enumerate(list(range(1, days + 1)) * 3):
 
         if not remaining_optional:
             break
@@ -553,6 +573,8 @@ def build_initial_itinerary(
             ),
             must_visit=[],
             start_location_id=request.start_location_id,
+            lunch_start=request.lunch_start,
+            lunch_minutes=request.lunch_minutes,
             end_location_id=request.end_location_id,
             return_to_start=request.return_to_start,
             group_size=request.group_size,
@@ -563,14 +585,26 @@ def build_initial_itinerary(
         )
 
         route = itinerary.daily_routes[day]
+        left = {poi.id for poi in remaining_optional}
+
+        if step < days:
+            pool = [poi for poi in own[day] if poi.id in left]
+        elif step < 2 * days:
+            pool = [poi for poi in remaining_optional
+                    if nearest_day(poi, itinerary.daily_routes, travel_matrix, MAX_DETOUR_MINUTES) in (day, None)]
+        else:
+            stops = [v.poi for v in route.visits]
+            pool = [poi for poi in remaining_optional
+                    if any(travel_minutes(travel_matrix, s, poi) <= MAX_DETOUR_MINUTES for s in stops)]
 
         route = insert_optional_pois(
             route=route,
-            pois=remaining_optional,
+            pois=pool,
             request=day_request,
             travel_matrix=travel_matrix,
             weights=weights,
             config=config,
+            max_visits=day_cap,
         )
 
         itinerary.daily_routes[day] = route
@@ -619,6 +653,8 @@ def build_initial_itinerary(
             ),
             must_visit=[],
             start_location_id=request.start_location_id,
+            lunch_start=request.lunch_start,
+            lunch_minutes=request.lunch_minutes,
             end_location_id=request.end_location_id,
             return_to_start=request.return_to_start,
             group_size=request.group_size,

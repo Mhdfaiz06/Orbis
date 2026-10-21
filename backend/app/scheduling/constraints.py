@@ -99,6 +99,40 @@ def find_feasible_arrival_time(
 # VISIT FEASIBILITY
 # ============================================================
 
+def lunch_window(day: date, request: TripRequest) -> Optional[tuple[datetime, datetime]]:
+    start = getattr(request, "lunch_start", None)
+    minutes = getattr(request, "lunch_minutes", 0)
+
+    if start is None or minutes <= 0:
+        return None
+
+    begin = combine_date_time(day, start)
+    return begin, begin + timedelta(minutes=minutes)
+
+
+def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: TripRequest) -> datetime:
+    """
+    Earliest arrival after leaving at `depart`, such that neither the
+    travel leg nor the visit overlaps the lunch break (if any).
+    """
+
+    arrival = depart + timedelta(minutes=travel_minutes)
+    window = lunch_window(depart.date(), request)
+
+    if window is None:
+        return arrival
+
+    begin, end = window
+
+    if travel_minutes and depart < end and arrival > begin:
+        return end + timedelta(minutes=travel_minutes)  # set off after lunch
+
+    if arrival < end and arrival + timedelta(minutes=duration) > begin:
+        return max(arrival, end)  # arrive, have lunch, then visit
+
+    return arrival
+
+
 def check_visit_time_feasibility(
     arrival_time: datetime,
     poi: POI,
@@ -115,6 +149,13 @@ def check_visit_time_feasibility(
         arrival_time,
         poi,
     )
+
+    # Waiting for an opening window may push the visit into lunch.
+    if feasible_arrival is not None:
+        shifted = after_lunch(feasible_arrival, 0, poi.visit_duration_minutes, request)
+
+        if shifted != feasible_arrival:
+            feasible_arrival = find_feasible_arrival_time(shifted, poi)
 
     if feasible_arrival is None:
         return (
@@ -399,7 +440,7 @@ def calculate_candidate_visit(
         )
 
         travel_time, travel_distance = start_leg(request, candidate.id, travel_matrix)
-        current_time += timedelta(minutes=travel_time)
+        current_time = after_lunch(current_time, travel_time, candidate.visit_duration_minutes, request)
 
     else:
         previous_visit = route.visits[-1]
@@ -419,9 +460,7 @@ def calculate_candidate_visit(
             travel_time = travel_info.travel_time_minutes
             travel_distance = travel_info.distance_km
 
-        current_time += timedelta(
-            minutes=travel_time
-        )
+        current_time = after_lunch(current_time, travel_time, candidate.visit_duration_minutes, request)
 
     # Find the earliest time at which the candidate can
     # actually be visited.

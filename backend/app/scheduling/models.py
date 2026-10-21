@@ -351,6 +351,10 @@ class TripRequest:
     start_location_id: Optional[str] = None
     end_location_id: Optional[str] = None
 
+    # Daily break (e.g. lunch): no travel or visit may overlap it.
+    lunch_start: Optional[time] = None
+    lunch_minutes: int = 0
+
     # If true, the route should return to the starting location.
     return_to_start: bool = True
 

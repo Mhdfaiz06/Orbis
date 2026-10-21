@@ -62,6 +62,9 @@ class Settings:
     routing_mode: str
     # (lat, lon) used as each day's origin when the request gives none.
     start_location: tuple[float, float]
+    # Daily lunch break "HH:MM" and length; LUNCH_MINUTES=0 disables it.
+    lunch_start: str
+    lunch_minutes: int
 
 
 def get_settings() -> Settings:
@@ -90,4 +93,6 @@ def get_settings() -> Settings:
         trace_buffer_size=_int_env("TRACE_BUFFER_SIZE", 2000),
         routing_mode=os.getenv("ROUTING_MODE", "osrm").strip().lower(),
         start_location=(_float_env("START_LAT", DEFAULT_START[0]), _float_env("START_LON", DEFAULT_START[1])),
+        lunch_start=os.getenv("LUNCH_START", "13:00").strip(),
+        lunch_minutes=_int_env("LUNCH_MINUTES", 60),
     )

@@ -226,3 +226,48 @@ def test_custom_start_point_is_used(client, tmp_path):
 
     assert response.status_code == 200, response.text
     assert response.json()["itinerary"]["start"] == {"poi_id": START_ID, "lat": 10.1, "lon": 77.08}
+
+
+def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(client, tmp_path):
+    _use_osrm(client, tmp_path, FakeOSRM())
+    # Outdoor interests: the museums are only in the rain reserve.
+    body = plan(client, number_of_days=1, interests=["photography"],
+                preferred_categories=["viewpoint", "nature"], must_visit=[])
+    itinerary = body["itinerary"]
+    before = itinerary["days"][0]["visits"]
+    outdoor = [v for v in before if v["outdoor"] and not v["indoor"]]
+    assert len(outdoor) >= 3, before
+    completed = before[0]["poi_id"]
+    # Rain over the second outdoor stop only; later outdoor stops sit after the window.
+    window = {"start": outdoor[1]["arrival"], "end": outdoor[1]["departure"]}
+    stored = client.app.state.planner.repository.get(itinerary["itinerary_id"])
+
+    responses = [
+        client.post("/api/simulate/rain", json={"itinerary_id": itinerary["itinerary_id"], **window,
+                                                "completed_poi_ids": [completed], "consent": consent}).json()
+        for consent in (False, True)
+    ]
+
+    assert [r["status"] for r in responses] == ["proposal", "applied"]
+    # Same plan; only route.source differs (the applied call reads the proposal's cached geometry).
+    assert [d["visits"] for d in responses[0]["itinerary"]["days"]] == [d["visits"] for d in responses[1]["itinerary"]["days"]]
+    assert [responses[0]["itinerary"]["days"][0]["route"]["source"], responses[1]["itinerary"]["days"][0]["route"]["source"]] == ["osrm", "cache"]
+    day = responses[1]["itinerary"]["days"][0]
+    assert day["visits"][0]["poi_id"] == completed
+    assert (day["visits"][0]["arrival"], day["visits"][0]["departure"]) == (before[0]["arrival"], before[0]["departure"])
+    assert day["breaks"] == [{"type": "lunch", "start": "13:00", "end": "14:00"}]
+    assert day["route"]["geometry"]["type"] == "LineString"
+    assert len(day["route"]["legs"]) == len(day["visits"])
+
+    previous = START_ID
+    for visit, leg in zip(day["visits"], day["route"]["legs"]):
+        assert visit["travel_minutes"] == stored.travel_matrix[(previous, visit["poi_id"])].travel_time_minutes == leg["minutes"]
+        assert visit["stay_minutes"] == _minutes(visit["arrival"], visit["departure"])
+        previous = visit["poi_id"]
+
+    # No outdoor stop after the rain starts (the repair applies rain to the rest of the day).
+    rain_start = _minutes("00:00", window["start"])
+    assert not [v for v in day["visits"][1:] if v["outdoor"] and not v["indoor"]
+                and _minutes("00:00", v["departure"]) > rain_start]
+    added = [c["poi_id"] for c in responses[1]["changes"] if c["action"] == "added"]
+    assert added and all(v["indoor"] for v in day["visits"] if v["poi_id"] in added)

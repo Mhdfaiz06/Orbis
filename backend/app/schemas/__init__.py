@@ -21,6 +21,8 @@ class PlanRequest(BaseModel):
     region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
     # Each day's origin; default START_LAT/START_LON (Munnar town centre).
     start: Optional[StartIn] = None
+    # Daily lunch break (LUNCH_START / LUNCH_MINUTES); false = no break.
+    include_lunch: bool = True
 
 
 class VisitOut(BaseModel):
@@ -68,12 +70,20 @@ class RouteOut(BaseModel):
     source: str
 
 
+class BreakOut(BaseModel):
+    type: Literal["lunch"]
+    start: str
+    end: str
+
+
 class DayOut(BaseModel):
     day: int
     date: str
     visits: list[VisitOut]
     totals: DayTotals
     route: Optional[RouteOut] = None
+    # Fixed breaks; no visit or travel overlaps them.
+    breaks: list[BreakOut] = Field(default_factory=list)
 
 
 class StartOut(BaseModel):

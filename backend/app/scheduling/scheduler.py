@@ -45,6 +45,7 @@ from .scoring import (
     ScoringWeights,
     calculate_route_score,
 )
+from .phase1.clustering import MAX_DETOUR_MINUTES, nearest_day
 from .phase1.initial_solution import (
     build_initial_itinerary,
 )
@@ -142,6 +143,16 @@ def schedule_trip(
     warnings: list[str] = []
 
     # 3. Phase 2: ALNS Optimization per Day
+    # Unscheduled places are offered only to the day whose stops are nearest
+    # (and within MAX_DETOUR_MINUTES), so day 1 cannot absorb every leftover
+    # and the Phase 1 clusters hold.
+    scheduled = {v.poi.id for r in itinerary.daily_routes.values() for v in r.visits}
+    home_day = {
+        p.id: nearest_day(p, itinerary.daily_routes, travel_matrix, MAX_DETOUR_MINUTES)
+        for p in poi_list
+        if p.id not in scheduled
+    }
+
     with _stage(stage_hook, "schedule.alns") as info:
         if run_optimization:
             for day, route in list(itinerary.daily_routes.items()):
@@ -161,6 +172,8 @@ def schedule_trip(
                     preferred_categories=list(request.preferred_categories),
                     must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
                     start_location_id=request.start_location_id,
+                    lunch_start=request.lunch_start,
+                    lunch_minutes=request.lunch_minutes,
                     end_location_id=request.end_location_id,
                     return_to_start=request.return_to_start,
                     group_size=request.group_size,
@@ -177,7 +190,7 @@ def schedule_trip(
                 }
                 day_candidates = [
                     p for p in poi_list
-                    if p.id not in other_days_poi_ids
+                    if p.id not in other_days_poi_ids and home_day.get(p.id) in (day, None)
                 ]
 
                 alns_res = run_alns(
@@ -216,6 +229,8 @@ def schedule_trip(
                     preferred_categories=list(request.preferred_categories),
                     must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
                     start_location_id=request.start_location_id,
+                    lunch_start=request.lunch_start,
+                    lunch_minutes=request.lunch_minutes,
                     end_location_id=request.end_location_id,
                     return_to_start=request.return_to_start,
                     group_size=request.group_size,
