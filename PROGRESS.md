@@ -3,7 +3,7 @@
 What has been built, how it works, what was verified, what changed and what is next, for each of the five modules.
 Keep this file up to date at the end of every working session (newest entries at the top of each "Changes" list).
 
-Last updated: **2026-10-21** · Tests: **249 passed** (`pytest -q`, offline)
+Last updated: **2026-10-21** · Tests: **281 passed** (`pytest -q`, offline)
 
 **End-to-end flow**
 
@@ -23,7 +23,7 @@ Last updated: **2026-10-21** · Tests: **249 passed** (`pytest -q`, offline)
 | # | Module | Status |
 |---|---|---|
 | 1 | Data fetching | ✅ Working live (Munnar, 194 POIs in Supabase) |
-| 2 | POI selection with LLM | 🟡 Canned mode working; live Gemini mode built, not yet run on real data |
+| 2 | POI selection with LLM | ✅ Shortlist → Gemini (retry, validator, optional canned fallback) working live on the 194 Munnar places |
 | 3 | Monitoring | 🟡 Observability spans/API done; agentic monitor (n8n + LangGraph) and dashboard not started |
 | 4 | Scheduling | ✅ Done (Phase 1 → ALNS → local search, replanning) |
 | 5 | Interface | 🟡 Backend API done; React dashboard and Flutter app not started |
@@ -156,6 +156,19 @@ breakdown and a reason. The LLM may only **rank and explain** the places it is g
   - an invalid reply is **rejected, not repaired** (for example `invalid POI: munnar_999`).
 - The backend sends the recommender only the contract fields (no `subcategory`, overrides or internal data).
 - Standalone service: `uvicorn recommender.main:app --port 8001` (`/recommend`, `/health`).
+- **Backend chain** (`service.select`, spans `recommend.shortlist → recommend.llm → recommend.validate`):
+  1. **Shortlist** (`shortlist.py`, deterministic, 194 → 38–52): drops places closed on all trip days, over the
+     per-day budget or > 40 km from Munnar town; one place per name ("Photo Point" ×3, "Anamudi"/"Anamudi Peak");
+     score = interest/category + weather + popularity (Wikidata id, real description, override) − distance. Takes the
+     places that match the user's interests/categories: cap 25 for preferred categories, 12 for others, **3 worship
+     sites unless the user asks for religious/heritage** (then 25, alternating church/temple/mosque); at most 5
+     unrelated popular places, only when fewer than 40 match; budget filter uses entry cost × group size;
+     must-visits always in; plus 4 indoor places (museums first) as the **rain reserve**. All thresholds are named constants / env vars (API_CONTRACTS §2).
+  2. **Gemini** ranks only the shortlist and is asked for 2–3× the visits that fit (e.g. 28–40 for 2 days).
+  3. **Diversity cap**: with 2+ preferred categories, no category gets more than 60% of the estimated visits
+     (`RECOMMEND_CATEGORY_SHARE`; must-visits exempt).
+  4. **Invalid reply → one retry → HTTP 502**, or with `RECOMMENDER_FALLBACK=canned` the canned ranking, labelled
+     `recommender_mode="canned_fallback"` and flagged in the span.
 
 ### Verified
 - 68 offline tests in `tests/recommender/`, plus backend tests showing that an invented place from a faked LLM
@@ -165,18 +178,46 @@ breakdown and a reason. The LLM may only **rank and explain** the places it is g
 - Canned mode on the real 194 Munnar places produces a feasible 2-day plan.
 
 ### Changes
+- **2026-10-21** (branch `feature/llm-selection`)
+  - New `recommender/shortlist.py` and `service.select` (shortlist, retry, fallback, result limits).
+  - Prompt: one compact JSON line per POI (25.6k → ~4.5k prompt tokens), count rule "at most N, at least M if relevant".
+  - `call_llm` reports prompt chars and token usage into the span; `max_tokens` 4000 → 8000 (`RECOMMENDER_MAX_TOKENS`).
+  - Response adds `shortlisted` and `rain_reserve`; `recommender_mode` can be `canned_fallback`.
+  - Fixed: `poi_repository` dropped `subcategory` (the adapter always fell back to name guessing).
+  - Diversity cap after validation: live P2 (religious + heritage + museum, 1 day) went from 11 worship sites out of 11
+    to 5 worship + 2 tea museums; canned P2 5 worship + 2 museums + 1 market.
+  - Shortlist follows the user more closely: P2 shortlist went from 18 matching + 21 unrelated places to 31
+    matching + 5 (worship 8 churches / 8 temples / 7 mosques); P1 and P4 are now 100% matching apart from the reserve.
+  - `data/overrides/munnar.json`: Blossom Park now also matches "Hydel Park"; removed Attukad Waterfalls, Lockhart Gap
+    View Point and Rose Garden (not in the fetched data). All 7 overrides now match.
 - **2026-10-20**
   - Renamed `Trip planner llm/` to the `recommender/` package with relative imports.
   - Added the canned mode; the validator now runs on both modes.
   - Tests moved to `tests/recommender/`; an autouse fake client blocks live calls in tests.
   - Missing key fails loudly (`GEMINI_API_KEY is missing`).
 
+### Measured on the real 194 Munnar places (2026-10-21, start Tue 2026-11-03, 09:00–18:00)
+| Profile | Before (live): prompt tok / LLM s / recommended / visits per day | After (live) | After: feasible, worship, travel share |
+|---|---|---|---|
+| P1 nature+tea 2d (must: Eravikulam) | 25.6k / 21.0 / 10 / 7+3 | 4.5k / 9.0 / 28 / 6+10 | yes, 0, 13% |
+| P2 religious/heritage 1d | 25.6k / 20.1 / 5 / 5 | 4.1k / 5.6 / 14 / 11 | yes, 11 (requested), 8% |
+| P3 adventure+views 2d | 25.6k / 17.0 / 24 / 7+11 | 4.3k / 17.0 / 28 / 11+6 | yes, 0, 14% |
+| P4 budget 2000 family 2d | 25.6k / 18.3 / 10 / 4+4 | 5.3k / 9.2 / 31 / 4+8 | yes, 0, 7% |
+
+No rejected replies in either run. Canned mode: scheduling time 12–35 s → 3–7 s (recommended 72–101 → 18–40 places);
+P2 canned went from 10 worship sites out of 10 picked from all 101 to 9 + KDHP Tea Museum. Rain on P1 day 1 (12:00–17:00):
+5 outdoor stops removed, Lockhart Tea Museum, KDHP Tea Museum and two covered markets added.
+
 ### Known issues / next
-- **Run live mode on the real Munnar data**, then check prompt size (194 places), latency and how often replies
-  are rejected.
-- The canned scorer picks obscure places ("Tea paddies", several "Photo Point"s) over headline ones. It needs a
-  popularity signal, for example having a Wikidata id, an override entry or a description.
-- Use `subcategory` and the worship skew in scoring.
+- All tested preferences are synthetic (4 profiles written by us); interests only match a fixed keyword list
+  (`recommender/canned.py` INTEREST_CATEGORIES) or words in names/descriptions, so words like "family" or
+  "honeymoon" match nothing. Test with real users' input next.
+- The diversity cap can shorten a day when one category dominates the shortlist: live P2 is 7 visits (cap reached),
+  P3 day 2 had 4 visits. Tune `RECOMMEND_CATEGORY_SHARE` if days look empty.
+- Gemini latency varies a lot for the same ~4.5k-token prompt: 6–17 s in one run, 38–56 s in the next.
+- Data issues seen in plans (fetch engine, not fixed here): "LFGHS Munnar" (a school) is a worship site,
+  "Part of Mount Carmel Church" duplicates Mount Carmel Basilica, two "Echo Point"s share one override.
+- The export has no `wikidata_id`, so that popularity signal only works once the fetch engine exports it.
 
 ---
 
@@ -260,13 +301,19 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
   - splits the budget per day, flags must-visits as `is_mandatory`, and re-checks the whole trip.
 
 ### Verified
-- 104 scheduler tests.
+- 104 scheduler tests, plus backend hand-off tests (`tests/backend/test_selection_api.py`): score → `preference_score`,
+  `mandatory` → `is_mandatory`, unknown ids rejected, `subcategory` reaches the adapter, rain reserve used in a replan.
 - On the real Munnar data (194 places, canned mode): 2-day plan feasible with 10 + 7 visits. Simulated rain from
   12:00 to 17:00 removes the outdoor stops and adds KDHP Tea Museum (proposal, not stored).
+- 2026-10-21, with the shortlist, 4 profiles in live and canned mode: all feasible, within budget, 4–11 visits per day,
+  travel 7–14% of the planned time (table in Module 2).
 
 ### Changes
 - **2026-10-21**: the adapter uses `subcategory` instead of guessing from the name. Unknown sub-types are
-  rejected.
+  rejected. (It only took effect after the `poi_repository` fix the same day.)
+- **2026-10-21**: **rain reserve** (KNOWN_ISSUES #20): shortlisted indoor places the recommender skipped are stored as
+  replan-only candidates (score = budget + rain weather, max 2), so rain replaces outdoor stops instead of only
+  removing them. The scheduler gets 2–3× the places it needs (was 5–10 in live mode, 72–101 in canned).
 - **2026-10-20**:
   - Fixed `replan_trip` using the trip start date for day N.
   - Added an optional `stage_hook` (for trace spans) and `destroy_config`.

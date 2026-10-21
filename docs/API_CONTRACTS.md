@@ -26,11 +26,54 @@ Response `RecommendResponse.recommended_places[]`: `poi_id, name, score_breakdow
 `POST /recommend-demo` reads `recommender/data/user_preferences.json` + `recommender/data/pois.json`, returns the scheduler-shaped list (`poi_id,name,recommendation_score,reason,mandatory`).
 Weather words understood by the recommender's weather score: `clear, cloudy, rainy, hot` (anything else scores 0).
 
+**Backend chain** `recommender.service.select(user_preferences, pois, mode, fallback=, stage_hook=) -> Selection`:
+1. `recommend.shortlist` (`recommender/shortlist.py`, deterministic, driven by the request's preferences): drops places
+   closed on every trip day or open shorter than the visit, entry cost x `group_size` above the per-day budget, further
+   than `SHORTLIST_MAX_DISTANCE_KM` from the trip centre; keeps one place per name; scores interest/category + weather +
+   popularity (Wikidata id, real description, override entry) - distance. Takes places matching the user's interests or
+   categories, capped per category: `SHORTLIST_REQUESTED_CATEGORY_CAP` for preferred categories (and worship when
+   interests ask for religious/heritage), `SHORTLIST_CATEGORY_CAP` otherwise, `SHORTLIST_WORSHIP_CAP` for worship not
+   asked for; worship sites alternate church/temple/mosque. Only if fewer than `SHORTLIST_MIN` match, adds at most
+   `SHORTLIST_TOPUP_MAX` popular non-matching places. Must-visits always in; plus `SHORTLIST_INDOOR_RESERVE` indoor
+   places (museums first) as the rain reserve. Span output counts `matching`, `topup`, `reserve`.
+2. `recommend.llm` + `recommend.validate` on the shortlist only (contract fields). The LLM is asked for 2-3x the visits
+   that fit (`RECOMMEND_SLOT_MINUTES` per stop; `RECOMMEND_MIN_FACTOR`/`RECOMMEND_MAX_FACTOR`, cap `RECOMMEND_MAX`); the
+   validated list is cut to the max, keeping must-visits.
+   **Diversity cap**: when `preferred_categories` has 2+ entries, each category keeps at most
+   `ceil(visits_needed x RECOMMEND_CATEGORY_SHARE)` places (best scores first; must-visits stay and count). Dropped ids
+   are in the `adapter` span as `category_capped`.
+3. Invalid live reply (bad JSON, unknown id, renamed POI, bad score) -> one retry (`RECOMMENDER_RETRIES`, each attempt
+   is a `recommend.llm` span; rejected ones have `meta.rejected=true`). Then `RecommenderUnavailable` (HTTP 502), unless
+   `RECOMMENDER_FALLBACK=canned`: the canned ranking is used, the span has `meta.fallback=true` and the response says
+   `recommender_mode="canned_fallback"`. An unreachable API is not retried (same fallback rule).
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `RECOMMENDER_MODE` | `live` | `live` or `canned` |
+| `RECOMMENDER_FALLBACK` | `none` | `none` (502) or `canned` |
+| `RECOMMENDER_RETRIES` | 1 | retries after an invalid live reply |
+| `RECOMMENDER_MAX_TOKENS` | 8000 | Gemini `max_tokens` |
+| `SHORTLIST_MAX` / `SHORTLIST_MIN` | 50 / 40 | shortlist size (reserve comes on top) |
+| `SHORTLIST_REQUESTED_CATEGORY_CAP` / `SHORTLIST_CATEGORY_CAP` / `SHORTLIST_WORSHIP_CAP` | 25 / 12 / 3 | per-category caps |
+| `SHORTLIST_TOPUP_MAX` | 5 | max non-matching popular places, only when fewer than `SHORTLIST_MIN` match |
+| `SHORTLIST_INDOOR_RESERVE` | 4 | indoor places always kept |
+| `SHORTLIST_MAX_DISTANCE_KM` / `SHORTLIST_DISTANCE_DECAY_KM` | 40 / 15 | distance filter / -1 point per N km |
+| `SHORTLIST_SAME_NAME_RADIUS_KM` | 3 | "Anamudi" vs "Anamudi Peak" counted once within this radius |
+| `RECOMMEND_SLOT_MINUTES`, `RECOMMEND_MIN_FACTOR`, `RECOMMEND_MAX_FACTOR`, `RECOMMEND_MAX` | 75, 2.0, 3.0, 40 | how many places to ask for |
+| `RECOMMEND_CATEGORY_SHARE` | 0.6 | diversity cap (share of the estimated visits per category) |
+
+`recommend(...)` (used by the standalone app) ranks exactly the list it is given: no shortlist, no retry.
+
 ## 3. Adapter: recommender → scheduler (`backend/app/services/pipeline.py`)
 POIs are loaded by `services/poi_repository.py` from `data/<region>_pois.json` (or `POI_DATA_FILE`) and patched with
 `data/overrides/<region>.json` (match by `poi_id` or normalised name; keys `opening_windows [["HH:MM","HH:MM"]]`,
 `closed_weekdays [0=Mon..6]`, `entry_cost`, `visit_duration_minutes`, `indoor`, `outdoor`; `source` required: URL or `"estimate"`).
-The recommender only sees the §1 contract fields.
+The recommender only sees the §1 contract fields. `subcategory` and `wikidata_id` (when present in the file) are kept
+on the backend row for the adapter and the shortlist.
+
+Rain reserve: shortlisted indoor places that the recommender did not return are added to the stored POIs as
+replan-only candidates (not given to the first schedule), scored from the Python components only
+(`budget_match + weather_suitability` for rain, max 2) with reason `Rain reserve: ...`.
 
 For each recommended place join with POI data by `poi_id` (unknown id or renamed POI → rejected) and create scheduler `POI`:
 `id=poi_id; location=Location(lat,lon); poi_type=MAP[category]; preference_score=recommendation_score; is_mandatory=mandatory;
@@ -50,7 +93,8 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
 ```
 →
 ```json
-{"trace_id":"...","recommender_mode":"canned|live","candidates":14,
+{"trace_id":"...","recommender_mode":"live|canned|canned_fallback","candidates":194,"shortlisted":42,
+ "rain_reserve":["munnar_064","..."],
  "recommended":[{"poi_id","name","recommendation_score","score_breakdown":{...},"reason","mandatory"}],
  "itinerary":{"itinerary_id":"...","region":"munnar","version":1,
    "days":[{"day":1,"date":"2026-11-03","visits":[{"poi_id","name","category","lat","lon","arrival":"09:00","departure":"09:45",
@@ -60,7 +104,9 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
    "totals":{"cost","distance_km","travel_minutes"},"budget":5000,"score":0.0,
    "feasible":true,"violations":[],"warnings":[]}}
 ```
-Errors: 422 invalid input or recommender reply rejected (e.g. unknown poi_id), 502 LLM unreachable / key missing, 503 POI file missing.
+`candidates` = places in the data, `shortlisted` = places sent to the recommender, `rain_reserve` = indoor reserve ids.
+Errors: 422 invalid input or canned result rejected; 502 live recommender failed after the retry (invalid replies,
+unreachable, key missing) and no fallback; 503 POI file missing.
 `feasible=false` lists violations from the scheduler plus independent checks (opening hours, day window, weekday closures, total budget, duplicates, missing must-visits).
 A visit that is not in the POI data raises (HTTP 500) — it must never happen.
 

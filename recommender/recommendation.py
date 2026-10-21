@@ -15,6 +15,9 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+# Room for ~40 recommendations with reasons.
+MAX_TOKENS = int(os.getenv("RECOMMENDER_MAX_TOKENS", "8000"))
+
 _client: Optional[OpenAI] = None
 
 
@@ -45,8 +48,16 @@ def get_llm_client() -> OpenAI:
     return _client
 
 
-def call_llm(prompt):
-    """Send the prompt to Gemini and return the raw text reply."""
+def call_llm(prompt, stats=None):
+    """
+    Send the prompt to Gemini and return the raw text reply.
+
+    If a stats dict is given, it receives prompt_chars, prompt_tokens
+    and completion_tokens (token counts when the API reports them).
+    """
+
+    if stats is not None:
+        stats["prompt_chars"] = len(prompt)
 
     # 1. Call Gemini and handle API errors.
     try:
@@ -66,13 +77,19 @@ def call_llm(prompt):
                 }
             ],
             temperature=0.2,
-            max_tokens=4000
+            max_tokens=MAX_TOKENS
         )
 
     except APIError as e:
         raise RuntimeError(
             f"Gemini API request failed: {e}"
         ) from e
+
+    usage = getattr(response, "usage", None)
+
+    if stats is not None and usage is not None:
+        stats["prompt_tokens"] = usage.prompt_tokens
+        stats["completion_tokens"] = usage.completion_tokens
 
     # 2. Check whether Gemini returned usable content.
     if not response.choices:
@@ -86,15 +103,17 @@ def call_llm(prompt):
     return content
 
 
-def get_recommendations(user_preferences, pois):
+def get_recommendations(user_preferences, pois, min_results=None, max_results=None, stats=None):
     """Live path: ask Gemini, then apply the Python-owned scores."""
 
     prompt = build_recommendation_prompt(
         user_preferences,
-        pois
+        pois,
+        min_results=min_results,
+        max_results=max_results
     )
 
-    content = call_llm(prompt)
+    content = call_llm(prompt, stats)
 
     return parse_llm_reply(content, user_preferences, pois)
 

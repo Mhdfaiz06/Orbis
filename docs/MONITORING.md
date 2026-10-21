@@ -9,7 +9,10 @@ Purpose: show the request flow, agent flow and "what's working under the hood" f
 - **LangGraph**: instrument with `.stream()` events → spans (node name, state diff). LangSmith optional.
 
 ## Span stages (use these exact names)
-`request.received → fetch.pois → recommend.llm → recommend.validate → adapter → schedule.phase1 → schedule.alns → schedule.local_search → validate.itinerary → response`
+`request.received → fetch.pois → recommend.shortlist → recommend.llm → recommend.validate → adapter → schedule.phase1 → schedule.alns → schedule.local_search → validate.itinerary → response`
+`recommend.shortlist`: input `{candidates}`, output `{input, output, must_visit, reserve, dropped{...}, per_category, worship_cap}`.
+`recommend.llm` repeats once per attempt (input `attempt`, `mode` = live | canned | canned_fallback); meta has
+`prompt_chars`, `prompt_tokens`, `completion_tokens`, `rejected` (invalid reply) or `fallback` + `fallback_reason`.
 Replan: `monitor.poll → monitor.normalise → agent.impact → agent.decide → replan.alns → validate.itinerary → notify`
 
 ## Views

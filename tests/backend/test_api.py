@@ -93,7 +93,7 @@ def test_plan_rejects_invented_poi_from_llm(client, monkeypatch):
             }
         ]
     }
-    monkeypatch.setattr(live, "call_llm", lambda prompt: json.dumps(reply))
+    monkeypatch.setattr(live, "call_llm", lambda prompt, stats=None: json.dumps(reply))
 
     # The planner reads the mode at construction; build a fresh app in live mode.
     from fastapi.testclient import TestClient
@@ -105,10 +105,12 @@ def test_plan_rejects_invented_poi_from_llm(client, monkeypatch):
         )
         spans = live_client.get("/api/traces").json()
 
-    assert response.status_code == 422
+    # One retry, then a loud 502 (no fallback configured).
+    assert response.status_code == 502
     assert "fx_404" in response.json()["detail"]
-    llm_span = next(s for s in spans if s["stage"] == "recommend.llm")
-    assert llm_span["status"] == "error"
+    llm_spans = [s for s in spans if s["stage"] == "recommend.llm"]
+    assert [s["input"]["attempt"] for s in llm_spans] == [1, 2]
+    assert all(s["status"] == "error" and s["meta"]["rejected"] for s in llm_spans)
 
 
 def test_bad_preferences_return_422(client):

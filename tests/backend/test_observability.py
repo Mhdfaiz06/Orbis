@@ -10,6 +10,7 @@ from .conftest import plan
 PLAN_STAGES = [
     "request.received",
     "fetch.pois",
+    "recommend.shortlist",
     "recommend.llm",
     "recommend.validate",
     "adapter",

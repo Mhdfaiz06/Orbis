@@ -74,8 +74,11 @@ class RecommendationOut(BaseModel):
 
 class PlanResponse(BaseModel):
     trace_id: str
+    # live | canned | canned_fallback
     recommender_mode: str
     candidates: int
+    shortlisted: int
+    rain_reserve: list[str]
     recommended: list[RecommendationOut]
     itinerary: ItineraryOut
 

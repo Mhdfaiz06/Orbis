@@ -9,14 +9,14 @@ output come from the POI data and the deterministic scheduler.
 from __future__ import annotations
 
 import logging
+import math
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Optional
 
 from recommender.models import RecommendResponse, UserPreferences
-from recommender.service import generate, get_mode
-from recommender.validator import validate_recommendations
+from recommender.service import RECOMMEND_MIN_FACTOR, get_mode, select
 
 from ..config import Settings
 from ..observability import new_id, span, stage_hook, trace
@@ -38,8 +38,15 @@ from ..scheduling.phase1.insertion import rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
 from ..scheduling.phase2.destroy import DestroyConfig
 from .itinerary_store import ItineraryRepository, StoredItinerary
-from .pipeline import parse_hhmm, parse_weather, to_scheduler_pois, to_trip_request
-from .poi_repository import load_region_pois, recommender_view
+from .pipeline import (
+    parse_hhmm,
+    parse_weather,
+    reserve_recommendation,
+    to_scheduler_poi,
+    to_scheduler_pois,
+    to_trip_request,
+)
+from .poi_repository import load_region_pois
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +70,8 @@ class PlanOutcome:
     recommendations: RecommendResponse
     recommender_mode: str
     candidates: int
+    shortlisted: int
+    rain_reserve: list[str]
     feasible: bool
     violations: list[str]
     warnings: list[str]
@@ -235,48 +244,60 @@ class PlannerService:
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
                 }
 
-            candidates = [recommender_view(p) for p in poi_data]
+            # Spans recommend.shortlist, recommend.llm (per attempt), recommend.validate.
+            def recommender_span(name, input):
+                return span(name, component="recommender", input=input)
 
-            with span(
-                "recommend.llm",
-                component="recommender",
-                input={"mode": mode, "candidates": len(candidates)},
-            ) as s:
-                try:
-                    raw = generate(user, candidates, mode)
-                except ValueError as e:
-                    # Malformed or ungrounded LLM reply (unknown id, renamed POI, bad JSON).
-                    s.meta["rejected"] = True
-                    raise RecommendationRejected(str(e)) from e
+            try:
+                selection = select(
+                    user,
+                    poi_data,
+                    mode,
+                    fallback=self.settings.recommender_fallback,
+                    stage_hook=recommender_span,
+                )
+            except ValueError as e:
+                # A canned ranking that fails validation; live failures raise
+                # RecommenderUnavailable (a RuntimeError, HTTP 502).
+                raise RecommendationRejected(str(e)) from e
 
-                s.output = {
-                    "returned": len(raw.get("recommended_places", [])),
-                    "ids": [r.get("poi_id") for r in raw.get("recommended_places", [])],
-                }
-
-            with span("recommend.validate", component="recommender") as s:
-                try:
-                    recommendations = validate_recommendations(raw, candidates, user)
-                except ValueError as e:
-                    s.meta["rejected"] = True
-                    raise RecommendationRejected(str(e)) from e
-
-                s.output = {
-                    "accepted": len(recommendations.recommended_places),
-                    "scores": {
-                        r.poi_id: r.recommendation_score for r in recommendations.recommended_places
-                    },
-                }
+            recommendations = selection.response
 
             if not recommendations.recommended_places:
                 raise RecommendationRejected("The recommender found no POIs matching the preferences.")
 
+            plan_warnings: list[str] = []
+
+            if selection.mode == "canned_fallback":
+                plan_warnings.append("Live recommender failed; the offline canned ranking was used.")
+
             with span("adapter") as s:
                 pois = to_scheduler_pois(recommendations.recommended_places, poi_data)
                 request = to_trip_request(preferences)
+
+                # Indoor reserve the recommender did not return: replan-only candidates.
+                lookup = {p["poi_id"]: p for p in poi_data}
+                recommended_ids = {p.id for p in pois}
+                reserve = [
+                    to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget))
+                    for poi_id in selection.shortlist.reserve_ids
+                    if poi_id not in recommended_ids
+                ]
+
+                needed = math.ceil(selection.min_results / RECOMMEND_MIN_FACTOR)
+
+                if len(pois) < needed:
+                    plan_warnings.append(
+                        f"Only {len(pois)} places were recommended for about {needed} visits; days may be short."
+                    )
+
                 s.output = {
                     "pois": len(pois),
+                    "visits_estimate": needed,
                     "mandatory": [p.id for p in pois if p.is_mandatory],
+                    "rain_reserve": selection.shortlist.reserve_ids,
+                    "reserve_only": [p.id for p in reserve],
+                    "category_capped": selection.capped_ids,
                     "per_day_budget": request.budget,
                 }
 
@@ -299,11 +320,14 @@ class PlannerService:
                 region=region,
                 preferences=user,
                 itinerary=result.itinerary,
-                pois=pois,
-                reasons={r.poi_id: r.reason for r in recommendations.recommended_places},
+                pois=pois + reserve,
+                reasons={
+                    **{p.id: reserve_recommendation(lookup[p.id], preferences.budget).reason for p in reserve},
+                    **{r.poi_id: r.reason for r in recommendations.recommended_places},
+                },
                 trip_budget=preferences.budget,
                 violations=violations,
-                warnings=list(result.warnings),
+                warnings=plan_warnings + list(result.warnings),
             )
             self.repository.save(stored)
 
@@ -319,11 +343,13 @@ class PlannerService:
             trace_id=trace_id,
             stored=stored,
             recommendations=recommendations,
-            recommender_mode=mode,
-            candidates=len(candidates),
+            recommender_mode=selection.mode,
+            candidates=len(poi_data),
+            shortlisted=len(selection.shortlist.pois),
+            rain_reserve=list(selection.shortlist.reserve_ids),
             feasible=not violations,
             violations=violations,
-            warnings=list(result.warnings),
+            warnings=stored.warnings,
         )
 
     # --------------------------------------------------------

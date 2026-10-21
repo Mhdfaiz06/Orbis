@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 # Keys of the fetch engine -> recommender contract (API_CONTRACTS §1).
 CONTRACT_FIELDS = tuple(RecommenderPOI.model_fields)
 
+# Optional export keys kept next to the contract fields (never sent to the LLM):
+# subcategory feeds the adapter's POIType, wikidata_id the shortlist's popularity signal.
+_EXTRA_FIELDS = ("subcategory", "wikidata_id")
+
 # Override keys that replace a contract field.
 _FIELD_OVERRIDES = ("entry_cost", "visit_duration_minutes", "indoor", "outdoor")
 
@@ -65,6 +69,10 @@ def _validate_poi_rows(rows, path: Path) -> list[dict]:
             poi = RecommenderPOI.model_validate(row).model_dump()
         except ValueError as e:
             raise POIDataError(f"Invalid POI in {path}: {e}") from e
+
+        for key in _EXTRA_FIELDS:
+            if row.get(key) is not None:
+                poi[key] = row[key]
 
         if poi["poi_id"] in seen:
             raise POIDataError(f"Duplicate poi_id '{poi['poi_id']}' in {path}.")

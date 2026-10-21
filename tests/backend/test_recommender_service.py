@@ -50,7 +50,7 @@ def test_live_mode_rejects_invented_poi_from_faked_llm(monkeypatch, poi_rows):
             }
         ]
     }
-    monkeypatch.setattr(live, "call_llm", lambda prompt: json.dumps(reply))
+    monkeypatch.setattr(live, "call_llm", lambda prompt, stats=None: json.dumps(reply))
 
     with pytest.raises(ValueError, match="invalid POI: munnar_999"):
         recommend(make_preferences(must_visit=[]), poi_rows, mode="live")

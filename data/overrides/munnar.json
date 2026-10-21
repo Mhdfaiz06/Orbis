@@ -43,27 +43,9 @@
       "source": "estimate"
     },
     {
-      "match": ["Attukad Waterfalls", "Attukal Waterfalls"],
-      "opening_windows": [["07:00", "17:00"]],
-      "visit_duration_minutes": 60,
-      "source": "estimate"
-    },
-    {
-      "match": ["Lockhart Gap View Point", "Lockhart Gap"],
-      "opening_windows": [["06:00", "18:00"]],
-      "visit_duration_minutes": 30,
-      "source": "estimate"
-    },
-    {
-      "match": ["Blossom Park", "Blossom Hydel Park"],
+      "match": ["Blossom Park", "Blossom Hydel Park", "Hydel Park"],
       "opening_windows": [["09:00", "18:00"]],
       "visit_duration_minutes": 60,
-      "source": "estimate"
-    },
-    {
-      "match": ["Rose Garden", "Munnar Rose Garden"],
-      "opening_windows": [["08:00", "18:00"]],
-      "visit_duration_minutes": 45,
       "source": "estimate"
     }
   ]

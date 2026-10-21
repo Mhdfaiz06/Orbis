@@ -12,7 +12,9 @@ from __future__ import annotations
 from datetime import date, time
 from typing import Iterable
 
-from recommender.models import Recommendation, UserPreferences
+from recommender.models import Recommendation, ScoreBreakdown, UserPreferences
+from recommender.scoring import calculate_budget_score
+from recommender.weather_scoring import calculate_weather_score
 
 from ..scheduling.models import (
     POI,
@@ -177,6 +179,30 @@ def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
         indoor=poi["indoor"],
         outdoor=poi["outdoor"],
         suitable_weather=suitable_weather_for(poi["indoor"], poi["outdoor"]),
+    )
+
+
+def reserve_recommendation(poi: dict, trip_budget: float) -> Recommendation:
+    """
+    Placeholder ranking for an indoor rain-reserve place the recommender did
+    not return. Only the Python-owned components count (budget, and weather
+    scored for rain), so it ranks below every recommended place and is used
+    only when a replan has nothing better.
+    """
+
+    budget = calculate_budget_score(trip_budget, poi["entry_cost"])
+    weather = calculate_weather_score("rainy", poi["indoor"], poi["outdoor"])
+
+    return Recommendation(
+        poi_id=poi["poi_id"],
+        name=poi["name"],
+        score_breakdown=ScoreBreakdown(
+            interest_match=0, category_match=0, must_visit=0,
+            poi_relevance=0, budget_match=budget, weather_suitability=weather,
+        ),
+        recommendation_score=budget + weather,
+        reason="Rain reserve: indoor alternative kept for weather replans (not ranked by the recommender).",
+        mandatory=False,
     )
 
 

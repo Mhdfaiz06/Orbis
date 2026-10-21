@@ -158,5 +158,5 @@ def test_repo_munnar_overrides_file_is_valid():
 
     places = load_overrides("munnar", REPO_ROOT / "data")
 
-    assert len(places) >= 10
+    assert len(places) >= 7
     assert all(p["source"] for p in places)

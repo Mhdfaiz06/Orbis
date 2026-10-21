@@ -194,6 +194,8 @@ def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
         trace_id=outcome.trace_id,
         recommender_mode=outcome.recommender_mode,
         candidates=outcome.candidates,
+        shortlisted=outcome.shortlisted,
+        rain_reserve=outcome.rain_reserve,
         recommended=[
             RecommendationOut(**r.model_dump()) for r in outcome.recommendations.recommended_places
         ],
