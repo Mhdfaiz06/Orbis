@@ -75,6 +75,7 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                 travel_km=round(v.travel_distance_from_previous, 2),
                 waiting_minutes=v.waiting_time_minutes,
                 entry_cost=v.poi.entry_cost,
+                entry_cost_known=v.poi.id in stored.known_cost_ids,
                 indoor=v.poi.indoor,
                 outdoor=v.poi.outdoor,
                 mandatory=v.poi.is_mandatory,
@@ -94,6 +95,7 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                     cost=route.total_cost,
                     distance_km=round(route.total_distance_km, 2),
                     travel_minutes=route.total_travel_time_minutes,
+                    unknown_cost_visits=sum(1 for v in route.visits if v.poi.id not in stored.known_cost_ids),
                 ),
                 route=_route_out(stored.day_routes.get(day)),
                 breaks=[BreakOut(**b) for b in day_breaks(itinerary.trip_request)],
@@ -109,6 +111,9 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
             cost=itinerary.total_cost,
             distance_km=round(itinerary.total_distance_km, 2),
             travel_minutes=itinerary.total_travel_time_minutes,
+            unknown_cost_visits=sum(
+                1 for r in itinerary.daily_routes.values() for v in r.visits if v.poi.id not in stored.known_cost_ids
+            ),
         ),
         budget=stored.trip_budget,
         score=round(itinerary.score, 4),
@@ -185,6 +190,7 @@ def list_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
             "opening_windows": p.get("opening_windows"),
             "closed_weekdays": p.get("closed_weekdays", []),
             "override_source": p.get("override_source"),
+            "entry_cost_known": p.get("entry_cost_known", False),
         }
         for p in pois
     ]

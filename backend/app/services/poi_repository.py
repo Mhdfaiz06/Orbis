@@ -136,10 +136,12 @@ def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
     """
     Return copies of the POIs with override facts merged in.
 
-    Adds optional keys: opening_windows, closed_weekdays, override_source.
+    Adds optional keys: opening_windows, closed_weekdays, override_source,
+    and entry_cost_known (true only when an override sets entry_cost; the
+    fetch engine's 0 is a default, not a price).
     """
 
-    patched = [dict(poi) for poi in pois]
+    patched = [dict(poi, entry_cost_known=False) for poi in pois]
 
     for entry in overrides:
         names = {normalise_name(n) for n in entry.get("match", [])}
@@ -166,6 +168,9 @@ def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
                 poi["closed_weekdays"] = list(entry["closed_weekdays"])
 
             poi["override_source"] = entry["source"]
+
+            if "entry_cost" in entry:
+                poi["entry_cost_known"] = True
 
     return patched
 

@@ -40,6 +40,8 @@ class StoredItinerary:
     day_routes: dict = field(default_factory=dict)
     # routing.Point of the day origin (id routing.START_ID)
     start: Optional[object] = None
+    # POI ids whose entry_cost is a curated value (others are the 0 default).
+    known_cost_ids: set = field(default_factory=set)
 
 
 class ItineraryRepository(Protocol):

@@ -40,6 +40,8 @@ class VisitOut(BaseModel):
     travel_km: float
     waiting_minutes: int
     entry_cost: float
+    # false: entry_cost is the 0 default, not a known price
+    entry_cost_known: bool
     indoor: bool
     outdoor: bool
     mandatory: bool
@@ -50,9 +52,12 @@ class VisitOut(BaseModel):
 
 
 class DayTotals(BaseModel):
+    # Sum of known entry costs only (visits with entry_cost_known=false count as 0).
     cost: float
     distance_km: float
     travel_minutes: int
+    # Visits whose entry cost is not known.
+    unknown_cost_visits: int = 0
 
 
 class LegOut(BaseModel):

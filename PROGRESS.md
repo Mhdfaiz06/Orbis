@@ -3,7 +3,7 @@
 What has been built, how it works, what was verified, what changed and what is next, for each of the five modules.
 Keep this file up to date at the end of every working session (newest entries at the top of each "Changes" list).
 
-Last updated: **2026-10-21** · Tests: **310 passed** (`pytest -q`, offline)
+Last updated: **2026-10-21** · Tests: **317 passed** (`pytest -q`, offline)
 
 **End-to-end flow**
 
@@ -26,7 +26,7 @@ Last updated: **2026-10-21** · Tests: **310 passed** (`pytest -q`, offline)
 | 2 | POI selection with LLM | ✅ Shortlist → Gemini (retry, validator, optional canned fallback) working live on the 194 Munnar places |
 | 3 | Monitoring | 🟡 Observability spans/API done; agentic monitor (n8n + LangGraph) and dashboard not started |
 | 4 | Scheduling | ✅ Done (Phase 1 → ALNS → local search, replanning) |
-| 5 | Interface | 🟡 Backend API done; React dashboard and Flutter app not started |
+| 5 | Interface | 🟡 Backend API and day-planner page done; pipeline dashboard and Flutter app not started |
 
 ---
 
@@ -183,6 +183,9 @@ breakdown and a reason. The LLM may only **rank and explain** the places it is g
 - Canned mode on the real 194 Munnar places produces a feasible 2-day plan.
 
 ### Changes
+- **2026-10-21** (branch `feature/day-planner-ui`): Gemini timeout `RECOMMENDER_TIMEOUT_S`=45 s, SDK retries off. A timeout
+  is treated like an unreachable API (no retry) → `canned_fallback` with `RECOMMENDER_FALLBACK=canned`, else 502. Checked
+  live with a 0.5 s limit: plan returned in 5.3 s as `canned_fallback`, feasible, warning shown.
 - **2026-10-21** (branch `feature/llm-selection`)
   - New `recommender/shortlist.py` and `service.select` (shortlist, retry, fallback, result limits).
   - Prompt: one compact JSON line per POI (25.6k → ~4.5k prompt tokens), count rule "at most N, at least M if relevant".
@@ -375,6 +378,23 @@ Windows (TOPTW). Every time, coordinate and cost comes from data, never from the
 ---
 
 ## 5. Interface — backend API, web dashboard, mobile app, flow
+
+### Day planner page (`dashboard/`, branch `feature/day-planner-ui`) — built 2026-10-21
+- Vite + React 18 + TypeScript + Leaflet (OpenStreetMap tiles, no key), IBM Plex via `@fontsource`; rules in
+  `docs/DESIGN.md`. One page "Plan a trip": form (Munnar, date, 1–3 days, hours, budget, group, 8 interest toggles,
+  must-visit autocomplete from `/api/pois`, car, lunch toggle) → staged loading text → day tabs + "All days" timeline
+  (start, numbered stops with arrival–departure, stay, entry fee or "not available", reason; drive rows "13 min · 7.5 km by
+  car"; lunch row; early-end note; day and trip totals; routing / ranking / cache labels) and a map (day colours, numbered
+  square markers, start marker, road route, dashed "estimated" route, fit on tab change, card ↔ marker focus).
+- Errors in plain language for 422 / 502 / 503 / network; mock mode `?mock=1` and a "Show example plan" offer when the
+  backend is unreachable (uses `docs/examples/plan_response_munnar_3day.json`). Responsive: laptop (panel + map),
+  ≤1023px narrower panel, phone (≤760px) one column with the map pinned at the top over the scrolling timeline; no
+  horizontal overflow at 390, 900 or 1280px (checked with Playwright).
+- Verified 2026-10-21 through the real form with live Gemini (fresh server): 9 plans (3 profiles × 1/2/3 days) took
+  6–28 s except one 135 s Gemini reply; repeats 0.8–1.9 s (cache hit); no canned fallback; all feasible. Playwright
+  screenshots in `dashboard/screenshots/` (git-ignored); `npm run build` clean.
+- Backend prep: `entry_cost_known` + `unknown_cost_visits`, route geometry simplified (3-day response 184 KB → 56 KB),
+  CORS for :5173.
 
 ### Backend API (FastAPI) — done
 `uvicorn backend.app.main:app` (Swagger UI at `/docs`).

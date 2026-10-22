@@ -21,6 +21,21 @@ A user plans a **2-day Munnar trip**, gets a grounded itinerary, then a **rain d
 6. (60 s) Before/after map & diff: outdoor stops replaced; completed visit untouched; feasibility ✓.
 7. (30 s) Results slide (metrics) + roadmap.
 
+## Day planner demo (2 minutes, `dashboard/`)
+Before the audience arrives: run the pre-run in README "Day planner demo" so the Gemini replies and road geometry are cached.
+1. (20 s) Open http://localhost:5173. "One form: dates, hours, budget, interests. Munnar only for now."
+   Point at the interest toggles, must-visit autocomplete (real place names from the data) and the lunch toggle.
+2. (20 s) Pick 3 days, click **Plan trip**. While it works: "It shortlists places from 190 verified OSM/Wikidata
+   entries, Gemini ranks only that list, then the scheduler builds the days on real road times."
+3. (40 s) Result: "All days" on the map — one colour per day, the start square in town, numbered stops matching the cards.
+   On the timeline: arrival–departure, stay time, the drive between stops ("13 min · 7.5 km by car"), the lunch break,
+   and "Entry fee not available" where we do not have a verified price.
+4. (30 s) Click **Day 2**: the map zooms to that day. Click a card: its marker is highlighted and shows arrival and stay.
+   Click a marker: the card is highlighted.
+5. (10 s) Trip footer: places, visit vs travel time, known cost against the budget, all checks passed, and the labels:
+   routing OSRM, ranking live (or canned fallback), cached ranking.
+Fallback: if the backend is down the page offers "Show example plan" (or open `?mock=1`), which shows the saved real plan.
+
 ## Run
 Backend only (canned + mock mode makes no network calls; run end-to-end on 2026-10-20 — not yet rehearsed with Wi-Fi physically off):
 ```bash
@@ -35,7 +50,8 @@ Manual:
 python -m fetch_engine.pipeline --region munnar --out data/munnar_pois.json   # needs internet once (Overpass/Wikidata); add --llm for Gemini categorisation
 RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --port 8000   # API + trace gateway; Swagger at /docs
 ```
-Not built yet (later prompts): dashboard `(cd dashboard && npm i && npm run dev)` on :5173; Flutter `flutter run --dart-define=API=http://<laptop-ip>:8000`.
+Day planner: `(cd dashboard && npm install && npm run dev)` on :5173 (see README). Not built yet: pipeline dashboard;
+Flutter `flutter run --dart-define=API=http://<laptop-ip>:8000`.
 With the sample data the rain diff is removals only (its one spare indoor place is used on day 2); fetched data with more indoor POIs gives swaps.
 
 ## Fallbacks

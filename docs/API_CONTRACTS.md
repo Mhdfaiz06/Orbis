@@ -56,6 +56,7 @@ Weather words understood by the recommender's weather score: `clear, cloudy, rai
 | `RECOMMENDER_FALLBACK` | `none` | `none` (502) or `canned` |
 | `RECOMMENDER_RETRIES` | 1 | retries after an invalid live reply |
 | `RECOMMENDER_MAX_TOKENS` | 8000 | Gemini `max_tokens` |
+| `RECOMMENDER_TIMEOUT_S` | 45 | seconds per Gemini reply (SDK retries off); a timeout counts as unreachable: no retry, then 502 or the canned fallback |
 | `SHORTLIST_MAX` / `SHORTLIST_MIN` | 50 / 40 | shortlist size (reserve comes on top) |
 | `SHORTLIST_REQUESTED_CATEGORY_CAP` / `SHORTLIST_CATEGORY_CAP` / `SHORTLIST_WORSHIP_CAP` | 25 / 12 / 3 | per-category caps |
 | `SHORTLIST_TOPUP_MAX` | 5 | max non-matching popular places, only when fewer than `SHORTLIST_MIN` match |
@@ -121,9 +122,9 @@ daily route); **`must_visit=[]`** (mandatory POIs are flagged via `POI.is_mandat
  "recommended":[{"poi_id","name","recommendation_score","score_breakdown":{...},"reason","mandatory"}],
  "itinerary":{"itinerary_id":"...","region":"munnar","version":1,
    "days":[{"day":1,"date":"2026-11-03","visits":[{"poi_id","name","category","lat","lon","arrival":"09:00","departure":"09:45",
-            "stay_minutes":45,"travel_minutes","travel_km","waiting_minutes","entry_cost","indoor","outdoor","mandatory","locked",
+            "stay_minutes":45,"travel_minutes","travel_km","waiting_minutes","entry_cost","entry_cost_known":false,"indoor","outdoor","mandatory","locked",
             "status":"planned|completed|...","recommendation_score","reason"}],
-            "totals":{"cost","distance_km","travel_minutes"},
+            "totals":{"cost","distance_km","travel_minutes","unknown_cost_visits"},
             "breaks":[{"type":"lunch","start":"13:00","end":"14:00"}],
             "route":{"geometry":{"type":"LineString","coordinates":[[lon,lat],...]},
                      "legs":[{"from_poi_id":"__start__","to_poi_id":"munnar_108","minutes":9,"km":4.99}, ...],
@@ -142,6 +143,12 @@ that overlaps a break as a violation. `breaks` is empty when no break applies.
 
 `candidates` = places in the data, `shortlisted` = places sent to the recommender, `rain_reserve` = indoor reserve ids,
 `cache_hit` = the live ranking came from `RECOMMENDER_CACHE` (validated again).
+**Entry costs:** `entry_cost_known` (per visit and per POI in `/api/pois`) is true only when `data/overrides` sets
+`entry_cost`; otherwise `entry_cost` is the fetch engine's 0 default, not a price. `totals.cost` (day and trip) sums known
+costs only and `totals.unknown_cost_visits` counts the visits without one.
+**Geometry:** `route.geometry` is simplified with Douglas-Peucker at `ROUTE_SIMPLIFY_M` (10 m), ~600 points per day; legs
+are unchanged. A 3-day response is ~56 KB.
+**CORS:** browser calls are allowed from `CORS_ORIGINS` (default the dashboard dev server on :5173).
 Per visit: `stay_minutes` = departure − arrival; `travel_minutes`/`travel_km` = from the previous stop (the start point for
 the first visit). Per day `route.legs[i]` is the leg into `visits[i]` (same matrix, so `legs[i].minutes ==
 visits[i].travel_minutes`); `route.geometry` is the OSRM road shape (`overview=full`, ~100-4000 points per day) or straight

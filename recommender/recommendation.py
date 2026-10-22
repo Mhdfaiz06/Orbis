@@ -3,7 +3,7 @@ import json
 from typing import Optional
 
 from dotenv import load_dotenv
-from openai import OpenAI, APIError
+from openai import OpenAI, APIError, APITimeoutError
 
 from .prompt import build_recommendation_prompt
 from .scoring import calculate_budget_score
@@ -17,6 +17,10 @@ MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 # Room for ~40 recommendations with reasons.
 MAX_TOKENS = int(os.getenv("RECOMMENDER_MAX_TOKENS", "8000"))
+
+# Seconds to wait for one Gemini reply. A slower reply is treated as a failed
+# call (with RECOMMENDER_FALLBACK=canned the plan uses the canned ranking).
+TIMEOUT_S = float(os.getenv("RECOMMENDER_TIMEOUT_S", "45"))
 
 _client: Optional[OpenAI] = None
 
@@ -42,7 +46,11 @@ def get_llm_client() -> OpenAI:
 
         _client = OpenAI(
             api_key=api_key,
-            base_url=GEMINI_BASE_URL
+            base_url=GEMINI_BASE_URL,
+            timeout=TIMEOUT_S,
+            # The service retries an invalid reply itself; SDK retries would
+            # multiply the wait on a slow or failing call.
+            max_retries=0
         )
 
     return _client
@@ -77,8 +85,14 @@ def call_llm(prompt, stats=None):
                 }
             ],
             temperature=0.2,
-            max_tokens=MAX_TOKENS
+            max_tokens=MAX_TOKENS,
+            timeout=TIMEOUT_S
         )
+
+    except APITimeoutError as e:
+        raise RuntimeError(
+            f"Gemini did not answer within {TIMEOUT_S:g} s."
+        ) from e
 
     except APIError as e:
         raise RuntimeError(

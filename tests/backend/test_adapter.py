@@ -160,3 +160,18 @@ def test_repo_munnar_overrides_file_is_valid():
 
     assert len(places) >= 7
     assert all(p["source"] for p in places)
+
+
+def test_entry_cost_known_only_when_an_override_sets_it(poi_rows):
+    patched = apply_overrides(
+        poi_rows,
+        [
+            {"poi_id": "fx_002", "entry_cost": 99, "source": "estimate"},
+            {"poi_id": "fx_003", "visit_duration_minutes": 30, "source": "estimate"},
+        ],
+    )
+    known = {p["poi_id"]: p["entry_cost_known"] for p in patched}
+
+    assert known["fx_002"] is True
+    # An override without entry_cost, and the fetch default 0, are not known prices.
+    assert known["fx_003"] is False and known["fx_001"] is False

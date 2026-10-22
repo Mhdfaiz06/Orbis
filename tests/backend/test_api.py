@@ -121,3 +121,38 @@ def test_bad_preferences_return_422(client):
 
     assert response.status_code == 422
     assert "travel mode" in response.json()["detail"]
+
+
+def test_entry_cost_known_in_pois_and_visits(monkeypatch, data_dir):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+
+    (data_dir / "overrides" / "munnar.json").write_text(
+        json.dumps({"places": [{"match": ["Fixture Hill Viewpoint"], "entry_cost": 20, "source": "estimate"}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RECOMMENDER_MODE", "canned")
+    monkeypatch.setenv("ORBIS_DATA_DIR", str(data_dir))
+
+    with TestClient(create_app()) as c:
+        pois = {p["poi_id"]: p for p in c.get("/api/pois").json()}
+        body = c.post("/api/plan", json={"preferences": make_preferences(), "region": "munnar"}).json()
+
+    assert pois["fx_001"]["entry_cost_known"] is True and pois["fx_002"]["entry_cost_known"] is False
+    visits = [v for d in body["itinerary"]["days"] for v in d["visits"]]
+    assert all(v["entry_cost_known"] == (v["poi_id"] == "fx_001") for v in visits)
+    for day in body["itinerary"]["days"]:
+        assert day["totals"]["unknown_cost_visits"] == sum(not v["entry_cost_known"] for v in day["visits"])
+    assert body["itinerary"]["totals"]["unknown_cost_visits"] == sum(not v["entry_cost_known"] for v in visits)
+
+
+def test_cors_allows_the_dashboard_dev_server(client):
+    response = client.options(
+        "/api/plan",
+        headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
+                 "Access-Control-Request-Headers": "Content-Type"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "access-control-allow-origin" not in client.get("/api/health", headers={"Origin": "http://evil.example"}).headers

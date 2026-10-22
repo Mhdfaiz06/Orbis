@@ -54,6 +54,8 @@ OSRM_WARM_SLEEP_S = float(os.getenv("OSRM_WARM_SLEEP_S", "1.5"))
 # Straight line -> road distance in hilly Munnar (KNOWN_ISSUES #8).
 HAVERSINE_ROAD_FACTOR = float(os.getenv("HAVERSINE_ROAD_FACTOR", "1.4"))
 ROUTE_CACHE_DIR = Path(os.getenv("ROUTE_CACHE_DIR", str(REPO_ROOT / ".route_cache")))
+# Douglas-Peucker tolerance for the day geometry (metres); 0 keeps every OSRM point.
+ROUTE_SIMPLIFY_M = float(os.getenv("ROUTE_SIMPLIFY_M", "10"))
 
 # Pseudo-POI id of the day's start point in the travel matrix.
 START_ID = "__start__"
@@ -281,7 +283,9 @@ class Router:
             logger.warning(warning)
             return DayRoute(straight, legs, "straight_line", warning)
 
-        return DayRoute(body["routes"][0]["geometry"], legs, "cache" if cached else "osrm")
+        geometry = body["routes"][0]["geometry"]
+        geometry = {"type": "LineString", "coordinates": simplify(geometry["coordinates"], ROUTE_SIMPLIFY_M)}
+        return DayRoute(geometry, legs, "cache" if cached else "osrm")
 
     # --------------------------------------------------------
     # WARM
@@ -290,6 +294,40 @@ class Router:
     def warm(self, points: list[Point]) -> int:
         coords = sorted({p.coord for p in points})
         return self._fetch_tables(coords, pause=OSRM_WARM_SLEEP_S)
+
+
+def simplify(coords: list, tolerance_m: float) -> list:
+    """Douglas-Peucker on [lon, lat] points (local metre projection); keeps both ends."""
+
+    if tolerance_m <= 0 or len(coords) < 3:
+        return [list(c) for c in coords]
+
+    lat0 = math.radians(sum(c[1] for c in coords) / len(coords))
+    xy = [(c[0] * 111320.0 * math.cos(lat0), c[1] * 110540.0) for c in coords]
+    keep = [False] * len(coords)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(coords) - 1)]
+
+    while stack:
+        first, last = stack.pop()
+        (x1, y1), (x2, y2) = xy[first], xy[last]
+        length = math.hypot(x2 - x1, y2 - y1)
+        worst, index = 0.0, None
+
+        for i in range(first + 1, last):
+            x0, y0 = xy[i]
+            if length == 0:
+                d = math.hypot(x0 - x1, y0 - y1)
+            else:
+                d = abs((x2 - x1) * (y1 - y0) - (x1 - x0) * (y2 - y1)) / length
+            if d > worst:
+                worst, index = d, i
+
+        if index is not None and worst > tolerance_m:
+            keep[index] = True
+            stack.extend([(first, index), (index, last)])
+
+    return [list(c) for c, k in zip(coords, keep) if k]
 
 
 def _index_table(pairs: dict, coords: str, query: str, body: dict) -> None:

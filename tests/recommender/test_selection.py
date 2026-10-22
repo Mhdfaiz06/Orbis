@@ -344,3 +344,45 @@ def test_short_worship_stops_raise_the_cap_and_the_request():
     assert category_cap(user, worship) == 17
     assert result_limits(user, 40, worship) == (40, 40)
     assert category_cap(user) == 13
+
+
+def _timing_out_client(calls):
+    import httpx
+    from openai import APITimeoutError
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        raise APITimeoutError(request=httpx.Request("POST", "https://gemini.invalid/chat/completions"))
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+def test_gemini_timeout_falls_back_to_canned_and_is_labelled(monkeypatch):
+    calls = []
+    monkeypatch.setattr(live, "_client", _timing_out_client(calls))
+    hook = Recorder()
+
+    selection = select(prefs(), dataset(), "live", fallback="canned", stage_hook=hook)
+
+    # One call with the 45 s limit, no retry, then the labelled canned ranking.
+    assert len(calls) == 1 and calls[0]["timeout"] == live.TIMEOUT_S == 45
+    assert selection.mode == "canned_fallback" and selection.response.recommended_places
+    llm = [s for s in hook.spans if s["stage"] == "recommend.llm"]
+    assert llm[0]["status"] == "error"
+    assert llm[-1]["meta"]["fallback"] is True and "within 45 s" in llm[-1]["meta"]["fallback_reason"]
+
+
+def test_gemini_timeout_without_fallback_fails_loudly(monkeypatch):
+    monkeypatch.setattr(live, "_client", _timing_out_client([]))
+
+    with pytest.raises(RecommenderUnavailable, match="within 45 s"):
+        select(prefs(), dataset(), "live", fallback="none")
+
+
+def test_client_has_timeout_and_no_sdk_retries(monkeypatch):
+    monkeypatch.setattr(live, "_client", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+
+    client = live.get_llm_client()
+
+    assert client.timeout == live.TIMEOUT_S and client.max_retries == 0

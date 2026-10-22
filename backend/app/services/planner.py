@@ -425,6 +425,7 @@ class PlannerService:
                 routing={"source": routed.source, "warning": routed.warning},
                 day_routes=day_routes,
                 start=origin,
+                known_cost_ids={p["poi_id"] for p in poi_data if p.get("entry_cost_known")},
             )
             self.repository.save(stored)
 

@@ -271,3 +271,15 @@ def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(c
                 and _minutes("00:00", v["departure"]) > rain_start]
     added = [c["poi_id"] for c in responses[1]["changes"] if c["action"] == "added"]
     assert added and all(v["indoor"] for v in day["visits"] if v["poi_id"] in added)
+
+
+def test_simplify_keeps_ends_and_shape():
+    from backend.app.services.routing import simplify
+
+    # A straight road with 100 points collapses to its ends; a right-angle bend keeps the corner.
+    straight = [[77.0 + i * 0.0001, 10.0] for i in range(100)]
+    bend = [[77.0 + i * 0.0001, 10.0] for i in range(50)] + [[77.0049, 10.0 + i * 0.0001] for i in range(1, 50)]
+
+    assert simplify(straight, 10) == [straight[0], straight[-1]]
+    assert [77.0049, 10.0] in simplify(bend, 10) and len(simplify(bend, 10)) == 3
+    assert simplify(bend, 0) == bend

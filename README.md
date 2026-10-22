@@ -16,13 +16,13 @@ Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
 
 | Module | State |
 |---|---|
-| 1. Data fetching (`fetch_engine/`) | **Working live.** Munnar: 194 POIs from OSM + Wikidata in Supabase (`fetched_pois`) |
-| 2. POI selection with LLM (`recommender/`) | Working in `canned` mode; `live` (Gemini) mode built and validated, not yet run on real data |
+| 1. Data fetching (`fetch_engine/`) | **Working live.** Munnar: 190 POIs from OSM + Wikidata (schools and fragments filtered; Supabase `fetched_pois` needs the 4-row delete in PROGRESS) |
+| 2. POI selection with LLM (`recommender/`) | **Working live** on the real data: shortlist → Gemini → validator, one retry, `canned` fallback, in-memory cache |
 | 3. Monitoring (agentic monitor + observability) | Trace spans + `/api/traces` + `WS /ws/traces` done; n8n/LangGraph monitor and dashboard **not started** |
-| 4. Scheduling (`backend/app/scheduling/`) | Done: Phase-1 insertion → ALNS → local search; replanning |
-| 5. Interface (backend API, web, mobile) | Backend API done; React dashboard and Flutter app **not started** |
+| 4. Scheduling (`backend/app/scheduling/`) | Done: cluster-first days → Phase-1 insertion → ALNS → local search; OSRM road times, lunch break, replanning |
+| 5. Interface (backend API, web, mobile) | Backend API done; day-planner web page in `dashboard/`; pipeline dashboard and Flutter app **not started** |
 
-Tests: **310 passed** (`pytest -q`, offline, ~8 s).
+Tests: **317 passed** (`pytest -q`, offline, ~8 s).
 
 ---
 
@@ -48,9 +48,13 @@ Fill `.env` (never commit it):
 | `WEATHER_MODE`, `MOCK_WEATHER` | backend | `mock` + `clear/rainy/...`, or `live` (Open-Meteo) |
 | `OVERPASS_URLS` | fetch | optional; comma-separated mirrors, tried in order |
 | `RECOMMENDER_FALLBACK` | backend | `canned` = use the offline ranking if Gemini fails twice (labelled `canned_fallback`); `none` = HTTP 502 |
+| `RECOMMENDER_TIMEOUT_S` | backend | seconds per Gemini reply (default 45); slower falls back to canned when `RECOMMENDER_FALLBACK=canned` |
 | `RECOMMENDER_CACHE` | backend | `1` = reuse Gemini replies for identical requests (in memory, still validated) |
 | `ROUTING_MODE` | backend | `osrm` (road times, cached in `.route_cache/`) or `haversine` (straight line ×1.4, offline) |
 | `START_LAT`, `START_LON` | backend | day start point (default Munnar town centre) |
+| `CORS_ORIGINS` | backend | origins allowed to call the API (default `http://localhost:5173,http://127.0.0.1:5173`) |
+| `ROUTE_SIMPLIFY_M` | backend | Douglas-Peucker tolerance for day geometry in metres (default 10; 0 = full OSRM shape) |
+| `VITE_API_URL` | dashboard | API base URL for the page (default `http://localhost:8000`) |
 | `LUNCH_START`, `LUNCH_MINUTES` | backend | daily lunch break (default 13:00, 60 min; `0` = off; request `include_lunch`) |
 
 OpenStreetMap (Overpass), Wikidata and Open-Meteo need **no API key**.
@@ -69,7 +73,7 @@ No `[brackets]` around the password; URL-encode special characters (`@` → `%40
 All tests are offline: no network, no database, no LLM calls (a fake LLM client is installed by `tests/conftest.py`).
 
 ```bash
-pytest -q                                   # everything (310)
+pytest -q                                   # everything (317)
 pytest -q tests/test_fetch_engine.py        # data fetching: parsing, dedup tiers, filters, categories (23)
 pytest -q tests/recommender                 # LLM recommender: shortlist, selection, cache, validator (101)
 pytest -q tests/backend                     # API, adapter, routing, replan, traces, weather (76)
@@ -94,6 +98,34 @@ bash scripts/demo_backend.sh
 ```
 
 ---
+
+## Day planner demo (from a clean terminal)
+
+```bash
+# once: Python + Node deps, data, road-time cache
+python -m venv .venv && .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python -m fetch_engine.pipeline --region munnar --offline --llm --out data/munnar_pois.json   # from .fetch_cache
+python -m backend.app.services.routing --warm munnar     # ~16 OSRM calls; writes .route_cache/
+(cd dashboard && npm install)
+
+# terminal 1: backend in demo settings (real Gemini, canned fallback, reply cache, road routing)
+RECOMMENDER_MODE=live RECOMMENDER_FALLBACK=canned RECOMMENDER_CACHE=1 ROUTING_MODE=osrm WEATHER_MODE=mock   uvicorn backend.app.main:app --port 8000
+
+# terminal 2: the page on http://localhost:5173 (API from VITE_API_URL, default http://localhost:8000)
+cd dashboard && npm run dev
+```
+PowerShell: set the variables with `$env:RECOMMENDER_MODE="live"` etc. before `uvicorn`.
+
+**Pre-run before presenting:** restart the backend, then plan each demo profile once from the page (nature + tea,
+heritage + religious + museum, adventure + viewpoint; the day counts you will show). The Gemini reply (in memory,
+`RECOMMENDER_CACHE=1`) and the route geometry (`.route_cache/`) are then cached, so the live plans come back in ~1–2 s.
+A first live plan takes 5–30 s (one Gemini call); a reply slower than 45 s (`RECOMMENDER_TIMEOUT_S`) falls back to the
+canned ranking, labelled "Canned fallback" on the page.
+
+Without the backend: open http://localhost:5173/?mock=1 (or click "Show example plan" when the page cannot reach the
+planner) to show the saved real plan `docs/examples/plan_response_munnar_3day.json`.
+Screenshots: `cd dashboard && npx playwright install chromium && npm run screenshots` (writes `dashboard/screenshots/`).
 
 ## Running
 
