@@ -94,9 +94,7 @@ def test_live_sends_only_shortlisted_contract_fields(monkeypatch):
     assert dropped, "the shortlist should drop something"
     assert not any(f'"poi_id":"{i}"' in prompt for i in dropped)
     assert all(f'"poi_id":"{i}"' in prompt for i in shortlisted)
-    # Only contract fields reach the LLM.
     assert "subcategory" not in prompt and "opening_windows" not in prompt
-    # The preferences the LLM must respect are in the prompt.
     for key in ("interests", "budget", "weather_condition", "must_visit", "preferred_categories"):
         assert f'"{key}"' in prompt
     assert f"Return at most {selection.max_results} places" in prompt
@@ -119,7 +117,6 @@ def test_invalid_reply_is_retried_once_then_accepted(monkeypatch):
     assert [s["input"]["attempt"] for s in llm] == [1, 2]
     assert llm[0]["meta"]["rejected"] is True and llm[0]["status"] == "error"
     assert "rejected" not in llm[1]["meta"]
-    # The invented place never reaches the result.
     assert "munnar_999" not in {r.poi_id for r in selection.response.recommended_places}
 
 
@@ -195,7 +192,7 @@ def test_diversity_cap_limits_one_category_when_several_are_listed():
     from recommender.service import category_cap, diversify
 
     user = prefs(number_of_days=1, preferred_categories=["religious", "museum"])
-    cap = category_cap(user)  # 7 visits fit a 09:00-18:00 day -> ceil(7 * 0.6)
+    cap = category_cap(user)
     assert cap == 5
 
     recs = [_rec(f"r{i}", 9 - i * 0.1) for i in range(8)] + [
@@ -206,7 +203,6 @@ def test_diversity_cap_limits_one_category_when_several_are_listed():
     kept, dropped = diversify(RecommendResponse(recommended_places=recs), rows, user)
     kept_ids = [r.poi_id for r in kept.recommended_places]
 
-    # The must-visit stays and counts towards the cap; the lowest-scored extras go.
     assert "r9" in kept_ids and {"m1", "m2"} <= set(kept_ids)
     assert sum(i.startswith("r") for i in kept_ids) == cap
     assert dropped == ["r4", "r5", "r6", "r7"]
@@ -237,7 +233,6 @@ def test_selection_applies_the_diversity_cap(monkeypatch):
     by_id = {p["poi_id"]: p for p in rows}
     cats = [by_id[r.poi_id]["category"] for r in selection.response.recommended_places]
 
-    # Only worship sites were returned, so the cap keeps enough to fill the day (7 visits).
     assert cats.count("religious") == 7
     assert len(selection.capped_ids) == 3
 
@@ -245,7 +240,6 @@ def test_selection_applies_the_diversity_cap(monkeypatch):
 def test_cap_never_leaves_days_empty_when_other_categories_are_thin():
     from recommender.service import diversify
 
-    # 3-day heritage + religious + museum trip: 21 visits fit, only 2 museums exist.
     user = prefs(number_of_days=3, preferred_categories=["historical", "religious", "museum"])
     recs = [_rec(f"r{i:02d}", 9 - i * 0.1) for i in range(25)] + [_rec("m1", 5), _rec("m2", 4)]
     rows = _cat_rows([(f"r{i:02d}", "religious") for i in range(25)] + [("m1", "museum"), ("m2", "museum")])
@@ -253,7 +247,6 @@ def test_cap_never_leaves_days_empty_when_other_categories_are_thin():
     kept, dropped = diversify(RecommendResponse(recommended_places=recs), rows, user)
     ids = [r.poi_id for r in kept.recommended_places]
 
-    # 21 visits - 2 museums = 19 worship sites (the plain 60% cap would allow only 13).
     assert sum(i.startswith("r") for i in ids) == 19
     assert {"m1", "m2"} <= set(ids)
     assert len(dropped) == 6
@@ -281,7 +274,6 @@ def test_cache_reuses_a_validated_live_reply(monkeypatch, empty_cache):
     assert second.response == first.response
     llm = next(s for s in hook.spans if s["stage"] == "recommend.llm")
     assert llm["meta"]["cache_hit"] is True
-    # The validator still runs on a cache hit.
     assert "recommend.validate" in hook.stages()
 
 
@@ -322,13 +314,12 @@ def test_cache_is_off_by_default(monkeypatch, empty_cache):
 def test_visit_estimate_follows_candidate_durations():
     from recommender.service import RECOMMEND_SLOT_MINUTES, slot_minutes, visits_needed
 
-    short = [{"visit_duration_minutes": m} for m in (30, 45, 45, 45, 75)]   # median 45 + 15 travel
-    long = [{"visit_duration_minutes": m} for m in (90, 120, 150)]          # median 120 + 15
+    short = [{"visit_duration_minutes": m} for m in (30, 45, 45, 45, 75)]
+    long = [{"visit_duration_minutes": m} for m in (90, 120, 150)]
 
     assert slot_minutes(short) == 60
     assert slot_minutes(long) == 135
     assert slot_minutes([]) == RECOMMEND_SLOT_MINUTES
-    # 09:00-18:00 = 540 min: 9 short stops a day vs 4 long ones; 3 days.
     assert visits_needed(prefs(number_of_days=3), short) == 27
     assert visits_needed(prefs(number_of_days=3), long) == 12
     assert visits_needed(prefs(number_of_days=3)) == 3 * (540 // RECOMMEND_SLOT_MINUTES)
@@ -340,7 +331,6 @@ def test_short_worship_stops_raise_the_cap_and_the_request():
     user = prefs(number_of_days=3, preferred_categories=["religious", "museum"])
     worship = [{"poi_id": f"r{i}", "category": "religious", "visit_duration_minutes": 45} for i in range(40)]
 
-    # 60-min slots -> 9 a day -> 27 visits: cap ceil(27 * 0.6) = 17 (was 13 with the fixed 75-min slot).
     assert category_cap(user, worship) == 17
     assert result_limits(user, 40, worship) == (40, 40)
     assert category_cap(user) == 13
@@ -364,7 +354,6 @@ def test_gemini_timeout_falls_back_to_canned_and_is_labelled(monkeypatch):
 
     selection = select(prefs(), dataset(), "live", fallback="canned", stage_hook=hook)
 
-    # One call with the 45 s limit, no retry, then the labelled canned ranking.
     assert len(calls) == 1 and calls[0]["timeout"] == live.TIMEOUT_S == 45
     assert selection.mode == "canned_fallback" and selection.response.recommended_places
     llm = [s for s in hook.spans if s["stage"] == "recommend.llm"]

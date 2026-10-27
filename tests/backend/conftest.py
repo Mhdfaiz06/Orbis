@@ -56,7 +56,6 @@ def client(monkeypatch, data_dir):
 def make_preferences(**overrides):
     prefs = {
         "destination": "Munnar",
-        # A Tuesday, so the Monday closure override does not apply.
         "start_date": "2026-11-03",
         "number_of_days": 2,
         "budget": 5000,

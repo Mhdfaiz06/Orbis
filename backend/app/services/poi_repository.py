@@ -1,15 +1,3 @@
-"""
-Load region POIs (fetch-engine export format) and apply curated overrides.
-
-POI file:       data/<region>_pois.json   (or POI_DATA_FILE)
-Overrides file: data/overrides/<region>.json (optional)
-
-Overrides patch facts the fetch engine cannot source (opening windows,
-closed weekdays, entry cost, visit duration, indoor/outdoor). They are
-matched by poi_id or by normalised name, because fetch-engine ids are
-positional and can change between runs.
-"""
-
 from __future__ import annotations
 
 import json
@@ -22,14 +10,10 @@ from recommender.models import POI as RecommenderPOI
 
 logger = logging.getLogger(__name__)
 
-# Keys of the fetch engine -> recommender contract (API_CONTRACTS §1).
 CONTRACT_FIELDS = tuple(RecommenderPOI.model_fields)
 
-# Optional export keys kept next to the contract fields (never sent to the LLM):
-# subcategory feeds the adapter's POIType, wikidata_id the shortlist's popularity signal.
 _EXTRA_FIELDS = ("subcategory", "wikidata_id")
 
-# Override keys that replace a contract field.
 _FIELD_OVERRIDES = ("entry_cost", "visit_duration_minutes", "indoor", "outdoor")
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -133,14 +117,6 @@ def load_overrides(region: str, data_dir: Path) -> list[dict]:
 
 
 def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
-    """
-    Return copies of the POIs with override facts merged in.
-
-    Adds optional keys: opening_windows, closed_weekdays, override_source,
-    and entry_cost_known (true only when an override sets entry_cost; the
-    fetch engine's 0 is a default, not a price).
-    """
-
     patched = [dict(poi, entry_cost_known=False) for poi in pois]
 
     for entry in overrides:
@@ -180,12 +156,6 @@ def load_region_pois(
     data_dir: Path,
     data_file: Optional[Path] = None,
 ) -> list[dict]:
-    """
-    Load, validate and patch the POIs for a region.
-
-    Raises POIDataError with a clear message if the file is missing.
-    """
-
     path = data_file or region_poi_file(region, data_dir)
 
     if not path.exists():

@@ -12,7 +12,6 @@ def poi(poi_id, category, name=None, **extra):
         "name": name or f"Place {poi_id}",
         "category": category,
         "description": f"{name or f'Place {poi_id}'} (label).",
-        # Spread around Munnar town so distance does not decide the tests.
         "latitude": 10.0889 + int(poi_id[-3:]) * 0.001,
         "longitude": 77.0595,
         "visit_duration_minutes": 60,
@@ -36,7 +35,7 @@ def dataset():
 def prefs(**overrides):
     base = {
         "destination": "Munnar",
-        "start_date": "2026-11-03",  # Tuesday
+        "start_date": "2026-11-03",
         "number_of_days": 2,
         "budget": 5000,
         "currency": "INR",
@@ -77,17 +76,14 @@ def test_requested_categories_get_the_higher_cap():
     counts = result.stats["per_category"]
 
     assert len(result.pois) <= sl.SHORTLIST_MAX + sl.SHORTLIST_INDOOR_RESERVE
-    # nature and viewpoint are preferred categories.
     assert sl.SHORTLIST_CATEGORY_CAP < counts["nature"] <= sl.SHORTLIST_REQUESTED_CATEGORY_CAP
     assert counts["viewpoint"] <= sl.SHORTLIST_REQUESTED_CATEGORY_CAP
     assert result.stats["input"] == len(dataset())
     assert result.stats["output"] == len(result.pois)
-    # 45+ places match, so no unrelated filler is added.
     assert result.stats["topup"] == 0
 
 
 def test_unrequested_categories_keep_the_normal_cap():
-    # "photography" matches viewpoints by interest, but only nature is a preferred category.
     result = build_shortlist(prefs(interests=["photography"], preferred_categories=["nature"]), dataset())
 
     assert result.stats["per_category"]["viewpoint"] <= sl.SHORTLIST_CATEGORY_CAP
@@ -105,7 +101,6 @@ def test_filler_is_limited_and_only_used_when_few_places_match():
 
 def test_budget_counts_the_whole_group():
     rows = dataset() + [poi("b001", "nature", "Ticketed Falls", entry_cost=800)]
-    # Per-day budget 2500: 800 fits for 2 people, not for 4.
     assert build_shortlist(prefs(group_size=2), rows).stats["dropped"]["over_budget"] == 0
     assert build_shortlist(prefs(group_size=4), rows).stats["dropped"]["over_budget"] == 1
 
@@ -141,7 +136,6 @@ def test_wants_worship_from_interests_or_categories():
 
 def test_must_visit_is_always_included_even_if_filtered():
     rows = dataset() + [
-        # Closed every trip day, above the per-day budget and 300 km away.
         poi("x001", "leisure", "Far Expensive Park", entry_cost=99999, latitude=12.8,
             closed_weekdays=[1, 2]),
     ]
@@ -152,7 +146,6 @@ def test_must_visit_is_always_included_even_if_filtered():
 
 
 def test_indoor_reserve_is_present_and_prefers_museums():
-    # Outdoor-only interests: the museums would not be shortlisted on relevance.
     result = build_shortlist(prefs(), dataset())
 
     assert len(result.reserve_ids) == sl.SHORTLIST_INDOOR_RESERVE
@@ -202,5 +195,4 @@ def test_result_limits_ask_for_two_to_three_times_the_visits(days, expected):
     from recommender.service import result_limits
 
     assert result_limits(prefs(number_of_days=days), 50) == expected
-    # Never more than the shortlist holds.
     assert result_limits(prefs(number_of_days=days), 10) == (10, 10)

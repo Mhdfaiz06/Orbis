@@ -1,6 +1,3 @@
-"""Offline tests for fetch_engine (no network, no database). Run with:
-    python -m unittest tests.test_fetch_engine -v      (or: pytest tests/test_fetch_engine.py)
-"""
 import json
 import unittest
 from types import SimpleNamespace
@@ -80,13 +77,13 @@ class DedupTests(unittest.TestCase):
         far = RawPOI("google", "g2", "Chinnakanal Waterfall", 10.01, 77.0, google_place_id="g2")
         diff = RawPOI("google", "g3", "Spice Garden", 10.0001, 77.0, google_place_id="g3")
         pois = dedup.deduplicate([a, b, far, diff])
-        self.assertEqual(len(pois), 3)  # a+b merged; far and diff separate
+        self.assertEqual(len(pois), 3)
 
     def test_tier3_same_name_with_wikidata_within_2km(self):
         from fetch_engine.models import RawPOI
         peak = RawPOI("osm", "node/1", "Meesapulimala", 10.0, 77.0, osm_id="node/1")
-        wd = RawPOI("wikidata", "Q1", "Meesapulimala", 10.0099, 77.0, wikidata_id="Q1")  # ~1.1 km
-        far = RawPOI("wikidata", "Q2", "Meesapulimala", 10.05, 77.0, wikidata_id="Q2")  # ~5.5 km
+        wd = RawPOI("wikidata", "Q1", "Meesapulimala", 10.0099, 77.0, wikidata_id="Q1")
+        far = RawPOI("wikidata", "Q2", "Meesapulimala", 10.05, 77.0, wikidata_id="Q2")
         pois = dedup.deduplicate([peak, wd, far])
         self.assertEqual(len(pois), 2)
         self.assertEqual(sorted(pois[0].sources), ["osm", "wikidata"])
@@ -94,7 +91,7 @@ class DedupTests(unittest.TestCase):
     def test_tier3_generic_names_without_wikidata_stay_separate(self):
         from fetch_engine.models import RawPOI
         a = RawPOI("osm", "node/1", "Photo Point", 10.0, 77.0, osm_id="node/1")
-        b = RawPOI("osm", "node/2", "photo point", 10.005, 77.0, osm_id="node/2")  # ~550 m
+        b = RawPOI("osm", "node/2", "photo point", 10.005, 77.0, osm_id="node/2")
         self.assertEqual(len(dedup.deduplicate([a, b])), 2)
 
     def test_tier3_national_park_matches_by_name_alone(self):
@@ -122,10 +119,9 @@ class CategorizeTests(unittest.TestCase):
         self.assertEqual(cats["Eravikulam National Park"], "wildlife_reserve")
         self.assertEqual(cats["Tea Museum"], "museum_gallery")
         self.assertEqual(cats["Attukad Waterfalls"], "natural_landscape")
-        self.assertIsNone(cats["Mystery Spot"])  # tourism=attraction alone is ambiguous
+        self.assertIsNone(cats["Mystery Spot"])
 
     def test_rules_match_wikidata_labels_with_spaces(self):
-        # Wikidata-only POIs carry "national park", not OSM's "national_park"; must not fall through to "park".
         poi = SimpleNamespace(name="Some Shola", hints=["National Park"])
         self.assertEqual(llm_categorize.rule_category(poi), "wildlife_reserve")
 
@@ -159,7 +155,6 @@ class CategorizeTests(unittest.TestCase):
         self.assertEqual(llm_categorize.parse_llm_response(reply, 2), {0: "skip"})
 
         raws = osm_source.parse_elements(OSM_PAYLOAD)
-        # Rule-less places sent to the LLM, in order: Mattupetty Dam, Mystery Spot.
         with mock.patch.object(llm_categorize, "_call_gemini", return_value={0: "natural_landscape", 1: "skip"}):
             pois = pipeline.run(config.REGIONS["munnar"], raws=raws, use_llm=True)
         names = {p.name for p in pois}
@@ -182,7 +177,7 @@ class CategorizeTests(unittest.TestCase):
         self.assertEqual(m.call_count, 1)
         cats = {p.name: p.category for p in pois}
         self.assertEqual(cats["Mystery Spot"], "viewpoint")
-        self.assertEqual(cats["Tea Museum"], "museum_gallery")  # rule result untouched
+        self.assertEqual(cats["Tea Museum"], "museum_gallery")
 
 
 class FilterTests(unittest.TestCase):
@@ -197,13 +192,12 @@ class FilterTests(unittest.TestCase):
         self.assertIn("college", filters.exclusion_reason("Mar Baselios College of Engineering"))
         self.assertEqual(filters.exclusion_reason("LFGHS Munnar"), "school acronym in name")
         self.assertIn("Part of", filters.exclusion_reason("Part of Mount Carmel Church"))
-        # Acronyms must be upper case; ordinary words containing "hs" are kept.
         self.assertIsNone(filters.exclusion_reason("Ghss viewpoint road"))
         self.assertIsNone(filters.exclusion_reason("Mount Carmel Church"))
 
     def test_real_places_are_kept(self):
         for name in ("Spice Garden", "Top Station", "Kundala Dam", "Photo Point", "Eravikulam National Park",
-                     "Workshop Church"):  # whole words only: "Workshop" is not "shop"
+                     "Workshop Church"):
             self.assertIsNone(filters.exclusion_reason(name), name)
 
     def test_pipeline_drops_and_logs(self):
@@ -221,7 +215,7 @@ class ExportTests(unittest.TestCase):
         pois = pipeline.run(config.REGIONS["munnar"],
                             raws=osm_source.parse_elements(OSM_PAYLOAD))
         rows = export.to_recommender_json(pois, "munnar")
-        self.assertEqual(len(rows), 2)  # ambiguous tourism=attraction POIs excluded
+        self.assertEqual(len(rows), 2)
         expected = {"poi_id", "name", "category", "subcategory", "wikidata_id", "description", "latitude", "longitude",
                     "visit_duration_minutes", "entry_cost", "indoor", "outdoor"}
         for row in rows:

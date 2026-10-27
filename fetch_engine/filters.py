@@ -1,10 +1,3 @@
-"""Name-based filtering of conflated POIs (runs after dedup, before categorisation).
-
-OSM tags are added by volunteers and are sometimes wrong (a car park tagged
-``leisure=park``, a lodge tagged ``tourism=attraction``). Names are a cheap
-second signal. Every dropped place is logged with its reason; nothing is
-removed silently.
-"""
 from __future__ import annotations
 
 import logging
@@ -14,20 +7,15 @@ from .models import POI
 
 log = logging.getLogger(__name__)
 
-# Whole words only, so "Spice Garden" is not caught by "spa".
 _EXCLUDE_WORDS = ("parking", "resort", "stay", "hotel", "lodge", "homestay", "spa", "shop", "store")
 _EXCLUDE_RE = re.compile(r"\b(" + "|".join(_EXCLUDE_WORDS) + r")\b", re.IGNORECASE)
-# Numbered placeholders such as "Point #9" or "Spot 3".
 _PLACEHOLDER_RE = re.compile(r"^(point|spot|view\s*point)\s*#?\s*\d+$", re.IGNORECASE)
-_MIN_NAME_LEN = 4  # "Tea" says nothing about the place
-# Schools and colleges (often tagged as worship sites when they run a chapel).
+_MIN_NAME_LEN = 4
 _SCHOOL_RE = re.compile(
     r"\b(school|schools|college|polytechnic|academy|institute|university|vidyalaya|vidyalayam|kindergarten|nursery)\b",
     re.IGNORECASE,
 )
-# Kerala school acronyms, upper case only: GHSS, LFGHS, SMHSS, GLPS, AUPS.
 _SCHOOL_ACRONYM_RE = re.compile(r"\b[A-Z]{0,6}(HSS?|LPS|UPS)\b")
-# OSM fragments of a larger place ("Part of Mount Carmel Church").
 _PART_OF_RE = re.compile(r"^part of\s", re.IGNORECASE)
 
 

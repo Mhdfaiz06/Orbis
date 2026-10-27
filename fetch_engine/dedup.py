@@ -1,12 +1,3 @@
-"""Two-tier POI conflation (in-memory).
-
-Tier 1: exact identifier match (osm_id / wikidata_id / google_place_id).
-Tier 2: within ``DEDUP_RADIUS_M`` metres AND trigram name similarity >=
-``DEDUP_NAME_SIMILARITY`` (same measure as PostgreSQL ``pg_trgm.similarity``).
-Tier 3: identical normalised name AND (either is a national park, OR within
-``DEDUP_SAME_NAME_RADIUS_M`` with a Wikidata id on at least one side). The
-Wikidata condition keeps generic names ("Photo Point") from collapsing.
-"""
 from __future__ import annotations
 
 import math
@@ -101,7 +92,7 @@ def deduplicate(raws: Iterable[RawPOI]) -> list[POI]:
     by_id: dict[tuple[str, str], POI] = {}
     grid: dict[tuple[int, int], list[POI]] = defaultdict(list)
     by_name: dict[str, list[POI]] = defaultdict(list)
-    cell = 0.001  # ~110 m, so a 3x3 neighbourhood covers the 50 m radius
+    cell = 0.001
 
     def cell_of(lat: float, lon: float) -> tuple[int, int]:
         return int(lat // cell), int(lon // cell)
@@ -117,11 +108,11 @@ def deduplicate(raws: Iterable[RawPOI]) -> list[POI]:
 
     for raw in ordered:
         target = None
-        for key in id_keys(raw):  # Tier 1
+        for key in id_keys(raw):
             if key in by_id:
                 target = by_id[key]
                 break
-        if target is None:  # Tier 2
+        if target is None:
             ci, cj = cell_of(raw.latitude, raw.longitude)
             best = 0.0
             for di in (-1, 0, 1):
@@ -132,7 +123,7 @@ def deduplicate(raws: Iterable[RawPOI]) -> list[POI]:
                         sim = similarity(raw.name, cand.name)
                         if sim >= config.DEDUP_NAME_SIMILARITY and sim > best:
                             best, target = sim, cand
-        if target is None:  # Tier 3
+        if target is None:
             target = next(
                 (c for c in by_name.get(normalise_name(raw.name), ()) if _same_name_match(raw, c)),
                 None,

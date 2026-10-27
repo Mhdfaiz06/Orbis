@@ -13,3 +13,4 @@ data/*_pois.json
 *.md
 !README.md
 !PROGRESS.md
+!docs/CODE_NOTES.md

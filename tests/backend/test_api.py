@@ -49,14 +49,13 @@ def test_plan_is_grounded_feasible_and_within_budget(client):
     assert visits, "expected a non-empty itinerary"
 
     for day, visit in visits:
-        source = FIXTURE_POIS[visit["poi_id"]]  # KeyError = invented place
+        source = FIXTURE_POIS[visit["poi_id"]]
         assert visit["name"] == source["name"]
         assert (visit["lat"], visit["lon"]) == (source["latitude"], source["longitude"])
         assert visit["entry_cost"] == source["entry_cost"]
         assert _minutes("09:00") <= _minutes(visit["arrival"])
         assert _minutes(visit["departure"]) <= _minutes("18:00")
 
-    # Overridden opening window (10:00-17:00) is respected.
     for _, visit in visits:
         if visit["name"] == "Fixture Tea Museum":
             assert _minutes(visit["arrival"]) >= _minutes("10:00")
@@ -65,8 +64,8 @@ def test_plan_is_grounded_feasible_and_within_budget(client):
     ids = [v["poi_id"] for _, v in visits]
     assert len(ids) == len(set(ids))
     assert itinerary["totals"]["cost"] <= 5000
-    assert "fx_013" not in ids  # costs 6000, above the budget
-    assert "fx_001" in ids  # must-visit
+    assert "fx_013" not in ids
+    assert "fx_001" in ids
     assert all(v["reason"] for _, v in visits)
 
 
@@ -95,7 +94,6 @@ def test_plan_rejects_invented_poi_from_llm(client, monkeypatch):
     }
     monkeypatch.setattr(live, "call_llm", lambda prompt, stats=None: json.dumps(reply))
 
-    # The planner reads the mode at construction; build a fresh app in live mode.
     from fastapi.testclient import TestClient
     from backend.app.main import create_app
 
@@ -105,7 +103,6 @@ def test_plan_rejects_invented_poi_from_llm(client, monkeypatch):
         )
         spans = live_client.get("/api/traces").json()
 
-    # One retry, then a loud 502 (no fallback configured).
     assert response.status_code == 502
     assert "fx_404" in response.json()["detail"]
     llm_spans = [s for s in spans if s["stage"] == "recommend.llm"]

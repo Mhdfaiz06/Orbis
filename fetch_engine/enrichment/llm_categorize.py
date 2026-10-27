@@ -1,9 +1,3 @@
-"""Categorisation into the fixed Orbis taxonomy.
-
-Rules run first (free, deterministic). Only POIs the rules cannot place are sent
-to Gemini, which must answer with a category from ``config.TAXONOMY``. Answers
-outside the taxonomy are rejected, never accepted or guessed.
-"""
 from __future__ import annotations
 
 import json
@@ -18,7 +12,6 @@ from ..models import POI
 
 log = logging.getLogger(__name__)
 
-# Ordered: first matching keyword wins. Matched against lower-cased hints.
 _RULES: list[tuple[str, str]] = [
     ("national_park", "wildlife_reserve"),
     ("nature_reserve", "wildlife_reserve"),
@@ -61,8 +54,6 @@ _RULES: list[tuple[str, str]] = [
 ]
 
 
-# worship_site sub-types. The OSM religion tag is checked first, then words in
-# the name and hints (Wikidata labels such as "church building", "Hindu temple").
 WORSHIP_SUBCATEGORIES = ("church", "temple", "mosque")
 _RELIGION_TAG = {
     "religion=christian": "church",
@@ -89,17 +80,12 @@ def worship_subcategory(poi: POI) -> Optional[str]:
     return None
 
 
-# Gemini may answer this instead of a category when a place is not somewhere a
-# tourist would visit; such places are dropped (and logged), never guessed.
 SKIP = "skip"
 
 
 def rule_category(poi: POI) -> Optional[str]:
-    # A worship word in the name beats a weak tag (OSM often maps only a church's
-    # garden or grounds, e.g. "St Jude church" tagged leisure=garden).
     if any(pattern.search(poi.name) for pattern, _ in _WORSHIP_WORDS):
         return "worship_site"
-    # Wikidata labels use spaces ("national park"), OSM tags use underscores.
     hints = [h.lower().replace(" ", "_") for h in poi.hints]
     for keyword, category in _RULES:
         if any(keyword in h for h in hints):
@@ -151,8 +137,6 @@ def _call_gemini(batch: list[POI]) -> dict[int, str]:
 
 
 def categorize(pois: Iterable[POI], *, use_llm: bool = False, batch_size: int = 20) -> list[POI]:
-    """Assign ``poi.category``. Uncategorised POIs keep ``None``; POIs the LLM
-    marks as not touristic are dropped and logged."""
     pois = list(pois)
     for p in pois:
         p.category = rule_category(p)

@@ -1,9 +1,3 @@
-"""OpenStreetMap (Overpass) data source integration.
-
-One big union query is the most common cause of Overpass 502/504 errors, so the
-live fetch sends several small queries (one per feature group). Groups that
-succeed are cached, so a re-run only retries the ones that failed.
-"""
 from __future__ import annotations
 
 import json
@@ -18,7 +12,6 @@ from ..models import RawPOI
 
 log = logging.getLogger(__name__)
 
-# group name -> Overpass selector (without bbox)
 GROUPS: dict[str, str] = {
     "tourism": 'nwr["tourism"~"^(attraction|viewpoint|museum|gallery|zoo|theme_park|picnic_site)$"]["name"]',
     "historic": 'nwr["historic"~"^(monument|memorial|castle|fort|ruins|archaeological_site)$"]["name"]',
@@ -34,8 +27,6 @@ def _bbox(region: config.Region) -> str:
     return f"{region.south},{region.west},{region.north},{region.east}"
 
 
-# Declaring a small memory budget (default is 512 MiB) lets a busy server admit the
-# query sooner; one group's result is a few hundred KB at most.
 _SETTINGS = "[out:json][timeout:90][maxsize:67108864]"
 
 
@@ -59,10 +50,6 @@ _HINT_KEYS = (
 
 
 def parse_elements(payload: dict[str, Any]) -> list[RawPOI]:
-    """Convert an Overpass JSON payload into RawPOIs.
-
-    Elements without a name or coordinates are skipped and counted in the log.
-    """
     pois: list[RawPOI] = []
     skipped = 0
     for el in payload.get("elements", []):
@@ -131,7 +118,7 @@ def fetch(
         except FetchError as exc:
             log.warning("OSM group %r failed: %s", group, exc)
             failed.append(group)
-            if ok == 0 and len(failed) >= 2:  # servers are down; don't burn minutes retrying
+            if ok == 0 and len(failed) >= 2:
                 log.error("OSM: first two groups failed on every server; giving up early")
                 break
             continue

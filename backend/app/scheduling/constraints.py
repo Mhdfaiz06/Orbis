@@ -14,9 +14,7 @@ from .models import (
 from .travel import TravelMatrix, get_travel_info, start_leg
 
 
-# ============================================================
-# TIME UTILITIES
-# ============================================================
+# time utilities
 
 def combine_date_time(
     current_date: date,
@@ -42,37 +40,21 @@ def minutes_between(
     )
 
 
-# ============================================================
-# OPENING HOURS
-# ============================================================
+# opening hours
 
 def find_feasible_arrival_time(
     arrival_time: datetime,
     poi: POI,
 ) -> Optional[datetime]:
-    """
-    Determine the earliest feasible arrival time at a POI.
-
-    If the POI is currently closed but opens later the same day,
-    waiting until the next opening window is allowed.
-
-    Returns:
-        A feasible arrival datetime, or None if no window
-        is available that day.
-    """
-
     visit_date = arrival_time.date()
 
     if not poi.is_open_on(visit_date):
         return None
 
-    # No opening-window information means we assume the POI
-    # is available throughout the scheduling period.
     if not poi.opening_windows:
         return arrival_time
 
     for window in poi.opening_windows:
-
         window_start = combine_date_time(
             visit_date,
             window.start,
@@ -83,21 +65,16 @@ def find_feasible_arrival_time(
             window.end,
         )
 
-        # Already inside the window.
         if window_start <= arrival_time <= window_end:
             return arrival_time
 
-        # Arrived before opening.
         if arrival_time < window_start:
             return window_start
 
-    # All windows have already ended.
     return None
 
 
-# ============================================================
-# VISIT FEASIBILITY
-# ============================================================
+# visit feasibility
 
 def lunch_window(day: date, request: TripRequest) -> Optional[tuple[datetime, datetime]]:
     start = getattr(request, "lunch_start", None)
@@ -111,11 +88,6 @@ def lunch_window(day: date, request: TripRequest) -> Optional[tuple[datetime, da
 
 
 def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: TripRequest) -> datetime:
-    """
-    Earliest arrival after leaving at `depart`, such that neither the
-    travel leg nor the visit overlaps the lunch break (if any).
-    """
-
     arrival = depart + timedelta(minutes=travel_minutes)
     window = lunch_window(depart.date(), request)
 
@@ -125,10 +97,10 @@ def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: T
     begin, end = window
 
     if travel_minutes and depart < end and arrival > begin:
-        return end + timedelta(minutes=travel_minutes)  # set off after lunch
+        return end + timedelta(minutes=travel_minutes)
 
     if arrival < end and arrival + timedelta(minutes=duration) > begin:
-        return max(arrival, end)  # arrive, have lunch, then visit
+        return max(arrival, end)
 
     return arrival
 
@@ -138,19 +110,11 @@ def check_visit_time_feasibility(
     poi: POI,
     request: TripRequest,
 ) -> tuple[bool, Optional[datetime], str]:
-    """
-    Check whether a POI can be visited at the proposed time.
-
-    Returns:
-        (feasible, actual_arrival_time, reason)
-    """
-
     feasible_arrival = find_feasible_arrival_time(
         arrival_time,
         poi,
     )
 
-    # Waiting for an opening window may push the visit into lunch.
     if feasible_arrival is not None:
         shifted = after_lunch(feasible_arrival, 0, poi.visit_duration_minutes, request)
 
@@ -169,7 +133,6 @@ def check_visit_time_feasibility(
         + timedelta(minutes=poi.visit_duration_minutes)
     )
 
-    # Trip/day ending constraint.
     trip_end = combine_date_time(
         feasible_arrival.date(),
         request.daily_end_time,
@@ -183,14 +146,10 @@ def check_visit_time_feasibility(
             f"the daily end time.",
         )
 
-    # Make sure the visit itself fits inside at least one
-    # opening window.
     if poi.opening_windows:
-
         visit_fits = False
 
         for window in poi.opening_windows:
-
             window_start = combine_date_time(
                 feasible_arrival.date(),
                 window.start,
@@ -223,18 +182,12 @@ def check_visit_time_feasibility(
     )
 
 
-# ============================================================
-# WEATHER CONSTRAINT
-# ============================================================
+# weather constraint
 
 def check_weather_constraint(
     poi: POI,
     weather: WeatherCondition,
 ) -> tuple[bool, str]:
-    """
-    Check whether the POI is suitable for the current weather.
-    """
-
     if weather == WeatherCondition.UNKNOWN:
         return True, ""
 
@@ -248,21 +201,12 @@ def check_weather_constraint(
     )
 
 
-# ============================================================
-# ACCESSIBILITY
-# ============================================================
+# accessibility
 
 def check_accessibility_constraint(
     poi: POI,
     request: TripRequest,
 ) -> tuple[bool, str]:
-    """
-    Check accessibility requirements.
-
-    None means that accessibility information is unknown.
-    We do not automatically treat unknown as inaccessible.
-    """
-
     if not request.accessibility_required:
         return True, ""
 
@@ -283,27 +227,19 @@ def check_accessibility_constraint(
     )
 
 
-# ============================================================
-# RESERVATION / CAPACITY
-# ============================================================
+# reservation / capacity
 
 def check_reservation_constraint(
     poi: POI,
     request: TripRequest,
 ) -> tuple[bool, str]:
-    """
-    Check reservation and capacity requirements.
-    """
-
     if poi.requires_reservation:
-
         if poi.reservation_available is False:
             return (
                 False,
                 f"No reservation is available for {poi.name}.",
             )
 
-        # Unknown availability is treated conservatively.
         if poi.reservation_available is None:
             return (
                 False,
@@ -324,19 +260,13 @@ def check_reservation_constraint(
     return True, ""
 
 
-# ============================================================
-# BUDGET CONSTRAINT
-# ============================================================
+# budget constraint
 
 def check_budget_constraint(
     route: Route,
     candidate: POI,
     request: TripRequest,
 ) -> tuple[bool, str]:
-    """
-    Check whether adding a POI would exceed the trip budget.
-    """
-
     if request.budget is None:
         return True, ""
 
@@ -357,19 +287,12 @@ def check_budget_constraint(
     return True, ""
 
 
-# ============================================================
-# DUPLICATE CONSTRAINT
-# ============================================================
+# duplicate constraint
 
 def check_duplicate_constraint(
     route: Route,
     candidate: POI,
 ) -> tuple[bool, str]:
-    """
-    Prevent the same POI from being scheduled twice
-    in the same route.
-    """
-
     if route.contains(candidate.id):
         return (
             False,
@@ -379,20 +302,11 @@ def check_duplicate_constraint(
     return True, ""
 
 
-# ============================================================
-# MANDATORY / LOCKED POI PROTECTION
-# ============================================================
+# mandatory / locked poi protection
 
 def can_remove_poi(
     visit: Visit,
 ) -> tuple[bool, str]:
-    """
-    Determine whether a scheduled visit may be removed.
-
-    Mandatory and locked visits are protected from ALNS
-    destruction operators.
-    """
-
     if visit.poi.is_mandatory:
         return (
             False,
@@ -410,9 +324,7 @@ def can_remove_poi(
     return True, ""
 
 
-# ============================================================
-# TRAVEL + TIME FEASIBILITY
-# ============================================================
+# travel + time feasibility
 
 def calculate_candidate_visit(
     route: Route,
@@ -420,19 +332,6 @@ def calculate_candidate_visit(
     request: TripRequest,
     travel_matrix: TravelMatrix,
 ) -> tuple[bool, Optional[Visit], str]:
-    """
-    Determine whether a candidate POI can be appended to
-    the current route.
-
-    This function considers:
-
-        - travel time
-        - travel distance
-        - opening hours
-        - visit duration
-        - daily time limit
-    """
-
     if not route.visits:
         current_time = combine_date_time(
             request.start_date,
@@ -462,8 +361,6 @@ def calculate_candidate_visit(
 
         current_time = after_lunch(current_time, travel_time, candidate.visit_duration_minutes, request)
 
-    # Find the earliest time at which the candidate can
-    # actually be visited.
     feasible, actual_arrival, reason = (
         check_visit_time_feasibility(
             current_time,
@@ -499,9 +396,7 @@ def calculate_candidate_visit(
     return True, visit, ""
 
 
-# ============================================================
-# COMPLETE CANDIDATE CHECK
-# ============================================================
+# complete candidate check
 
 def check_candidate(
     route: Route,
@@ -509,21 +404,9 @@ def check_candidate(
     request: TripRequest,
     travel_matrix: TravelMatrix,
 ) -> tuple[bool, Optional[Visit], list[str]]:
-    """
-    Run all relevant hard constraints for a candidate POI.
-
-    Returns:
-
-        feasible
-        proposed Visit
-        list of constraint violations
-    """
-
     violations: list[str] = []
 
-    # ----------------------------------------
-    # Duplicate
-    # ----------------------------------------
+    # duplicate
 
     valid, reason = check_duplicate_constraint(
         route,
@@ -533,9 +416,7 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
-    # ----------------------------------------
-    # Budget
-    # ----------------------------------------
+    # budget
 
     valid, reason = check_budget_constraint(
         route,
@@ -546,9 +427,7 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
-    # ----------------------------------------
-    # Weather
-    # ----------------------------------------
+    # weather
 
     valid, reason = check_weather_constraint(
         candidate,
@@ -558,9 +437,7 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
-    # ----------------------------------------
-    # Accessibility
-    # ----------------------------------------
+    # accessibility
 
     valid, reason = check_accessibility_constraint(
         candidate,
@@ -570,9 +447,7 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
-    # ----------------------------------------
-    # Reservation / capacity
-    # ----------------------------------------
+    # reservation / capacity
 
     valid, reason = check_reservation_constraint(
         candidate,
@@ -582,14 +457,10 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
-    # If any hard constraint has already failed,
-    # there is no need to calculate the visit.
     if violations:
         return False, None, violations
 
-    # ----------------------------------------
-    # Travel + time
-    # ----------------------------------------
+    # travel + time
 
     valid, visit, reason = calculate_candidate_visit(
         route,
@@ -607,29 +478,17 @@ def check_candidate(
     return True, visit, []
 
 
-# ============================================================
-# ROUTE VALIDATION
-# ============================================================
+# route validation
 
 def validate_route(
     route: Route,
     request: TripRequest,
 ) -> tuple[bool, list[str]]:
-    """
-    Validate an already-created route.
-
-    This is useful after Phase 1, after ALNS repair,
-    and after local search.
-    """
-
     violations: list[str] = []
 
-    # ----------------------------------------
-    # Budget
-    # ----------------------------------------
+    # budget
 
     if request.budget is not None:
-
         total_cost = sum(
             visit.poi.entry_cost
             for visit in route.visits
@@ -640,14 +499,11 @@ def validate_route(
                 "Route exceeds the trip budget."
             )
 
-    # ----------------------------------------
-    # Duplicate POIs
-    # ----------------------------------------
+    # duplicate pois
 
     seen: set[str] = set()
 
     for visit in route.visits:
-
         if visit.poi.id in seen:
             violations.append(
                 f"Duplicate POI found: {visit.poi.name}"
@@ -655,14 +511,11 @@ def validate_route(
 
         seen.add(visit.poi.id)
 
-    # ----------------------------------------
-    # Time ordering
-    # ----------------------------------------
+    # time ordering
 
     previous_departure: Optional[datetime] = None
 
     for visit in route.visits:
-
         if (
             previous_departure is not None
             and visit.arrival_time < previous_departure
@@ -680,14 +533,11 @@ def validate_route(
 
         previous_departure = visit.departure_time
 
-    # ----------------------------------------
-    # Mandatory POIs
-    # ----------------------------------------
+    # mandatory pois
 
     scheduled_ids = set(route.poi_ids())
 
     for mandatory_id in request.must_visit:
-
         if mandatory_id not in scheduled_ids:
             violations.append(
                 f"Mandatory POI {mandatory_id} "
@@ -700,28 +550,20 @@ def validate_route(
     )
 
 
-# ============================================================
-# ITINERARY VALIDATION
-# ============================================================
+# itinerary validation
 
 def validate_itinerary(
     itinerary: Itinerary,
 ) -> tuple[bool, list[str]]:
-    """
-    Validate every daily route in a complete itinerary.
-    """
-
     violations: list[str] = []
 
     for day, route in itinerary.daily_routes.items():
-
         feasible, route_violations = validate_route(
             route,
             itinerary.trip_request,
         )
 
         if not feasible:
-
             violations.extend(
                 [
                     f"Day {day}: {violation}"

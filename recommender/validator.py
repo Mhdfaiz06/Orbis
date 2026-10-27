@@ -12,7 +12,6 @@ def validate_recommendations(result, pois, user_preferences):
 
     seen_ids = set()
 
-    # Allowed maximum score for each component.
     score_limits = {
         "interest_match": 3,
         "category_match": 2,
@@ -22,7 +21,6 @@ def validate_recommendations(result, pois, user_preferences):
         "weather_suitability": 1,
     }
 
-    # Support must-visit values supplied as either names or IDs.
     must_visit = set(user_preferences.get("must_visit", []))
     mandatory_ids = {
         poi["poi_id"]
@@ -36,14 +34,12 @@ def validate_recommendations(result, pois, user_preferences):
     for recommendation in response.recommended_places:
         poi_id = recommendation.poi_id
 
-        # 1. Check that the POI exists in the original input.
         if poi_id not in poi_lookup:
             raise ValueError(
                 f"Invalid POI detected: {poi_id}. "
                 "The LLM returned an unknown POI."
             )
 
-        # 2. Prevent duplicate recommendations.
         if poi_id in seen_ids:
             raise ValueError(
                 f"Duplicate POI detected: {poi_id}"
@@ -54,7 +50,6 @@ def validate_recommendations(result, pois, user_preferences):
 
         original_poi = poi_lookup[poi_id]
 
-        # 3. Check that the name matches the original POI.
         if recommendation.name != original_poi["name"]:
             raise ValueError(
                 f"POI name mismatch for {poi_id}. "
@@ -62,7 +57,6 @@ def validate_recommendations(result, pois, user_preferences):
                 f"got '{recommendation.name}'."
             )
 
-        # 4. Check the mandatory flag.
         expected_mandatory = poi_id in mandatory_ids
 
         if recommendation.mandatory != expected_mandatory:
@@ -72,7 +66,6 @@ def validate_recommendations(result, pois, user_preferences):
 
         breakdown = recommendation.score_breakdown
 
-        # 5. Validate every individual score component.
         for component, maximum in score_limits.items():
             score = getattr(breakdown, component)
 
@@ -87,7 +80,6 @@ def validate_recommendations(result, pois, user_preferences):
                     f"Invalid {component} score for {poi_id}: "
                     f"{score}. Expected 0 to {maximum}."
                 )
-                # 5A. Verify the budget score independently.
         if "budget" in user_preferences:
             expected_budget_score = calculate_budget_score(
                 user_preferences["budget"],
@@ -101,7 +93,6 @@ def validate_recommendations(result, pois, user_preferences):
                     f"got {breakdown.budget_match}."
                 )
 
-        # 5B. Verify the weather score independently.
         if "weather_condition" in user_preferences:
             expected_weather_score = calculate_weather_score(
                 user_preferences["weather_condition"],
@@ -116,15 +107,12 @@ def validate_recommendations(result, pois, user_preferences):
                     f"got {breakdown.weather_suitability}."
                 )
 
-        # 5C. Reject irrelevant optional POIs.
         if breakdown.poi_relevance == 0 and not expected_mandatory:
             raise ValueError(
                 f"Irrelevant optional POI detected: {poi_id}."
             )
           
         
-
-        # 6. Ensure mandatory POIs receive the mandatory score.
         expected_must_visit_score = (
             2 if expected_mandatory else 0
         )
@@ -136,7 +124,6 @@ def validate_recommendations(result, pois, user_preferences):
                 f"got {breakdown.must_visit}."
             )
 
-        # 7. Recalculate the total from the components.
         calculated_score = sum(
             getattr(breakdown, component)
             for component in score_limits
@@ -155,7 +142,6 @@ def validate_recommendations(result, pois, user_preferences):
                 f"Invalid total score for {poi_id}."
             )
 
-    # 8. Ensure every requested must-visit POI is recommended.
     missing_mandatory = mandatory_ids - recommended_ids
 
     if missing_mandatory:

@@ -1,4 +1,3 @@
-
 import json
 
 
@@ -18,14 +17,12 @@ def _count_rule(min_results, max_results):
 
 
 def build_recommendation_prompt(user_preferences, pois, min_results=None, max_results=None):
-
     user_json = json.dumps(
         user_preferences,
         indent=2,
         ensure_ascii=False
     )
 
-    # One compact line per POI keeps the prompt small.
     pois_json = "[\n" + ",\n".join(
         json.dumps(poi, ensure_ascii=False, separators=(",", ":"))
         for poi in pois

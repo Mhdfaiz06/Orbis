@@ -1,8 +1,3 @@
-"""HTTP helper: mirror rotation, retries with backoff, and an on-disk cache.
-
-The cache makes demos work offline and lets a partially failed run resume
-without re-requesting what already succeeded.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -44,12 +39,6 @@ def request_json(
     rounds: int = 3,
     **kwargs: Any,
 ) -> Any:
-    """Perform a request returning JSON.
-
-    - ``url`` may be a list of mirrors; each round tries every mirror in order.
-    - A cached response younger than ``CACHE_TTL_S`` is used unless ``refresh``.
-    - ``offline=True`` uses the cache (any age) and never touches the network.
-    """
     path = _cache_path(namespace, cache_key)
     if offline:
         if path.exists():

@@ -49,9 +49,7 @@ def get_planner(request: Request) -> PlannerService:
     return request.app.state.planner
 
 
-# ------------------------------------------------------------
-# Serialisation
-# ------------------------------------------------------------
+# serialisation
 
 def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str], warnings: list[str]) -> ItineraryOut:
     itinerary = stored.itinerary
@@ -150,7 +148,6 @@ def _http_error(e: Exception) -> HTTPException:
         return HTTPException(500, f"Grounding check failed: {e}")
 
     if isinstance(e, RuntimeError):
-        # LLM / upstream failure (e.g. Gemini unreachable, key missing).
         return HTTPException(502, str(e))
 
     if isinstance(e, ValueError):
@@ -160,9 +157,7 @@ def _http_error(e: Exception) -> HTTPException:
     return HTTPException(500, "Unexpected internal error.")
 
 
-# ------------------------------------------------------------
-# Routes
-# ------------------------------------------------------------
+# routes
 
 @router.get("/api/health")
 def api_health():
@@ -311,9 +306,7 @@ def weather(
     }
 
 
-# ------------------------------------------------------------
-# Traces
-# ------------------------------------------------------------
+# traces
 
 @router.post("/trace", status_code=202)
 def post_trace(body: TraceIn):

@@ -1,4 +1,3 @@
-
 import pytest
 from recommender.validator import validate_recommendations
 

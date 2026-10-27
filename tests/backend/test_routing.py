@@ -22,7 +22,7 @@ class FakeOSRM:
     @staticmethod
     def _leg(a, b):
         km = haversine_distance(a[1], a[0], b[1], b[0]) * 1.3
-        return km * 100.0, km * 1000.0  # seconds (36 km/h), metres
+        return km * 100.0, km * 1000.0
 
     def __call__(self, url, timeout=None, headers=None):
         self.calls.append((url, timeout))
@@ -86,9 +86,8 @@ def test_matrix_from_osrm_then_from_cache(tmp_path):
     assert first.matrix[("a", "b")].travel_time_minutes == math.ceil(sec / 60)
     assert first.matrix[("a", "b")].distance_km == pytest.approx(metres / 1000)
     assert first.matrix[("a", "a")].travel_time_minutes == 0
-    assert fake.calls[0][1] == 10  # timeout
+    assert fake.calls[0][1] == 10
 
-    # Same points, and any subset of warmed points: no network.
     again = Router(mode="osrm", http_get=fake, cache_dir=tmp_path / "rc").matrix(POINTS[:3])
     assert again.source == "cache" and len(fake.calls) == 1
     assert again.matrix[("a", "b")] == first.matrix[("a", "b")]
@@ -101,7 +100,7 @@ def test_large_matrices_are_chunked(tmp_path):
     result = r.matrix(POINTS)
 
     assert result.source == "osrm"
-    assert len(fake.calls) == 9  # 3 groups of 2 -> 3 x 3 blocks
+    assert len(fake.calls) == 9
     assert all(len(urlsplit(u).path.split("/")[-1].split(";")) <= 4 for u, _ in fake.calls)
     assert len(result.matrix) == len(POINTS) ** 2
 
@@ -110,7 +109,7 @@ def test_failure_retries_once_then_falls_back_loudly(tmp_path):
     fake = FakeOSRM(fail=5)
     result = router(tmp_path, fake).matrix(POINTS)
 
-    assert len(fake.calls) == 2  # one retry
+    assert len(fake.calls) == 2
     assert result.source == "haversine_fallback"
     assert "straight-line x1.4" in result.warning
     km = haversine_distance(10.10, 77.08, 10.07, 77.04) * 1.4
@@ -137,15 +136,12 @@ def test_day_route_legs_come_from_the_matrix(tmp_path):
     assert day.legs[1]["minutes"] == matrix[("b", "a")].travel_time_minutes
     assert day.geometry["type"] == "LineString" and day.source == "osrm"
 
-    # Geometry failure: straight lines, said explicitly; legs unchanged.
     broken = router(tmp_path / "other", FakeOSRM(fail=5)).day_route(stops, matrix, "osrm")
     assert broken.source == "straight_line" and broken.warning
     assert broken.legs == day.legs
 
 
-# ------------------------------------------------------------
-# Through the API
-# ------------------------------------------------------------
+# through the api
 
 def _use_osrm(client, tmp_path, fake):
     client.app.state.planner.router = router(tmp_path, fake)
@@ -167,7 +163,6 @@ def test_plan_uses_osrm_matrix_start_point_and_matching_legs(client, tmp_path):
         visits, legs = day["visits"], day["route"]["legs"]
         assert len(legs) == len(visits)
         assert legs[0]["from_poi_id"] == START_ID
-        # The first stop has a real leg from the start point.
         assert visits[0]["travel_minutes"] > 0
 
         for visit, leg in zip(visits, legs):
@@ -195,7 +190,7 @@ def test_rain_replan_reuses_the_stored_osrm_matrix(client, tmp_path):
         json={"itinerary_id": body["itinerary"]["itinerary_id"], "start": "12:00", "end": "17:00"},
     ).json()
 
-    assert sum("/table/" in u for u, _ in fake.calls) == table_calls  # no new matrix
+    assert sum("/table/" in u for u, _ in fake.calls) == table_calls
     day = result["itinerary"]["days"][0]
     previous = START_ID
 
@@ -230,7 +225,6 @@ def test_custom_start_point_is_used(client, tmp_path):
 
 def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(client, tmp_path):
     _use_osrm(client, tmp_path, FakeOSRM())
-    # Outdoor interests: the museums are only in the rain reserve.
     body = plan(client, number_of_days=1, interests=["photography"],
                 preferred_categories=["viewpoint", "nature"], must_visit=[])
     itinerary = body["itinerary"]
@@ -238,7 +232,6 @@ def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(c
     outdoor = [v for v in before if v["outdoor"] and not v["indoor"]]
     assert len(outdoor) >= 3, before
     completed = before[0]["poi_id"]
-    # Rain over the second outdoor stop only; later outdoor stops sit after the window.
     window = {"start": outdoor[1]["arrival"], "end": outdoor[1]["departure"]}
     stored = client.app.state.planner.repository.get(itinerary["itinerary_id"])
 
@@ -249,7 +242,6 @@ def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(c
     ]
 
     assert [r["status"] for r in responses] == ["proposal", "applied"]
-    # Same plan; only route.source differs (the applied call reads the proposal's cached geometry).
     assert [d["visits"] for d in responses[0]["itinerary"]["days"]] == [d["visits"] for d in responses[1]["itinerary"]["days"]]
     assert [responses[0]["itinerary"]["days"][0]["route"]["source"], responses[1]["itinerary"]["days"][0]["route"]["source"]] == ["osrm", "cache"]
     day = responses[1]["itinerary"]["days"][0]
@@ -265,7 +257,6 @@ def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(c
         assert visit["stay_minutes"] == _minutes(visit["arrival"], visit["departure"])
         previous = visit["poi_id"]
 
-    # No outdoor stop after the rain starts (the repair applies rain to the rest of the day).
     rain_start = _minutes("00:00", window["start"])
     assert not [v for v in day["visits"][1:] if v["outdoor"] and not v["indoor"]
                 and _minutes("00:00", v["departure"]) > rain_start]
@@ -276,7 +267,6 @@ def test_rain_replan_keeps_route_lunch_and_never_moves_outdoor_stops_into_rain(c
 def test_simplify_keeps_ends_and_shape():
     from backend.app.services.routing import simplify
 
-    # A straight road with 100 points collapses to its ends; a right-angle bend keeps the corner.
     straight = [[77.0 + i * 0.0001, 10.0] for i in range(100)]
     bend = [[77.0 + i * 0.0001, 10.0] for i in range(50)] + [[77.0049, 10.0 + i * 0.0001] for i in range(1, 50)]
 

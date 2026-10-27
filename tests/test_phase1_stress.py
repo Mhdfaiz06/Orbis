@@ -1,4 +1,3 @@
-
 from datetime import date, time
 from itertools import permutations
 
@@ -13,23 +12,13 @@ from backend.app.scheduling.phase1.initial_solution import (
 from backend.app.scheduling.travel import TravelMatrix
 
 
-# ============================================================
-# HELPERS
-# ============================================================
+# helpers
 
 def build_matrix(poi_ids, default_minutes=10, default_distance=3.0):
-    """
-    Complete directed dummy travel matrix.
-
-    Every A -> B and B -> A pair is included because Phase 1
-    evaluates different insertion positions.
-    """
-
     matrix = {}
 
     for source in poi_ids:
         for target in poi_ids:
-
             if source == target:
                 matrix[(source, target)] = {
                     "travel_time_minutes": 0,
@@ -115,7 +104,6 @@ def all_scheduled_ids(itinerary):
 
 def print_itinerary(itinerary):
     for day, route in itinerary.daily_routes.items():
-
         print(f"\nDAY {day}")
         print("-" * 60)
 
@@ -149,13 +137,7 @@ def assert_no_duplicates(itinerary):
     )
 
 
-# ============================================================
-# TEST 1
-# MANDATORY POI PRESERVATION
-# ============================================================
-
 def test_mandatory_preservation():
-
     print("\n" + "=" * 70)
     print("TEST 1 — MANDATORY POI PRESERVATION")
     print("=" * 70)
@@ -207,13 +189,7 @@ def test_mandatory_preservation():
     print("PASS")
 
 
-# ============================================================
-# TEST 2
-# BUDGET CONSTRAINT
-# ============================================================
-
 def test_budget_constraint():
-
     print("\n" + "=" * 70)
     print("TEST 2 — BUDGET CONSTRAINT")
     print("=" * 70)
@@ -270,13 +246,7 @@ def test_budget_constraint():
     print("PASS")
 
 
-# ============================================================
-# TEST 3
-# TIGHT TIME WINDOW
-# ============================================================
-
 def test_tight_time_budget():
-
     print("\n" + "=" * 70)
     print("TEST 3 — TIGHT DAILY TIME WINDOW")
     print("=" * 70)
@@ -335,13 +305,7 @@ def test_tight_time_budget():
     print("PASS")
 
 
-# ============================================================
-# TEST 4
-# LONG DISTANCE SHOULD MATTER
-# ============================================================
-
 def test_distance_aware_insertion():
-
     print("\n" + "=" * 70)
     print("TEST 4 — DISTANCE-AWARE INSERTION")
     print("=" * 70)
@@ -358,14 +322,12 @@ def test_distance_aware_insertion():
         default_distance=3,
     )
 
-    # Make A -> B -> C geographically efficient.
     set_travel(matrix, "A", "B", 5, 2)
     set_travel(matrix, "B", "A", 5, 2)
 
     set_travel(matrix, "B", "C", 5, 2)
     set_travel(matrix, "C", "B", 5, 2)
 
-    # A -> C is deliberately expensive.
     set_travel(matrix, "A", "C", 60, 40)
     set_travel(matrix, "C", "A", 60, 40)
 
@@ -391,13 +353,7 @@ def test_distance_aware_insertion():
     print("PASS")
 
 
-# ============================================================
-# TEST 5
-# RETURN TO START
-# ============================================================
-
 def test_return_to_start():
-
     print("\n" + "=" * 70)
     print("TEST 5 — RETURN-TO-START CONSTRAINT")
     print("=" * 70)
@@ -439,13 +395,7 @@ def test_return_to_start():
     )
 
 
-# ============================================================
-# TEST 6
-# MULTI-DAY CAPACITY
-# ============================================================
-
 def test_multi_day_distribution():
-
     print("\n" + "=" * 70)
     print("TEST 6 — MULTI-DAY CAPACITY DISTRIBUTION")
     print("=" * 70)
@@ -485,13 +435,7 @@ def test_multi_day_distribution():
     print("PASS")
 
 
-# ============================================================
-# TEST 7
-# ZERO POIS
-# ============================================================
-
 def test_empty_input():
-
     print("\n" + "=" * 70)
     print("TEST 7 — EMPTY POI INPUT")
     print("=" * 70)
@@ -509,13 +453,7 @@ def test_empty_input():
     print("PASS")
 
 
-# ============================================================
-# TEST 8
-# DUPLICATE INPUT POIS
-# ============================================================
-
 def test_duplicate_pois():
-
     print("\n" + "=" * 70)
     print("TEST 8 — DUPLICATE POI INPUT")
     print("=" * 70)
@@ -551,13 +489,7 @@ def test_duplicate_pois():
     print("PASS")
 
 
-# ============================================================
-# TEST 9
-# COMBINED CONSTRAINTS
-# ============================================================
-
 def test_combined_constraints():
-
     print("\n" + "=" * 70)
     print("TEST 9 — COMBINED REAL-WORLD CONSTRAINTS")
     print("=" * 70)
@@ -611,7 +543,6 @@ def test_combined_constraints():
         default_distance=8,
     )
 
-    # Create meaningful geographic differences.
     set_travel(matrix, "MUST", "FORT", 10, 3)
     set_travel(matrix, "FORT", "MUST", 10, 3)
 
@@ -645,13 +576,7 @@ def test_combined_constraints():
     print("PASS")
 
 
-# ============================================================
-# TEST 10
-# VERY TIGHT SCHEDULE + MANDATORY
-# ============================================================
-
 def test_impossible_combination():
-
     print("\n" + "=" * 70)
     print("TEST 10 — IMPOSSIBLE COMBINATION")
     print("=" * 70)
@@ -700,12 +625,9 @@ def test_impossible_combination():
     )
 
 
-# ============================================================
-# MAIN
-# ============================================================
+# main
 
 if __name__ == "__main__":
-
     print("\n")
     print("=" * 70)
     print("PHASE 1 — REAL-WORLD STRESS TEST SUITE")
@@ -728,13 +650,11 @@ if __name__ == "__main__":
     failed = 0
 
     for test in tests:
-
         try:
             test()
             passed += 1
 
         except Exception as exc:
-
             failed += 1
 
             print("\nFAIL:", test.__name__)
@@ -755,4 +675,3 @@ if __name__ == "__main__":
             "\nSome tests failed. "
             "Fix the underlying issue before starting ALNS."
         )
-

@@ -15,7 +15,6 @@ load_dotenv(REPO_ROOT / ".env")
 
 WEATHER_MODES = ("live", "mock")
 
-# Default day start point: Munnar town centre (same as the shortlist centre).
 DEFAULT_START = (10.0889, 77.0595)
 
 
@@ -46,23 +45,17 @@ def _int_env(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
-    # Explicit POI file; when unset, data/<region>_pois.json is used.
     poi_data_file: Optional[Path]
     recommender_mode: str
-    # none (fail with 502) or canned (labelled canned_fallback)
     recommender_fallback: str
-    # RECOMMENDER_CACHE=1: reuse live Gemini replies in memory (demo setting)
     recommender_cache: bool
     weather_mode: str
     mock_weather: str
     alns_iterations: int
     random_seed: int
     trace_buffer_size: int
-    # osrm | haversine (backend/app/services/routing.py)
     routing_mode: str
-    # (lat, lon) used as each day's origin when the request gives none.
     start_location: tuple[float, float]
-    # Daily lunch break "HH:MM" and length; LUNCH_MINUTES=0 disables it.
     lunch_start: str
     lunch_minutes: int
 

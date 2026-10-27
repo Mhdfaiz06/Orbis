@@ -24,9 +24,7 @@ from backend.app.scheduling.phase2.destroy import (
 )
 
 
-# ============================================================
-# TEST DATA
-# ============================================================
+# test data
 
 BASE_TIME = datetime(2026, 10, 3, 9, 0)
 
@@ -42,7 +40,6 @@ def make_poi(
     mandatory: bool = False,
     locked: bool = False,
 ) -> POI:
-
     return POI(
         id=poi_id,
         name=name,
@@ -70,7 +67,6 @@ def make_visit(
     travel_time: int = 10,
     distance: float = 3.0,
 ) -> Visit:
-
     arrival = BASE_TIME + timedelta(
         minutes=index * 80
     )
@@ -94,7 +90,6 @@ def make_visit(
 def make_request(
     must_visit: list[str] | None = None,
 ) -> TripRequest:
-
     return TripRequest(
         destination="Test City",
         start_date=BASE_TIME.date(),
@@ -106,7 +101,6 @@ def make_request(
 
 
 def make_route() -> Route:
-
     pois = [
         make_poi(
             "A",
@@ -186,20 +180,13 @@ def ids(route: Route) -> list[str]:
     return route.poi_ids()
 
 
-# ============================================================
-# TEST 1
-# LOCKED VISITS MUST NEVER BE REMOVED
-# ============================================================
-
 def test_locked_protection():
-
     print("\n" + "=" * 70)
     print("TEST 1 — LOCKED VISIT PROTECTION")
     print("=" * 70)
 
     route = make_route()
 
-    # Lock POI B at the Visit level.
     route.visits[1].locked = True
 
     request = make_request()
@@ -224,13 +211,7 @@ def test_locked_protection():
     print("PASS — locked visit was protected.")
 
 
-# ============================================================
-# TEST 2
-# COMPLETED VISITS MUST NEVER BE REMOVED
-# ============================================================
-
 def test_completed_protection():
-
     print("\n" + "=" * 70)
     print("TEST 2 — COMPLETED VISIT PROTECTION")
     print("=" * 70)
@@ -260,13 +241,7 @@ def test_completed_protection():
     print("PASS — completed visit was protected.")
 
 
-# ============================================================
-# TEST 3
-# MANDATORY POIS MUST NEVER BE REMOVED
-# ============================================================
-
 def test_mandatory_protection():
-
     print("\n" + "=" * 70)
     print("TEST 3 — MANDATORY POI PROTECTION")
     print("=" * 70)
@@ -287,7 +262,6 @@ def test_mandatory_protection():
         worst_removal,
         related_removal,
     ):
-
         result = operator(
             route,
             request,
@@ -305,13 +279,7 @@ def test_mandatory_protection():
     print("PASS — mandatory POIs remained protected.")
 
 
-# ============================================================
-# TEST 4
-# POI-LEVEL LOCK MUST ALSO BE PROTECTED
-# ============================================================
-
 def test_poi_lock():
-
     print("\n" + "=" * 70)
     print("TEST 4 — POI-LEVEL LOCK")
     print("=" * 70)
@@ -341,13 +309,7 @@ def test_poi_lock():
     print("PASS — POI-level lock protected the visit.")
 
 
-# ============================================================
-# TEST 5
-# REMOVAL COUNT
-# ============================================================
-
 def test_removal_count():
-
     print("\n" + "=" * 70)
     print("TEST 5 — CONFIGURABLE REMOVAL COUNT")
     print("=" * 70)
@@ -357,7 +319,6 @@ def test_removal_count():
     request = make_request()
 
     for count in (1, 2, 3, 4):
-
         config = DestroyConfig(
             removal_count=count,
             random_seed=100 + count,
@@ -379,13 +340,7 @@ def test_removal_count():
     print("PASS — configurable removal count works.")
 
 
-# ============================================================
-# TEST 6
-# RANDOM REMOVAL SHOULD EXPLORE DIFFERENT NEIGHBORHOODS
-# ============================================================
-
 def test_random_exploration():
-
     print("\n" + "=" * 70)
     print("TEST 6 — RANDOM EXPLORATION")
     print("=" * 70)
@@ -396,7 +351,6 @@ def test_random_exploration():
     configurations = set()
 
     for seed in range(20):
-
         config = DestroyConfig(
             removal_count=2,
             random_seed=seed,
@@ -429,13 +383,7 @@ def test_random_exploration():
     )
 
 
-# ============================================================
-# TEST 7
-# WORST REMOVAL MUST CONSIDER MORE THAN LLM SCORE
-# ============================================================
-
 def test_worst_removal():
-
     print("\n" + "=" * 70)
     print("TEST 7 — WORST REMOVAL OBJECTIVE CONTRIBUTION")
     print("=" * 70)
@@ -443,12 +391,9 @@ def test_worst_removal():
     route = make_route()
     request = make_request()
 
-    # Make F extremely expensive in travel/time terms.
     route.visits[5].travel_distance_from_previous = 100.0
     route.visits[5].travel_time_from_previous = 180
 
-    # Give it a reasonable preference score so that this
-    # is NOT simply a lowest-LLM-score test.
     route.visits[5].poi.preference_score = 8.0
 
     config = DestroyConfig(
@@ -474,13 +419,7 @@ def test_worst_removal():
     )
 
 
-# ============================================================
-# TEST 8
-# RELATED REMOVAL
-# ============================================================
-
 def test_related_removal():
-
     print("\n" + "=" * 70)
     print("TEST 8 — RELATED REMOVAL")
     print("=" * 70)
@@ -515,13 +454,7 @@ def test_related_removal():
     )
 
 
-# ============================================================
-# TEST 9
-# ALL VISITS PROTECTED
-# ============================================================
-
 def test_all_protected():
-
     print("\n" + "=" * 70)
     print("TEST 9 — ALL VISITS PROTECTED")
     print("=" * 70)
@@ -542,7 +475,6 @@ def test_all_protected():
         worst_removal,
         related_removal,
     ):
-
         result = operator(
             route,
             request,
@@ -563,13 +495,7 @@ def test_all_protected():
     )
 
 
-# ============================================================
-# TEST 10
-# EMPTY ROUTE
-# ============================================================
-
 def test_empty_route():
-
     print("\n" + "=" * 70)
     print("TEST 10 — EMPTY ROUTE")
     print("=" * 70)
@@ -586,7 +512,6 @@ def test_empty_route():
         worst_removal,
         related_removal,
     ):
-
         result = operator(
             route,
             request,
@@ -599,13 +524,7 @@ def test_empty_route():
     print("PASS — empty route handled safely.")
 
 
-# ============================================================
-# TEST 11
-# AFFECTED CHUNK / LIVE REPLANNING
-# ============================================================
-
 def test_affected_chunk():
-
     print("\n" + "=" * 70)
     print("TEST 11 — AFFECTED CHUNK REPLANNING")
     print("=" * 70)
@@ -640,12 +559,8 @@ def test_affected_chunk():
         result.removed_poi_ids,
     )
 
-    # C is the affected POI and should be in the local
-    # destroyed region unless protected.
     assert "C" in result.removed_poi_ids
 
-    # Far-away POIs such as A/F should not suddenly be
-    # destroyed simply because a local disruption happened.
     assert "A" not in result.removed_poi_ids
     assert "F" not in result.removed_poi_ids
 
@@ -654,13 +569,7 @@ def test_affected_chunk():
     )
 
 
-# ============================================================
-# TEST 12
-# REMOVED VISITS MUST BE PRESERVED FOR REPAIR
-# ============================================================
-
 def test_repair_information_preserved():
-
     print("\n" + "=" * 70)
     print("TEST 12 — REPAIR INFORMATION PRESERVATION")
     print("=" * 70)
@@ -687,7 +596,6 @@ def test_repair_information_preserved():
     assert len(result.removed_visits) == 2
 
     for removed in result.removed_visits:
-
         assert (
             original_visits[removed.poi.id]
             is removed
@@ -704,13 +612,7 @@ def test_repair_information_preserved():
     )
 
 
-# ============================================================
-# TEST 13
-# OPERATOR DISPATCH
-# ============================================================
-
 def test_operator_dispatch():
-
     print("\n" + "=" * 70)
     print("TEST 13 — ALNS OPERATOR DISPATCH")
     print("=" * 70)
@@ -728,7 +630,6 @@ def test_operator_dispatch():
         "worst",
         "related",
     ):
-
         result = apply_destroy(
             operator=name,
             route=route,
@@ -749,23 +650,13 @@ def test_operator_dispatch():
     )
 
 
-# ============================================================
-# TEST 14
-# MANDATORY + LOCKED + COMPLETED COMBINATION
-# ============================================================
-
 def test_combined_protection():
-
     print("\n" + "=" * 70)
     print("TEST 14 — COMBINED PROTECTION SCENARIO")
     print("=" * 70)
 
     route = make_route()
 
-    # A = mandatory
-    # B = locked
-    # C = completed
-    # D/E/F = removable
 
     route.visits[1].locked = True
     route.visits[2].status = VisitStatus.COMPLETED
@@ -786,7 +677,6 @@ def test_combined_protection():
     )
 
     for operator in operators:
-
         result = operator(
             route,
             request,
@@ -808,9 +698,7 @@ def test_combined_protection():
     )
 
 
-# ============================================================
-# RUN ALL TESTS
-# ============================================================
+# run all tests
 
 TESTS = [
     test_locked_protection,
@@ -831,7 +719,6 @@ TESTS = [
 
 
 if __name__ == "__main__":
-
     print()
     print("=" * 70)
     print("PHASE 2 — DESTROY OPERATOR STRESS TEST")
@@ -841,13 +728,11 @@ if __name__ == "__main__":
     failed = 0
 
     for test in TESTS:
-
         try:
             test()
             passed += 1
 
         except Exception as exc:
-
             failed += 1
 
             print()

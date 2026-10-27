@@ -15,24 +15,14 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-# Room for ~40 recommendations with reasons.
 MAX_TOKENS = int(os.getenv("RECOMMENDER_MAX_TOKENS", "8000"))
 
-# Seconds to wait for one Gemini reply. A slower reply is treated as a failed
-# call (with RECOMMENDER_FALLBACK=canned the plan uses the canned ranking).
 TIMEOUT_S = float(os.getenv("RECOMMENDER_TIMEOUT_S", "45"))
 
 _client: Optional[OpenAI] = None
 
 
 def get_llm_client() -> OpenAI:
-    """
-    Create the Gemini client on first use.
-
-    The key is checked here, not at import time, so the canned
-    recommender and the tests work without a key. A live call
-    without a key fails loudly.
-    """
     global _client
 
     if _client is None:
@@ -48,8 +38,6 @@ def get_llm_client() -> OpenAI:
             api_key=api_key,
             base_url=GEMINI_BASE_URL,
             timeout=TIMEOUT_S,
-            # The service retries an invalid reply itself; SDK retries would
-            # multiply the wait on a slow or failing call.
             max_retries=0
         )
 
@@ -57,17 +45,9 @@ def get_llm_client() -> OpenAI:
 
 
 def call_llm(prompt, stats=None):
-    """
-    Send the prompt to Gemini and return the raw text reply.
-
-    If a stats dict is given, it receives prompt_chars, prompt_tokens
-    and completion_tokens (token counts when the API reports them).
-    """
-
     if stats is not None:
         stats["prompt_chars"] = len(prompt)
 
-    # 1. Call Gemini and handle API errors.
     try:
         response = get_llm_client().chat.completions.create(
             model=MODEL,
@@ -105,7 +85,6 @@ def call_llm(prompt, stats=None):
         stats["prompt_tokens"] = usage.prompt_tokens
         stats["completion_tokens"] = usage.completion_tokens
 
-    # 2. Check whether Gemini returned usable content.
     if not response.choices:
         raise ValueError("Gemini returned no response choices.")
 
@@ -133,16 +112,8 @@ def get_recommendations(user_preferences, pois, min_results=None, max_results=No
 
 
 def parse_llm_reply(content, user_preferences, pois):
-    """
-    Parse a raw LLM reply and add the Python-calculated scores.
-
-    Unknown POI ids, renamed POIs and malformed replies are
-    rejected with ValueError; nothing is repaired silently.
-    """
-
     content = content.strip()
 
-    # 3. Remove optional Markdown code fences.
     if content.startswith("```"):
         lines = content.splitlines()
 
@@ -154,7 +125,6 @@ def parse_llm_reply(content, user_preferences, pois):
 
         content = "\n".join(lines).strip()
 
-    # 4. Parse JSON safely.
     try:
         result = json.loads(content)
     except json.JSONDecodeError as e:
@@ -162,7 +132,6 @@ def parse_llm_reply(content, user_preferences, pois):
             f"LLM did not return valid JSON: {e}"
         ) from e
 
-    # 5. Check the response structure.
     if not isinstance(result, dict):
         raise ValueError("LLM response must be a JSON object.")
 
@@ -185,7 +154,6 @@ def parse_llm_reply(content, user_preferences, pois):
 
     filtered_recommendations = []
 
-    # Gemini is responsible for only these four scores.
     llm_scores = [
         "interest_match",
         "category_match",
@@ -193,18 +161,14 @@ def parse_llm_reply(content, user_preferences, pois):
         "poi_relevance"
     ]
 
-    # Python calculates these two scores.
     python_scores = [
         "budget_match",
         "weather_suitability"
     ]
 
-    # All six scores contribute to the final score.
     required_scores = llm_scores + python_scores
 
     for recommendation in recommendations:
-
-        # 6. Check each recommendation's structure.
         if not isinstance(recommendation, dict):
             raise ValueError(
                 "Each recommendation must be a JSON object."
@@ -234,7 +198,6 @@ def parse_llm_reply(content, user_preferences, pois):
                 f"Invalid score_breakdown for {poi_id}."
             )
 
-        # Check that Gemini returned all four semantic scores.
         missing_scores = [
             score
             for score in llm_scores
@@ -249,13 +212,11 @@ def parse_llm_reply(content, user_preferences, pois):
 
         poi = poi_lookup[poi_id]
 
-        # Check the original POI name.
         if recommendation.get("name") != poi["name"]:
             raise ValueError(
                 f"POI name mismatch for {poi_id}."
             )
 
-        # Calculate the mandatory flag in Python.
         is_mandatory = (
             poi["name"] in must_visit
             or poi_id in must_visit
@@ -263,11 +224,9 @@ def parse_llm_reply(content, user_preferences, pois):
 
         recommendation["mandatory"] = is_mandatory
 
-        # Remove irrelevant optional POIs.
         if breakdown["poi_relevance"] == 0 and not is_mandatory:
             continue
 
-        # Calculate budget and weather scores in Python.
         breakdown["budget_match"] = calculate_budget_score(
             user_budget,
             poi["entry_cost"]
@@ -279,7 +238,6 @@ def parse_llm_reply(content, user_preferences, pois):
             poi["outdoor"]
         )
 
-        # Calculate the total score using all six components.
         recommendation["recommendation_score"] = sum(
             breakdown[score]
             for score in required_scores
@@ -287,7 +245,6 @@ def parse_llm_reply(content, user_preferences, pois):
 
         filtered_recommendations.append(recommendation)
 
-    # 11. Sort highest-scoring POIs first.
     filtered_recommendations.sort(
         key=lambda item: item["recommendation_score"],
         reverse=True

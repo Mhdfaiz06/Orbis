@@ -25,28 +25,18 @@ from .insertion import (
 )
 
 
-# ============================================================
-# INITIAL ROUTE
-# ============================================================
+# initial route
 
 def create_empty_route() -> Route:
-    """
-    Create an empty route for one day.
-    """
     return Route()
 
 
-# ============================================================
-# FIND POI
-# ============================================================
+# find poi
 
 def find_poi(
     pois: list[POI],
     poi_id: str,
 ) -> Optional[POI]:
-    """
-    Find a POI by ID.
-    """
     for poi in pois:
         if poi.id == poi_id:
             return poi
@@ -54,30 +44,16 @@ def find_poi(
     return None
 
 
-# ============================================================
-# ORDER CANDIDATES
-# ============================================================
+# order candidates
 
 def order_candidates(
     pois: list[POI],
     request: TripRequest,
 ) -> list[POI]:
-    """
-    Prepare candidate POIs.
-
-    Mandatory POIs receive priority.
-
-    Within each group, higher preference comes first.
-
-    This ordering is only a search heuristic.
-    Actual route position is determined by insertion.py.
-    """
-
     mandatory: list[POI] = []
     optional: list[POI] = []
 
     for poi in pois:
-
         if poi.id in request.must_visit:
             mandatory.append(poi)
 
@@ -100,9 +76,7 @@ def order_candidates(
     return mandatory + optional
 
 
-# ============================================================
-# INSERT MANDATORY POIS
-# ============================================================
+# insert mandatory pois
 
 def insert_mandatory_pois(
     route: Route,
@@ -112,15 +86,6 @@ def insert_mandatory_pois(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> tuple[Route, list[str]]:
-    """
-    Insert mandatory POIs into a route.
-
-    A mandatory POI is never silently discarded.
-
-    If it cannot fit into the current route, its ID is
-    returned as a violation.
-    """
-
     violations: list[str] = []
 
     mandatory_ids = set(request.must_visit)
@@ -134,7 +99,6 @@ def insert_mandatory_pois(
         )
     ]
 
-    # Explicit user-requested POIs get priority.
     mandatory_pois.sort(
         key=lambda poi: (
             0 if poi.id in mandatory_ids else 1,
@@ -143,7 +107,6 @@ def insert_mandatory_pois(
     )
 
     for poi in mandatory_pois:
-
         (
             new_route,
             selected,
@@ -159,7 +122,6 @@ def insert_mandatory_pois(
         )
 
         if new_route is None:
-
             violations.append(
                 f"Mandatory POI '{poi.id}' "
                 f"could not be scheduled."
@@ -172,9 +134,7 @@ def insert_mandatory_pois(
     return route, violations
 
 
-# ============================================================
-# INSERT OPTIONAL POIS
-# ============================================================
+# insert optional pois
 
 def insert_optional_pois(
     route: Route,
@@ -185,16 +145,6 @@ def insert_optional_pois(
     config: Optional[ScoringConfig] = None,
     max_visits: Optional[int] = None,
 ) -> Route:
-    """
-    Greedily insert optional POIs (stopping at max_visits, if given).
-
-    Every candidate insertion is evaluated against the
-    complete current route.
-
-    The algorithm does NOT simply append the POI at the end.
-    insertion.py evaluates possible positions.
-    """
-
     remaining = [
         poi
         for poi in pois
@@ -204,7 +154,6 @@ def insert_optional_pois(
     ]
 
     while remaining and (max_visits is None or len(route.visits) < max_visits):
-
         (
             candidate_route,
             selected_poi,
@@ -219,7 +168,6 @@ def insert_optional_pois(
             config=config,
         )
 
-        # No feasible/improving candidate remains.
         if selected_poi is None:
             break
 
@@ -237,9 +185,7 @@ def insert_optional_pois(
     return route
 
 
-# ============================================================
-# BUILD ONE DAY
-# ============================================================
+# build one day
 
 def build_daily_route(
     pois: list[POI],
@@ -248,15 +194,6 @@ def build_daily_route(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> tuple[Route, list[str]]:
-    """
-    Construct the initial solution for one day.
-
-    Mandatory POIs are inserted first.
-
-    Optional POIs are then inserted using the best feasible
-    insertion position.
-    """
-
     route = create_empty_route()
 
     ordered_pois = order_candidates(
@@ -264,9 +201,7 @@ def build_daily_route(
         request,
     )
 
-    # --------------------------------------------------------
-    # Mandatory POIs
-    # --------------------------------------------------------
+    # mandatory pois
 
     route, violations = insert_mandatory_pois(
         route=route,
@@ -277,9 +212,7 @@ def build_daily_route(
         config=config,
     )
 
-    # --------------------------------------------------------
-    # Optional POIs
-    # --------------------------------------------------------
+    # optional pois
 
     route = insert_optional_pois(
         route=route,
@@ -290,9 +223,7 @@ def build_daily_route(
         config=config,
     )
 
-    # --------------------------------------------------------
-    # Final validation
-    # --------------------------------------------------------
+    # final validation
 
     feasible, route_violations = validate_route(
         route,
@@ -302,9 +233,7 @@ def build_daily_route(
     if not feasible:
         violations.extend(route_violations)
 
-    # --------------------------------------------------------
-    # Final score
-    # --------------------------------------------------------
+    # final score
 
     route.score = calculate_route_score(
         route,
@@ -315,9 +244,7 @@ def build_daily_route(
     return route, violations
 
 
-# ============================================================
-# BUILD INITIAL ITINERARY
-# ============================================================
+# build initial itinerary
 
 def build_initial_itinerary(
     pois: list[POI],
@@ -326,35 +253,10 @@ def build_initial_itinerary(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> Itinerary:
-    """
-    Build a multi-day initial itinerary.
-
-    Phase 1 strategy:
-
-    1. Create an empty route for every trip day.
-    2. Identify all mandatory POIs.
-    3. For each mandatory POI, try inserting it into EVERY
-       available trip day.
-    4. Select the best feasible day and insertion position.
-    5. Never discard a mandatory POI simply because it does
-       not fit on the current day.
-    6. After mandatory POIs are distributed, fill the remaining
-       capacity with optional POIs.
-    7. Validate every day independently.
-    8. Report mandatory POIs that could not fit anywhere.
-
-    This provides a stronger multi-day starting solution for
-    Phase 2 ALNS.
-    """
-
     itinerary = Itinerary(
         trip_request=request,
     )
 
-    # ========================================================
-    # STEP 1
-    # Create an empty route for every day.
-    # ========================================================
 
     for day in range(
         1,
@@ -362,10 +264,6 @@ def build_initial_itinerary(
     ):
         itinerary.daily_routes[day] = create_empty_route()
 
-    # ========================================================
-    # STEP 2
-    # Separate mandatory and optional POIs.
-    # ========================================================
 
     mandatory_ids = set(
         request.must_visit
@@ -391,7 +289,6 @@ def build_initial_itinerary(
         if poi.id not in mandatory_poi_ids
     ]
 
-    # Explicit user must-visit POIs get priority.
     mandatory_pois.sort(
         key=lambda poi: (
             0 if poi.id in mandatory_ids else 1,
@@ -399,29 +296,19 @@ def build_initial_itinerary(
         )
     )
 
-    # ========================================================
-    # STEP 3
-    # DISTRIBUTE MANDATORY POIs ACROSS DAYS
-    # ========================================================
 
     unscheduled_mandatory: list[str] = []
 
     for mandatory_poi in mandatory_pois:
-
         best_day: Optional[int] = None
         best_route: Optional[Route] = None
         best_score: Optional[float] = None
 
-        # ----------------------------------------------------
-        # Try EVERY available day.
-        # ----------------------------------------------------
 
         for day in range(
             1,
             request.number_of_days + 1,
         ):
-
-            # Create a request representing this particular day.
             day_request = TripRequest(
                 destination=request.destination,
                 start_date=(
@@ -457,10 +344,6 @@ def build_initial_itinerary(
                 itinerary.daily_routes[day]
             )
 
-            # ------------------------------------------------
-            # Try inserting this mandatory POI into every
-            # possible position of this day's route.
-            # ------------------------------------------------
 
             (
                 candidate_route,
@@ -475,65 +358,39 @@ def build_initial_itinerary(
                 config=config,
             )
 
-            # This day cannot accommodate the POI.
             if candidate_route is None:
                 continue
 
-            # First feasible day.
             if best_route is None:
-
                 best_day = day
                 best_route = candidate_route
                 best_score = score
 
                 continue
 
-            # Prefer the better feasible insertion.
             if (
                 best_score is None
                 or score > best_score
             ):
-
                 best_day = day
                 best_route = candidate_route
                 best_score = score
 
-        # ====================================================
-        # Assign the mandatory POI to the best day.
-        # ====================================================
 
         if (
             best_day is not None
             and best_route is not None
         ):
-
             itinerary.daily_routes[
                 best_day
             ] = best_route
 
         else:
-
-            # IMPORTANT:
-            #
-            # Do NOT silently remove the mandatory POI.
-            #
-            # We tried every available day and no feasible
-            # position was found.
             unscheduled_mandatory.append(
                 mandatory_poi.id
             )
 
-    # ========================================================
-    # STEP 4
-    # FILL REMAINING CAPACITY WITH OPTIONAL POIs
-    # ========================================================
 
-    # Cluster-first: one compact group of places per day (capacitated
-    # k-medoids on travel time). Days that already hold a must-visit take the
-    # nearest group. Pass 1 fills each day from its group; pass 2 offers each
-    # leftover to the day whose stops are nearest; pass 3 to any day with room.
-    # Passes 2-3 need a stop within MAX_DETOUR_MINUTES (far stragglers are dropped).
-    # At most ceil(n/days)+1 stops per day.
     days = request.number_of_days
     day_cap = math.ceil(len(pois) / days) + 1 if days > 1 else None
     groups = cluster_by_day(optional_pois, days, travel_matrix, day_cap)
@@ -551,7 +408,6 @@ def build_initial_itinerary(
     )
 
     for step, day in enumerate(list(range(1, days + 1)) * 3):
-
         if not remaining_optional:
             break
 
@@ -609,9 +465,6 @@ def build_initial_itinerary(
 
         itinerary.daily_routes[day] = route
 
-        # ----------------------------------------------------
-        # Remove POIs that have already been scheduled.
-        # ----------------------------------------------------
 
         scheduled_ids = set(
             route.poi_ids()
@@ -623,10 +476,6 @@ def build_initial_itinerary(
             if poi.id not in scheduled_ids
         ]
 
-    # ========================================================
-    # STEP 5
-    # VALIDATE EACH DAY
-    # ========================================================
 
     all_violations: list[str] = []
 
@@ -634,7 +483,6 @@ def build_initial_itinerary(
         1,
         request.number_of_days + 1,
     ):
-
         day_request = TripRequest(
             destination=request.destination,
             start_date=(
@@ -672,7 +520,6 @@ def build_initial_itinerary(
         )
 
         if not feasible:
-
             all_violations.extend(
                 [
                     f"Day {day}: {message}"
@@ -680,23 +527,14 @@ def build_initial_itinerary(
                 ]
             )
 
-    # ========================================================
-    # STEP 6
-    # REPORT MANDATORY POIs THAT FIT NOWHERE
-    # ========================================================
 
     for poi_id in unscheduled_mandatory:
-
         all_violations.append(
             f"Mandatory POI '{poi_id}' "
             f"could not be scheduled on any "
             f"available trip day."
         )
 
-    # ========================================================
-    # STEP 7
-    # CALCULATE ITINERARY TOTALS
-    # ========================================================
 
     itinerary.total_cost = sum(
         route.total_cost

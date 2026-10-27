@@ -1,12 +1,3 @@
-"""
-Cluster-first day assignment for multi-day trips.
-
-Places are split into one group per day with capacitated k-medoids on
-the travel matrix (minutes, both directions averaged), so each day
-covers one compact area and no day gets far more places than the
-others. Deterministic: farthest-first seeding, ties broken by POI id.
-"""
-
 from __future__ import annotations
 
 import math
@@ -15,7 +6,6 @@ from typing import Optional, Sequence
 from ..models import POI
 from ..travel import TravelMatrix, haversine_distance
 
-# Refinement rounds of assign -> update medoids.
 MAX_ROUNDS = 8
 
 
@@ -54,8 +44,6 @@ def cluster_by_day(
     capacity = capacity or math.ceil(len(pois) / days) + 1
     dist = {(a.id, b.id): travel_minutes(matrix, a, b) for a in pois for b in pois}
 
-    # Multi-start: every place as the first seed (then farthest-first);
-    # keep the grouping with the lowest total travel to its medoids.
     best: tuple[float, list[list[POI]]] = (math.inf, [])
 
     for first in pois:
@@ -86,7 +74,6 @@ def _refine(pois: list[POI], medoids: list[POI], dist: dict, capacity: int) -> l
     groups: list[list[POI]] = []
 
     for _ in range(MAX_ROUNDS):
-        # Regret order: places that lose most by missing their nearest group go first.
         def regret(p: POI) -> tuple:
             d = sorted(dist[(p.id, m.id)] for m in medoids)
             return (-(d[1] - d[0]) if len(d) > 1 else 0.0, p.id)
@@ -109,19 +96,12 @@ def _refine(pois: list[POI], medoids: list[POI], dist: dict, capacity: int) -> l
     return groups
 
 
-# A leftover joins a day only if one of its stops is this close (minutes).
 MAX_DETOUR_MINUTES = 40
 
-# nearest_day() result for a place that is too far from every day.
 TOO_FAR = -1
 
 
 def nearest_day(poi: POI, routes: dict, matrix: TravelMatrix, max_minutes: Optional[float] = None) -> Optional[int]:
-    """
-    Day whose scheduled stops are closest to `poi`; None if every day is
-    empty, TOO_FAR if the closest stop is more than max_minutes away.
-    """
-
     options = [
         (min(travel_minutes(matrix, v.poi, poi) for v in route.visits), day)
         for day, route in routes.items()

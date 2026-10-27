@@ -1,7 +1,3 @@
-"""PostgreSQL/PostGIS sink (Supabase). Requires ``DATABASE_URL``.
-
-Apply ``fetch_engine/schema.sql`` once, then ``upsert_pois`` is idempotent.
-"""
 from __future__ import annotations
 
 import json
@@ -14,7 +10,7 @@ SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
 def _connect():
-    import psycopg  # imported lazily so JSON-only runs need no driver
+    import psycopg
 
     return psycopg.connect(config.require_env("DATABASE_URL"))
 

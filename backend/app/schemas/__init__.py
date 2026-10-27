@@ -19,9 +19,7 @@ class StartIn(BaseModel):
 class PlanRequest(BaseModel):
     preferences: UserPreferences
     region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
-    # Each day's origin; default START_LAT/START_LON (Munnar town centre).
     start: Optional[StartIn] = None
-    # Daily lunch break (LUNCH_START / LUNCH_MINUTES); false = no break.
     include_lunch: bool = True
 
 
@@ -35,12 +33,10 @@ class VisitOut(BaseModel):
     departure: str
     # departure - arrival
     stay_minutes: int
-    # from the previous stop (the day start point for the first visit)
     travel_minutes: int
     travel_km: float
     waiting_minutes: int
     entry_cost: float
-    # false: entry_cost is the 0 default, not a known price
     entry_cost_known: bool
     indoor: bool
     outdoor: bool
@@ -52,11 +48,9 @@ class VisitOut(BaseModel):
 
 
 class DayTotals(BaseModel):
-    # Sum of known entry costs only (visits with entry_cost_known=false count as 0).
     cost: float
     distance_km: float
     travel_minutes: int
-    # Visits whose entry cost is not known.
     unknown_cost_visits: int = 0
 
 
@@ -68,10 +62,8 @@ class LegOut(BaseModel):
 
 
 class RouteOut(BaseModel):
-    # GeoJSON LineString, [lon, lat] pairs
     geometry: dict
     legs: list[LegOut]
-    # osrm | cache | haversine | haversine_fallback | straight_line
     source: str
 
 
@@ -87,7 +79,6 @@ class DayOut(BaseModel):
     visits: list[VisitOut]
     totals: DayTotals
     route: Optional[RouteOut] = None
-    # Fixed breaks; no visit or travel overlaps them.
     breaks: list[BreakOut] = Field(default_factory=list)
 
 
@@ -98,7 +89,6 @@ class StartOut(BaseModel):
 
 
 class RoutingOut(BaseModel):
-    # osrm | cache | haversine | haversine_fallback
     source: str
     warning: Optional[str] = None
 
@@ -131,7 +121,6 @@ class PlanResponse(BaseModel):
     trace_id: str
     # live | canned | canned_fallback
     recommender_mode: str
-    # true when the live ranking came from RECOMMENDER_CACHE (validator still applied)
     cache_hit: bool
     candidates: int
     shortlisted: int

@@ -13,7 +13,6 @@ from backend.app.services.weather import (
     worst_condition,
 )
 
-# Shape of an Open-Meteo hourly response (recorded format, values made up).
 OPEN_METEO_SAMPLE = {
     "hourly": {
         "time": ["2026-11-03T09:00", "2026-11-03T13:00", "2026-11-03T15:00", "2026-11-03T18:00"],

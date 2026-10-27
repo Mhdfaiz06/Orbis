@@ -81,21 +81,18 @@ def recommend(
         return validated_result
 
     except RuntimeError as e:
-        # Gemini API request failed.
         raise HTTPException(
             status_code=502,
             detail=str(e)
         ) from e
 
     except ValueError as e:
-        # Invalid recommendation data or JSON.
         raise HTTPException(
             status_code=422,
             detail=str(e)
         ) from e
 
     except Exception as e:
-        # Unexpected server-side error.
         logger.exception("Unexpected error in /recommend")
         raise HTTPException(
             status_code=500,
@@ -134,7 +131,6 @@ def recommend_demo():
             user_data
         )
 
-        # Return only the fields required by the scheduler.
         scheduler_result = {
             "recommended_places": [
                 {

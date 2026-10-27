@@ -25,30 +25,13 @@ from ..travel import (
 )
 
 
-# ============================================================
-# ROUTE REBUILDING
-# ============================================================
+# route rebuilding
 
 def rebuild_route(
     visits: list[Visit],
     request: TripRequest,
     travel_matrix: TravelMatrix,
 ) -> Optional[Route]:
-    """
-    Rebuild a route from an ordered list of POIs.
-
-    Every visit is recalculated because changing the order can
-    change:
-
-        - travel time
-        - arrival time
-        - waiting time
-        - departure time
-        - opening-window feasibility
-
-    Returns None if the sequence cannot be scheduled.
-    """
-
     route = Route()
 
     current_time = datetime.combine(
@@ -59,23 +42,18 @@ def rebuild_route(
     previous_poi_id: Optional[str] = None
 
     for old_visit in visits:
-
         poi = old_visit.poi
 
-        # ----------------------------------------------------
-        # Travel from previous POI
-        # ----------------------------------------------------
+        # travel from previous poi
 
         travel_time = 0
         travel_distance = 0.0
 
         if previous_poi_id is None:
-            # First stop: travel from the start location when the matrix has it.
             travel_time, travel_distance = start_leg(request, poi.id, travel_matrix)
             current_time = after_lunch(current_time, travel_time, poi.visit_duration_minutes, request)
 
         else:
-
             travel_info = get_travel_info(
                 travel_matrix,
                 previous_poi_id,
@@ -91,9 +69,7 @@ def rebuild_route(
 
             current_time = after_lunch(current_time, travel_time, poi.visit_duration_minutes, request)
 
-        # ----------------------------------------------------
-        # Find feasible arrival time
-        # ----------------------------------------------------
+        # find feasible arrival time
 
         feasible, proposed_visit, reason = check_candidate(
             route,
@@ -102,27 +78,18 @@ def rebuild_route(
             travel_matrix,
         )
 
-        # The check_candidate function calculates from the
-        # current route's last visit. For rebuilding, we need
-        # to explicitly construct the timing here.
-        #
-        # Therefore opening-window handling is performed below.
 
         if not poi.is_open_on(current_time.date()):
             return None
 
         arrival_time = current_time
 
-        # ----------------------------------------------------
-        # Opening windows
-        # ----------------------------------------------------
+        # opening windows
 
         if poi.opening_windows:
-
             window_found = False
 
             for window in poi.opening_windows:
-
                 window_start = datetime.combine(
                     current_time.date(),
                     window.start,
@@ -134,7 +101,6 @@ def rebuild_route(
                 )
 
                 candidate_arrival = max(arrival_time, window_start)
-                # Waiting for the window may push the visit into lunch.
                 candidate_arrival = after_lunch(candidate_arrival, 0, poi.visit_duration_minutes, request)
                 candidate_departure = candidate_arrival + timedelta(
                     minutes=poi.visit_duration_minutes
@@ -156,7 +122,6 @@ def rebuild_route(
                 )
             )
 
-        # Make sure the visit finishes before daily end.
         daily_end = datetime.combine(
             current_time.date(),
             request.daily_end_time,
@@ -165,9 +130,7 @@ def rebuild_route(
         if departure_time > daily_end:
             return None
 
-        # ----------------------------------------------------
-        # Create visit
-        # ----------------------------------------------------
+        # create visit
 
         waiting_time = max(
             0,
@@ -194,24 +157,16 @@ def rebuild_route(
         current_time = departure_time
         previous_poi_id = poi.id
 
-    # --------------------------------------------------------
-    # Update route totals
-    # --------------------------------------------------------
+    # update route totals
 
     update_route_totals(route)
 
     return route
 
 
-# ============================================================
-# ROUTE TOTALS
-# ============================================================
+# route totals
 
 def update_route_totals(route: Route) -> None:
-    """
-    Recalculate cached route totals.
-    """
-
     route.total_cost = sum(
         visit.poi.entry_cost
         for visit in route.visits
@@ -233,29 +188,11 @@ def update_route_totals(route: Route) -> None:
     )
 
 
-# ============================================================
-# INSERTION POSITIONS
-# ============================================================
+# insertion positions
 
 def generate_insertion_positions(
     route: Route,
 ) -> list[int]:
-    """
-    Generate every possible position where a new POI can
-    be inserted.
-
-    Example:
-
-        A → B → C
-
-    Positions:
-
-        0: X → A → B → C
-        1: A → X → B → C
-        2: A → B → X → C
-        3: A → B → C → X
-    """
-
     return list(
         range(
             len(route.visits) + 1
@@ -263,9 +200,7 @@ def generate_insertion_positions(
     )
 
 
-# ============================================================
-# TRY INSERTION
-# ============================================================
+# try insertion
 
 def try_insertion(
     route: Route,
@@ -276,34 +211,13 @@ def try_insertion(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> tuple[Optional[Route], float]:
-    """
-    Try inserting a POI at a specific position.
-
-    Returns:
-
-        (new_route, insertion_score)
-
-    or:
-
-        (None, -inf)
-
-    when the insertion is infeasible.
-    """
-
     if route.contains(candidate.id):
         return None, float("-inf")
 
-    # --------------------------------------------------------
-    # Copy existing visits
-    # --------------------------------------------------------
+    # copy existing visits
 
     new_visits = list(route.visits)
 
-    # --------------------------------------------------------
-    # Create a temporary visit object.
-    #
-    # Timing will be recalculated by rebuild_route().
-    # --------------------------------------------------------
 
     temporary_visit = Visit(
         poi=candidate,
@@ -323,9 +237,7 @@ def try_insertion(
         temporary_visit,
     )
 
-    # --------------------------------------------------------
-    # Rebuild entire route
-    # --------------------------------------------------------
+    # rebuild entire route
 
     rebuilt_route = rebuild_route(
         new_visits,
@@ -336,9 +248,7 @@ def try_insertion(
     if rebuilt_route is None:
         return None, float("-inf")
 
-    # --------------------------------------------------------
-    # Budget check
-    # --------------------------------------------------------
+    # budget check
 
     if (
         request.budget is not None
@@ -346,11 +256,6 @@ def try_insertion(
     ):
         return None, float("-inf")
 
-    # --------------------------------------------------------
-    # Check mandatory constraints and candidate constraints.
-    #
-    # The complete rebuilt route is now the source of truth.
-    # --------------------------------------------------------
 
     candidate_valid, _, violations = check_candidate(
         route,
@@ -362,9 +267,7 @@ def try_insertion(
     if not candidate_valid:
         return None, float("-inf")
 
-    # --------------------------------------------------------
-    # Calculate improvement
-    # --------------------------------------------------------
+    # calculate improvement
 
     score_delta = calculate_insertion_score(
         route_before=route,
@@ -382,9 +285,7 @@ def try_insertion(
     return rebuilt_route, score_delta
 
 
-# ============================================================
-# FIND BEST INSERTION
-# ============================================================
+# find best insertion
 
 def find_best_insertion(
     route: Route,
@@ -394,22 +295,11 @@ def find_best_insertion(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> tuple[Optional[Route], float, Optional[int]]:
-    """
-    Test every possible insertion position.
-
-    Returns:
-
-        best_route
-        best_score_delta
-        best_position
-    """
-
     best_route: Optional[Route] = None
     best_score = float("-inf")
     best_position: Optional[int] = None
 
     for position in generate_insertion_positions(route):
-
         candidate_route, score = try_insertion(
             route=route,
             candidate=candidate,
@@ -424,7 +314,6 @@ def find_best_insertion(
             continue
 
         if score > best_score:
-
             best_route = candidate_route
             best_score = score
             best_position = position
@@ -436,9 +325,7 @@ def find_best_insertion(
     )
 
 
-# ============================================================
-# INSERT BEST CANDIDATE
-# ============================================================
+# insert best candidate
 
 def insert_best_candidate(
     route: Route,
@@ -448,20 +335,12 @@ def insert_best_candidate(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> tuple[Route, Optional[POI], float, Optional[int]]:
-    """
-    Find the best POI and the best position for inserting it
-    into the current route.
-
-    This is the main Phase 1 greedy insertion operation.
-    """
-
     best_route: Optional[Route] = None
     best_poi: Optional[POI] = None
     best_score = float("-inf")
     best_position: Optional[int] = None
 
     for candidate in candidates:
-
         candidate_route, score, position = find_best_insertion(
             route=route,
             candidate=candidate,
@@ -475,7 +354,6 @@ def insert_best_candidate(
             continue
 
         if score > best_score:
-
             best_route = candidate_route
             best_poi = candidate
             best_score = score

@@ -19,7 +19,6 @@ def test_canned_output_passes_validator_and_is_deterministic(poi_rows):
     assert first == second
     ids = [r.poi_id for r in first.recommended_places]
     assert set(ids) <= {p["poi_id"] for p in poi_rows}
-    # Must-visit is present and flagged.
     hill = next(r for r in first.recommended_places if r.name == "Fixture Hill Viewpoint")
     assert hill.mandatory and hill.score_breakdown.must_visit == 2
 
@@ -28,7 +27,6 @@ def test_canned_skips_irrelevant_places(poi_rows):
     result = canned_recommendations(make_preferences(must_visit=[]), poi_rows)
     names = {r["name"] for r in result["recommended_places"]}
 
-    # Shopping / leisure / religious match none of nature, tea, photography or the preferred categories.
     assert "Fixture Spice Market" not in names
     assert "Fixture Expensive Resort Park" not in names
 

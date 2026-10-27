@@ -40,7 +40,6 @@ def test_plan_reports_shortlist_and_grounded_rain_reserve(client):
     assert shortlist["input"] == {"candidates": len(FIXTURE_POIS)}
     assert shortlist["output"]["output"] == body["shortlisted"]
 
-    # Grounding: every recommended and scheduled place is in the data, unchanged.
     for rec in body["recommended"]:
         assert FIXTURE_POIS[rec["poi_id"]]["name"] == rec["name"]
 
@@ -53,7 +52,6 @@ def test_plan_reports_shortlist_and_grounded_rain_reserve(client):
 
 
 def test_rain_replan_can_use_a_reserve_place_the_recommender_skipped(client):
-    # Outdoor-only interests: canned ranking does not recommend the museums.
     body = plan(
         client,
         number_of_days=1,
@@ -70,7 +68,6 @@ def test_rain_replan_can_use_a_reserve_place_the_recommender_skipped(client):
         json={"itinerary_id": body["itinerary"]["itinerary_id"], "start": "09:00", "end": "18:00"},
     ).json()
 
-    # Every recommended place is outdoor, so all replacements come from the reserve.
     added = [c["poi_id"] for c in result["changes"] if c["action"] == "added"]
     assert added and set(added) <= set(reserve_only)
     assert all(FIXTURE_POIS[i]["indoor"] for i in added)
@@ -133,7 +130,6 @@ def test_repository_keeps_subcategory_for_the_adapter(tmp_path, poi_rows):
     [poi] = to_scheduler_pois([recommendation(loaded)], [loaded])
 
     assert loaded["subcategory"] == "temple"
-    # Without the kept subcategory the name guess would say church.
     assert poi.poi_type is POIType.TEMPLE
 
 
@@ -158,7 +154,6 @@ def test_plan_reports_cache_hit_with_recommender_cache(client, monkeypatch):
     with _live_app(monkeypatch, [reply], None) as live_client:
         prefs = make_preferences(must_visit=[])
         first = live_client.post("/api/plan", json={"preferences": prefs}).json()
-        # A second Gemini call would fail: the fake has only one reply queued.
         second = live_client.post("/api/plan", json={"preferences": prefs}).json()
 
     clear_cache()

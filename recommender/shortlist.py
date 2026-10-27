@@ -1,30 +1,3 @@
-"""
-Deterministic candidate shortlist (runs before the LLM).
-
-Cuts the full region list (194 places for Munnar) down to about 40-60
-candidates so the prompt stays small and the LLM ranks only plausible
-places. Nothing here invents data: every signal comes from the POI
-rows (contract fields plus the optional keys opening_windows,
-closed_weekdays, override_source, subcategory, wikidata_id).
-
-Steps, in order:
-1. hard filters: open on at least one trip day for long enough,
-   entry cost fits the per-day budget, within SHORTLIST_MAX_DISTANCE_KM
-   of the trip centre;
-2. one place per name (keeps the best of "Photo Point" x3 or
-   "Anamudi" / "Anamudi Peak");
-3. score = interest/category match + weather + popularity - distance;
-4. take must-visits, then the best places matching the user under
-   per-category caps (a higher cap for categories the user asked for, a
-   low cap for worship sites unless the user asked for them; worship
-   sites alternate church / temple / mosque); only if fewer than
-   SHORTLIST_MIN match, add at most SHORTLIST_TOPUP_MAX popular places;
-5. always add a small reserve of indoor places so a rain replan has
-   replacements (KNOWN_ISSUES #20).
-
-Same input -> same output (ties broken by poi_id).
-"""
-
 from __future__ import annotations
 
 import math
@@ -61,43 +34,28 @@ def _env_float(name: str, default: float) -> float:
         raise ValueError(f"{name} must be a number, got '{raw}'.") from e
 
 
-# Size of the shortlist sent to the LLM.
 SHORTLIST_MAX = _env_int("SHORTLIST_MAX", 50)
 SHORTLIST_MIN = _env_int("SHORTLIST_MIN", 40)
 
-# At most this many places of one category; categories the user asked
-# for (preferred_categories, or worship via religious/heritage interests)
-# get the higher cap; worship sites get the low cap otherwise.
 SHORTLIST_CATEGORY_CAP = _env_int("SHORTLIST_CATEGORY_CAP", 12)
 SHORTLIST_REQUESTED_CATEGORY_CAP = _env_int("SHORTLIST_REQUESTED_CATEGORY_CAP", 25)
 SHORTLIST_WORSHIP_CAP = _env_int("SHORTLIST_WORSHIP_CAP", 3)
 
-# Places that match nothing the user asked for, added only when fewer
-# than SHORTLIST_MIN places match (popular ones first).
 SHORTLIST_TOPUP_MAX = _env_int("SHORTLIST_TOPUP_MAX", 5)
 
-# Indoor places always kept for rain replans.
 SHORTLIST_INDOOR_RESERVE = _env_int("SHORTLIST_INDOOR_RESERVE", 4)
 
-# Places further than this from the trip centre are dropped; closer ones
-# lose one point per SHORTLIST_DISTANCE_DECAY_KM.
 SHORTLIST_MAX_DISTANCE_KM = _env_float("SHORTLIST_MAX_DISTANCE_KM", 40.0)
 SHORTLIST_DISTANCE_DECAY_KM = _env_float("SHORTLIST_DISTANCE_DECAY_KM", 15.0)
 
-# Two places count as the same when one normalised name starts with the
-# other (e.g. "anamudi" / "anamudi peak") and they are this close.
 SHORTLIST_SAME_NAME_RADIUS_KM = _env_float("SHORTLIST_SAME_NAME_RADIUS_KM", 3.0)
 
-# Default opening window when a place has no override (same as the backend adapter).
 DEFAULT_OPENING = ("09:00", "18:00")
 
-# Trip centres (town centre coordinates). Unknown destinations use the
-# median of the candidate coordinates.
 REGION_CENTRES = {
     "munnar": (10.0889, 77.0595),
 }
 
-# Interest words that mean the user wants worship / heritage places.
 RELIGIOUS_INTERESTS = {
     "religious", "spiritual", "heritage", "culture", "temple", "church",
     "mosque", "pilgrimage", "worship",
@@ -106,7 +64,6 @@ RELIGIOUS_CATEGORIES = {"religious", "historical"}
 
 WORSHIP_CATEGORY = "religious"
 
-# Indoor reserve preference: museums first, then markets, then the rest.
 _RESERVE_CATEGORY_ORDER = {"museum": 0, "shopping": 1}
 
 
@@ -220,7 +177,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
     preferred = set(user_preferences.get("preferred_categories", []))
     days = max(1, user_preferences["number_of_days"])
     day_budget = user_preferences["budget"] / days
-    # entry_cost is per person.
     group = max(1, user_preferences.get("group_size", 1))
     centre = trip_centre(user_preferences, pois)
     requested = set(preferred)
@@ -264,7 +220,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
 
     scored.sort(key=lambda item: (-item[0], item[1]))
 
-    # One place per name: keep the best-scoring one (must-visits win).
     kept: list[tuple[float, str, dict, int, int]] = []
 
     for item in scored:
@@ -298,8 +253,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
     for poi in must:
         per_category[poi["category"]] = per_category.get(poi["category"], 0) + 1
 
-    # Places matching the user first, best score first; worship sites
-    # alternate between sub-types so one religion does not fill the cap.
     matching = _alternate_worship([item[2] for item in kept if item[3] > 0])
 
     for poi in matching:
@@ -308,7 +261,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
     matched = len(selected)
     topup = 0
 
-    # Only when too few places match: a few popular places so the LLM has a choice.
     if matched < SHORTLIST_MIN:
         chosen = {p["poi_id"] for p in selected}
 
@@ -319,7 +271,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
             if relevance == 0 and pop > 0 and poi["poi_id"] not in chosen and take(poi):
                 topup += 1
 
-    # Indoor reserve for rain replans (outside the caps and the size limit).
     chosen = {p["poi_id"] for p in selected}
     indoor = sorted(
         (item for item in kept if item[2]["indoor"]),
@@ -353,12 +304,6 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
 
 
 def _alternate_worship(pois: list[dict]) -> list[dict]:
-    """
-    Keep the order of non-worship places; refill the worship positions
-    round-robin by subcategory (church / temple / mosque / unknown), each
-    sub-type in its own score order.
-    """
-
     queues: dict[str, list[dict]] = {}
 
     for poi in pois:

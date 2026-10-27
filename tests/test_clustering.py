@@ -21,7 +21,6 @@ def poi(poi_id, lat, lon, minutes=45, score=7.0):
     )
 
 
-# Three towns ~25-30 km apart, 6 places each (about 1 km spread inside a town).
 TOWNS = {"n": (10.25, 77.06), "e": (10.09, 77.30), "s": (9.90, 77.06)}
 PLACES = [poi(f"{t}{i}", lat + i * 0.004, lon + (i % 2) * 0.004) for t, (lat, lon) in TOWNS.items() for i in range(6)]
 
@@ -31,7 +30,6 @@ def test_clusters_follow_geography_and_capacity():
     groups = cluster_by_day(PLACES, 3, matrix)
 
     assert sorted(len(g) for g in groups) == [6, 6, 6]
-    # Each group is exactly one town.
     assert sorted({p.id[0] for p in g}.pop() for g in groups if len({p.id[0] for p in g}) == 1) == ["e", "n", "s"]
 
 

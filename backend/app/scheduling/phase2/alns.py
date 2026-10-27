@@ -1,45 +1,4 @@
 from __future__ import annotations
-
-"""
-PHASE 2 — ADAPTIVE LARGE NEIGHBORHOOD SEARCH
-
-ALNS workflow
-
-    current solution
-          ↓
-       destroy
-          ↓
-        repair
-          ↓
-   hard-feasibility check
-          ↓
-     objective score
-          ↓
-   acceptance decision
-          ↓
- adaptive operator update
-          ↓
-    best-solution update
-
-
-Design goals
-------------
-
-1. Never intentionally accept an infeasible candidate.
-2. Never remove locked/completed visits through ALNS.
-3. Mandatory POIs receive repair priority.
-4. Optional POIs are optimized using the complete objective.
-5. LLM/user preference contributes to the objective only.
-6. Destroy/repair operator weights adapt from search performance.
-7. Simulated annealing provides controlled exploration.
-8. Best feasible solution is always retained.
-9. Equal-score solutions may diversify the search.
-10. Live replanning can use a short time limit.
-11. Multi-day routes can be processed independently.
-12. Defensive compatibility is provided for different validation
-    return formats.
-"""
-
 from dataclasses import dataclass, field
 from math import exp
 from random import Random
@@ -74,9 +33,7 @@ from .repair import (
 )
 
 
-# ============================================================
-# DEFAULT OPERATOR WEIGHTS
-# ============================================================
+# default operator weights
 
 DEFAULT_DESTROY_WEIGHTS: dict[str, float] = {
     "random": 0.20,
@@ -91,27 +48,17 @@ DEFAULT_REPAIR_WEIGHTS: dict[str, float] = {
 }
 
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
+# configuration
 
 @dataclass
 class ALNSConfig:
-    """
-    Configuration for ALNS.
-    """
-
-    # --------------------------------------------------------
-    # Search budget
-    # --------------------------------------------------------
+    # search budget
 
     max_iterations: int = 100
 
     time_limit_seconds: Optional[float] = None
 
-    # --------------------------------------------------------
-    # Simulated annealing
-    # --------------------------------------------------------
+    # simulated annealing
 
     initial_temperature: float = 1.0
 
@@ -121,23 +68,17 @@ class ALNSConfig:
 
     allow_worse_acceptance: bool = True
 
-    # --------------------------------------------------------
-    # Destroy
-    # --------------------------------------------------------
+    # destroy
 
     destroy_count: int = 2
 
-    # --------------------------------------------------------
-    # Adaptive learning
-    # --------------------------------------------------------
+    # adaptive learning
 
     reaction_factor: float = 0.20
 
     minimum_operator_weight: float = 0.01
 
-    # --------------------------------------------------------
-    # Operator rewards
-    # --------------------------------------------------------
+    # operator rewards
 
     reward_best: float = 5.0
 
@@ -147,41 +88,27 @@ class ALNSConfig:
 
     reward_rejected: float = 0.0
 
-    # --------------------------------------------------------
-    # Randomness
-    # --------------------------------------------------------
+    # randomness
 
     random_seed: Optional[int] = None
 
-    # --------------------------------------------------------
-    # Adaptation
-    # --------------------------------------------------------
+    # adaptation
 
     adaptive_weights: bool = True
 
-    # --------------------------------------------------------
-    # Diversification
-    # --------------------------------------------------------
+    # diversification
 
     equal_score_acceptance_probability: float = 0.15
 
-    # --------------------------------------------------------
-    # Robustness
-    # --------------------------------------------------------
+    # robustness
 
     allow_initial_infeasible: bool = True
 
 
-# ============================================================
-# RESULT
-# ============================================================
+# result
 
 @dataclass
 class ALNSResult:
-    """
-    Result returned by ALNS.
-    """
-
     best_route: Route
 
     best_score: float
@@ -204,7 +131,6 @@ class ALNSResult:
 
     violations: list[str] = field(default_factory=list)
 
-    # Additional information useful for debugging/live replanning.
     final_temperature: float = 0.0
 
     current_score: float = 0.0
@@ -219,38 +145,19 @@ class ALNSResult:
         default_factory=list
     )
 
-    # --------------------------------------------------------
-    # Convenience compatibility
-    # --------------------------------------------------------
+    # convenience compatibility
 
     def __iter__(self):
-        """
-        Compatibility iterator.
-
-        Allows:
-
-            route, score, destroy_weights, repair_weights = result
-
-        while normal callers can continue using:
-
-            result.best_route
-            result.best_score
-            ...
-        """
-
         yield self.best_route
         yield self.best_score
         yield self.destroy_weights
         yield self.repair_weights
 
 
-# ============================================================
-# OPERATOR STATISTICS
-# ============================================================
+# operator statistics
 
 @dataclass
 class OperatorStats:
-
     uses: int = 0
 
     reward_total: float = 0.0
@@ -264,25 +171,15 @@ class OperatorStats:
     best_hits: int = 0
 
     def average_reward(self) -> float:
-
         if self.uses <= 0:
             return 0.0
 
         return self.reward_total / self.uses
 
 
-# ============================================================
-# ROUTE COPY
-# ============================================================
+# route copy
 
 def _copy_route(route: Route) -> Route:
-    """
-    Copy Route without cloning Visit objects.
-
-    Visit objects are deliberately preserved because locked,
-    completed and other state flags belong to those objects.
-    """
-
     return Route(
         visits=list(route.visits),
 
@@ -324,9 +221,7 @@ def _copy_route(route: Route) -> Route:
     )
 
 
-# ============================================================
-# OBJECTIVE
-# ============================================================
+# objective
 
 def _calculate_score(
     route: Route,
@@ -334,7 +229,6 @@ def _calculate_score(
     config: Optional[ScoringConfig],
     previous_route: Optional[Route] = None,
 ) -> float:
-
     score = calculate_route_score(
         route=route,
         weights=weights,
@@ -347,35 +241,14 @@ def _calculate_score(
     return float(score)
 
 
-# ============================================================
-# VALIDATION NORMALIZATION
-# ============================================================
+# validation normalization
 
 def _normalize_validation_result(
     result: Any,
 ) -> tuple[bool, list[str]]:
-    """
-    Normalize different possible validate_route return formats.
-
-    Supported examples:
-
-        (True, [])
-        (False, ["..."])
-        object(feasible=True, violations=[])
-        ["violation"]
-        True
-        False
-
-    Defensive handling is intentionally included because the
-    scheduling layers may evolve independently.
-    """
-
-    # --------------------------------------------------------
-    # Boolean
-    # --------------------------------------------------------
+    # boolean
 
     if isinstance(result, bool):
-
         if result:
             return True, []
 
@@ -384,33 +257,22 @@ def _normalize_validation_result(
             ["Route failed hard-constraint validation."],
         )
 
-    # --------------------------------------------------------
-    # List
-    # --------------------------------------------------------
+    # list
 
     if isinstance(result, list):
-
         return (
             len(result) == 0,
             list(result),
         )
 
-    # --------------------------------------------------------
-    # Tuple
-    # --------------------------------------------------------
+    # tuple
 
     if isinstance(result, tuple):
-
         if len(result) == 0:
-
             return True, []
 
-        # Standard form:
-        #
-        # (feasible, violations)
 
         if len(result) == 2:
-
             feasible = bool(result[0])
 
             violations = result[1]
@@ -429,16 +291,8 @@ def _normalize_validation_result(
 
             return feasible, violations
 
-        # ----------------------------------------------------
-        # Compatibility:
-        #
-        # Some versions may return:
-        #
-        # (feasible, violations, metadata)
-        # ----------------------------------------------------
 
         if len(result) == 3:
-
             feasible = bool(result[0])
 
             violations = result[1]
@@ -457,14 +311,8 @@ def _normalize_validation_result(
 
             return feasible, violations
 
-        # ----------------------------------------------------
-        # Compatibility:
-        #
-        # (feasible, violations, ..., ...)
-        # ----------------------------------------------------
 
         if len(result) >= 4:
-
             feasible = bool(result[0])
 
             violations = result[1]
@@ -483,12 +331,9 @@ def _normalize_validation_result(
 
             return feasible, violations
 
-    # --------------------------------------------------------
-    # Object result
-    # --------------------------------------------------------
+    # object result
 
     if hasattr(result, "feasible"):
-
         feasible = bool(
             getattr(
                 result,
@@ -517,22 +362,17 @@ def _normalize_validation_result(
 
         return feasible, violations
 
-    # --------------------------------------------------------
-    # Defensive default
-    # --------------------------------------------------------
+    # defensive default
 
     return True, []
 
 
-# ============================================================
-# HARD VALIDATION
-# ============================================================
+# hard validation
 
 def _validate(
     route: Route,
     request: TripRequest,
 ) -> tuple[bool, list[str]]:
-
     result = validate_route(
         route=route,
         request=request,
@@ -543,18 +383,14 @@ def _validate(
     )
 
 
-# ============================================================
-# WEIGHT NORMALIZATION
-# ============================================================
+# weight normalization
 
 def _normalise_weights(
     weights: dict[str, float],
 ) -> dict[str, float]:
-
     cleaned: dict[str, float] = {}
 
     for key, value in weights.items():
-
         try:
             numeric = float(value)
 
@@ -574,7 +410,6 @@ def _normalise_weights(
     )
 
     if total <= 0:
-
         if not cleaned:
             return {}
 
@@ -593,15 +428,12 @@ def _normalise_weights(
     }
 
 
-# ============================================================
-# OPERATOR SELECTION
-# ============================================================
+# operator selection
 
 def _choose_operator(
     weights: dict[str, float],
     rng: Random,
 ) -> str:
-
     if not weights:
         raise ValueError(
             "No ALNS operators are configured."
@@ -627,9 +459,7 @@ def _choose_operator(
     )[0]
 
 
-# ============================================================
-# WEIGHT UPDATE
-# ============================================================
+# weight update
 
 def _update_operator_weight(
     weights: dict[str, float],
@@ -638,7 +468,6 @@ def _update_operator_weight(
     reaction_factor: float,
     minimum_weight: float,
 ) -> None:
-
     reaction_factor = min(
         max(
             float(reaction_factor),
@@ -671,9 +500,7 @@ def _update_operator_weight(
     )
 
 
-# ============================================================
-# ACCEPTANCE
-# ============================================================
+# acceptance
 
 def _accept_candidate(
     candidate_score: float,
@@ -683,20 +510,14 @@ def _accept_candidate(
     allow_worse: bool,
     equal_probability: float = 0.15,
 ) -> bool:
-
-    # --------------------------------------------------------
-    # Better
-    # --------------------------------------------------------
+    # better
 
     if candidate_score > current_score:
         return True
 
-    # --------------------------------------------------------
-    # Equal
-    # --------------------------------------------------------
+    # equal
 
     if candidate_score == current_score:
-
         return (
             rng.random()
             < max(
@@ -708,9 +529,7 @@ def _accept_candidate(
             )
         )
 
-    # --------------------------------------------------------
-    # Worse
-    # --------------------------------------------------------
+    # worse
 
     if not allow_worse:
         return False
@@ -724,13 +543,11 @@ def _accept_candidate(
     )
 
     try:
-
         probability = exp(
             delta / temperature
         )
 
     except OverflowError:
-
         probability = 0.0
 
     probability = min(
@@ -747,23 +564,18 @@ def _accept_candidate(
     )
 
 
-# ============================================================
-# ROUTE SIGNATURE
-# ============================================================
+# route signature
 
 def _route_signature(
     route: Route,
 ) -> tuple[str, ...]:
-
     return tuple(
         visit.poi.id
         for visit in route.visits
     )
 
 
-# ============================================================
-# BETTER OR DIVERSIFIED BEST
-# ============================================================
+# better or diversified best
 
 def _should_replace_best(
     candidate: Route,
@@ -773,17 +585,12 @@ def _should_replace_best(
     rng: Random,
     equal_probability: float,
 ) -> bool:
-
     if candidate_score > best_score:
         return True
 
     if candidate_score < best_score:
         return False
 
-    # Same objective value.
-    #
-    # If the route is structurally different, occasionally keep
-    # it as the best representative to preserve diversification.
 
     if (
         _route_signature(candidate)
@@ -792,11 +599,6 @@ def _should_replace_best(
     ):
         return False
 
-    # Equal-score alternatives are valuable in itinerary search:
-    # they represent different orderings/neighborhoods even when
-    # the scalar objective is identical. Use the configured value
-    # as the minimum, with a stronger probability for structural
-    # diversification. This affects only equal-score best updates.
     effective_probability = max(
         float(equal_probability),
         0.75,
@@ -812,15 +614,12 @@ def _should_replace_best(
     )
 
 
-# ============================================================
-# MANDATORY IDS
-# ============================================================
+# mandatory ids
 
 def _mandatory_ids(
     candidates: Sequence[POI],
     request: TripRequest,
 ) -> set[str]:
-
     ids: set[str] = set()
 
     must_visit = getattr(
@@ -830,9 +629,7 @@ def _mandatory_ids(
     )
 
     if must_visit:
-
         for value in must_visit:
-
             if isinstance(
                 value,
                 str,
@@ -848,7 +645,6 @@ def _mandatory_ids(
                 )
 
     for poi in candidates:
-
         if getattr(
             poi,
             "is_mandatory",
@@ -861,16 +657,13 @@ def _mandatory_ids(
     return ids
 
 
-# ============================================================
-# INITIAL MANDATORY CHECK
-# ============================================================
+# initial mandatory check
 
 def _missing_mandatory_ids(
     route: Route,
     candidates: Sequence[POI],
     request: TripRequest,
 ) -> set[str]:
-
     scheduled = {
         visit.poi.id
         for visit in route.visits
@@ -884,9 +677,7 @@ def _missing_mandatory_ids(
     return mandatory - scheduled
 
 
-# ============================================================
-# MAIN ALNS
-# ============================================================
+# main alns
 
 def run_alns(
     route: Route,
@@ -900,28 +691,16 @@ def run_alns(
     config: Optional[ALNSConfig] = None,
     previous_route: Optional[Route] = None,
 ) -> ALNSResult:
-    """
-    Execute ALNS.
-
-    The algorithm is intentionally defensive because Phase 2
-    receives solutions produced by Phase 1 and may also be called
-    during live replanning.
-    """
-
     if config is None:
         config = ALNSConfig()
 
-    # --------------------------------------------------------
-    # Random generator
-    # --------------------------------------------------------
+    # random generator
 
     rng = Random(
         config.random_seed
     )
 
-    # --------------------------------------------------------
-    # Normalize iteration limit
-    # --------------------------------------------------------
+    # normalize iteration limit
 
     max_iterations = max(
         0,
@@ -930,9 +709,7 @@ def run_alns(
         ),
     )
 
-    # --------------------------------------------------------
-    # Initial route
-    # --------------------------------------------------------
+    # initial route
 
     current = _copy_route(
         route
@@ -950,33 +727,18 @@ def run_alns(
         request,
     )
 
-    # --------------------------------------------------------
-    # IMPORTANT
-    #
-    # We do NOT immediately crash on an infeasible initial route.
-    #
-    # This allows ALNS repair to recover missing mandatory POIs
-    # or a partially feasible route.
-    # --------------------------------------------------------
 
     if (
         not initial_feasible
         and not config.allow_initial_infeasible
     ):
-
         raise ValueError(
             "ALNS requires a feasible initial route. "
             f"Violations: {initial_violations}"
         )
 
-    # --------------------------------------------------------
-    # Best solution
-    #
-    # Only a feasible route can become the official best.
-    # --------------------------------------------------------
 
     if initial_feasible:
-
         best = _copy_route(
             current
         )
@@ -986,7 +748,6 @@ def run_alns(
         best_iteration = 0
 
     else:
-
         best = None
 
         best_score = float(
@@ -995,9 +756,7 @@ def run_alns(
 
         best_iteration = 0
 
-    # --------------------------------------------------------
-    # Operator weights
-    # --------------------------------------------------------
+    # operator weights
 
     destroy_weights = dict(
         DEFAULT_DESTROY_WEIGHTS
@@ -1007,9 +766,7 @@ def run_alns(
         DEFAULT_REPAIR_WEIGHTS
     )
 
-    # --------------------------------------------------------
-    # Statistics
-    # --------------------------------------------------------
+    # statistics
 
     destroy_stats = {
         name: OperatorStats()
@@ -1021,9 +778,7 @@ def run_alns(
         for name in repair_weights
     }
 
-    # --------------------------------------------------------
-    # Search state
-    # --------------------------------------------------------
+    # search state
 
     temperature = max(
         float(
@@ -1059,48 +814,37 @@ def run_alns(
 
     actual_iterations = 0
 
-    # ========================================================
-    # SEARCH LOOP
-    # ========================================================
+    # search loop
 
     for iteration in range(
         1,
         max_iterations + 1,
     ):
-
         actual_iterations = iteration
 
-        # ----------------------------------------------------
-        # Time limit
-        # ----------------------------------------------------
+        # time limit
 
         if (
             config.time_limit_seconds
             is not None
         ):
-
             if (
                 monotonic()
                 - start_time
                 >=
                 config.time_limit_seconds
             ):
-
                 timed_out = True
                 break
 
-        # ----------------------------------------------------
-        # Select destroy operator
-        # ----------------------------------------------------
+        # select destroy operator
 
         destroy_operator = _choose_operator(
             destroy_weights,
             rng,
         )
 
-        # ----------------------------------------------------
-        # Select repair operator
-        # ----------------------------------------------------
+        # select repair operator
 
         repair_operator = _choose_operator(
             repair_weights,
@@ -1123,12 +867,9 @@ def run_alns(
             repair_operator
         ].uses += 1
 
-        # ----------------------------------------------------
-        # DESTROY
-        # ----------------------------------------------------
+        # destroy
 
         try:
-
             destroy_result = apply_destroy(
                 operator=destroy_operator,
                 route=current,
@@ -1139,9 +880,6 @@ def run_alns(
             )
 
         except Exception:
-            # A failed operator must not destroy the entire
-            # ALNS run.
-
             destroy_stats[
                 destroy_operator
             ].rejected += 1
@@ -1170,17 +908,9 @@ def run_alns(
             destroy_result.route
         )
 
-        # ----------------------------------------------------
-        # REPAIR
-        # ----------------------------------------------------
+        # repair
 
         try:
-
-            # Shuffle the candidate evaluation order for each ALNS
-            # iteration. This does not change feasibility or the
-            # objective, but it breaks deterministic tie ordering
-            # and gives different random seeds genuinely different
-            # neighborhoods. The same seed remains reproducible.
             repair_candidates = list(candidates)
             rng.shuffle(repair_candidates)
 
@@ -1196,7 +926,6 @@ def run_alns(
             )
 
         except Exception:
-
             repair_stats[
                 repair_operator
             ].rejected += 1
@@ -1212,7 +941,6 @@ def run_alns(
             )
 
             if config.adaptive_weights:
-
                 _update_operator_weight(
                     destroy_weights,
                     destroy_operator,
@@ -1247,12 +975,9 @@ def run_alns(
             repair_result.route
         )
 
-        # ----------------------------------------------------
-        # Repair-level feasibility
-        # ----------------------------------------------------
+        # repair-level feasibility
 
         if not repair_result.feasible:
-
             reward = (
                 config.reward_rejected
             )
@@ -1276,7 +1001,6 @@ def run_alns(
             rejected_iterations += 1
 
             if config.adaptive_weights:
-
                 _update_operator_weight(
                     destroy_weights,
                     destroy_operator,
@@ -1307,9 +1031,7 @@ def run_alns(
 
             continue
 
-        # ----------------------------------------------------
-        # Authoritative feasibility check
-        # ----------------------------------------------------
+        # authoritative feasibility check
 
         candidate_feasible, candidate_violations = _validate(
             candidate,
@@ -1317,7 +1039,6 @@ def run_alns(
         )
 
         if not candidate_feasible:
-
             rejected_iterations += 1
 
             destroy_stats[
@@ -1341,7 +1062,6 @@ def run_alns(
             ].reward_total += reward
 
             if config.adaptive_weights:
-
                 _update_operator_weight(
                     destroy_weights,
                     destroy_operator,
@@ -1372,22 +1092,10 @@ def run_alns(
 
             continue
 
-        # ----------------------------------------------------
-        # OBJECTIVE
-        # ----------------------------------------------------
+        # objective
 
-        # ----------------------------------------------------
-        # OBJECTIVE
-        #
-        # Some lower-level scheduling components may encounter a
-        # malformed/partial candidate while a route is being
-        # rebuilt (for example during a constrained insertion).
-        # ALNS must reject that candidate rather than aborting the
-        # entire search.
-        # ----------------------------------------------------
 
         try:
-
             candidate_score = _calculate_score(
                 candidate,
                 weights,
@@ -1396,9 +1104,6 @@ def run_alns(
             )
 
         except Exception:
-
-            # Prefer the score already calculated by repair if it is
-            # usable. Otherwise fall back to the route's stored score.
             try:
                 fallback_score = float(
                     getattr(
@@ -1410,7 +1115,7 @@ def run_alns(
             except (TypeError, ValueError):
                 fallback_score = float("nan")
 
-            if fallback_score != fallback_score:  # NaN
+            if fallback_score != fallback_score:
                 rejected_iterations += 1
 
                 destroy_stats[destroy_operator].rejected += 1
@@ -1449,9 +1154,7 @@ def run_alns(
             candidate_score = fallback_score
             candidate.score = candidate_score
 
-        # ----------------------------------------------------
-        # ACCEPTANCE
-        # ----------------------------------------------------
+        # acceptance
 
         accepted = _accept_candidate(
             candidate_score=candidate_score,
@@ -1465,7 +1168,6 @@ def run_alns(
         )
 
         if accepted:
-
             current = _copy_route(
                 candidate
             )
@@ -1485,7 +1187,6 @@ def run_alns(
             ].accepted += 1
 
         else:
-
             rejected_iterations += 1
 
             destroy_stats[
@@ -1496,18 +1197,14 @@ def run_alns(
                 repair_operator
             ].rejected += 1
 
-        # ----------------------------------------------------
-        # BEST SOLUTION
-        # ----------------------------------------------------
+        # best solution
 
         new_best = False
 
         if best is None:
-
             new_best = True
 
         else:
-
             new_best = _should_replace_best(
                 candidate=candidate,
                 candidate_score=candidate_score,
@@ -1520,7 +1217,6 @@ def run_alns(
             )
 
         if new_best:
-
             best = _copy_route(
                 candidate
             )
@@ -1546,7 +1242,6 @@ def run_alns(
             >
             current_score
         ):
-
             destroy_stats[
                 destroy_operator
             ].improvements += 1
@@ -1560,20 +1255,16 @@ def run_alns(
             )
 
         elif accepted:
-
             reward = (
                 config.reward_accepted
             )
 
         else:
-
             reward = (
                 config.reward_rejected
             )
 
-        # ----------------------------------------------------
-        # Reward accumulation
-        # ----------------------------------------------------
+        # reward accumulation
 
         destroy_stats[
             destroy_operator
@@ -1583,12 +1274,9 @@ def run_alns(
             repair_operator
         ].reward_total += reward
 
-        # ----------------------------------------------------
-        # Adaptive operator weights
-        # ----------------------------------------------------
+        # adaptive operator weights
 
         if config.adaptive_weights:
-
             _update_operator_weight(
                 destroy_weights,
                 destroy_operator,
@@ -1605,9 +1293,7 @@ def run_alns(
                 config.minimum_operator_weight,
             )
 
-        # ----------------------------------------------------
-        # Temperature cooling
-        # ----------------------------------------------------
+        # temperature cooling
 
         temperature = max(
             temperature
@@ -1615,31 +1301,24 @@ def run_alns(
             config.minimum_temperature,
         )
 
-        # ----------------------------------------------------
-        # History
-        # ----------------------------------------------------
+        # history
 
         if best is not None:
-
             history.append(
                 best_score
             )
 
         else:
-
             history.append(
                 current_score
             )
 
-        # ----------------------------------------------------
-        # Time limit
-        # ----------------------------------------------------
+        # time limit
 
         if (
             config.time_limit_seconds
             is not None
         ):
-
             elapsed = (
                 monotonic()
                 - start_time
@@ -1650,23 +1329,16 @@ def run_alns(
                 >=
                 config.time_limit_seconds
             ):
-
                 timed_out = True
                 break
 
-    # ========================================================
-    # FALLBACK IF NO FEASIBLE CANDIDATE WAS FOUND
-    # ========================================================
 
     if best is None:
-
         final_feasible, final_violations = _validate(
             current,
             request,
         )
 
-        # Current route may still be infeasible.
-        # Return it transparently rather than pretending success.
 
         best = _copy_route(
             current
@@ -1682,15 +1354,11 @@ def run_alns(
         best_iteration = 0
 
     else:
-
         final_feasible, final_violations = _validate(
             best,
             request,
         )
 
-        # ----------------------------------------------------
-        # Recalculate objective one final time.
-        # ----------------------------------------------------
 
         best_score = _calculate_score(
             best,
@@ -1699,9 +1367,7 @@ def run_alns(
             previous_route,
         )
 
-    # ========================================================
-    # FINAL RESULT
-    # ========================================================
+    # final result
 
     return ALNSResult(
         best_route=best,
@@ -1746,9 +1412,7 @@ def run_alns(
     )
 
 
-# ============================================================
-# PUBLIC DISPATCHER
-# ============================================================
+# public dispatcher
 
 def apply_alns(
     route: Route,
@@ -1762,13 +1426,6 @@ def apply_alns(
     config: Optional[ALNSConfig] = None,
     previous_route: Optional[Route] = None,
 ) -> ALNSResult:
-    """
-    Public ALNS dispatcher.
-
-    This intentionally delegates to run_alns so there is only
-    one implementation of the search loop.
-    """
-
     return run_alns(
         route=route,
         candidates=candidates,
@@ -1783,9 +1440,7 @@ def apply_alns(
     )
 
 
-# ============================================================
-# CONVENIENCE ALIAS
-# ============================================================
+# convenience alias
 
 def alns(
     route: Route,
@@ -1799,7 +1454,6 @@ def alns(
     config: Optional[ALNSConfig] = None,
     previous_route: Optional[Route] = None,
 ) -> ALNSResult:
-
     return run_alns(
         route=route,
         candidates=candidates,
@@ -1814,9 +1468,7 @@ def alns(
     )
 
 
-# ============================================================
-# PUBLIC API
-# ============================================================
+# public api
 
 __all__ = [
     "ALNSConfig",

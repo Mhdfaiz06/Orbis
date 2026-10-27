@@ -1,16 +1,3 @@
-"""
-PHASE 1 — MULTI-DAY AND MANDATORY POI TESTS
-
-Purpose:
-    Verify that mandatory POIs are not lost simply because
-    they cannot fit on the first day.
-
-Scenarios:
-    1. Mandatory POIs fit on separate days.
-    2. Mandatory POIs cannot fit anywhere.
-    3. Optional POIs must not replace mandatory POIs.
-"""
-
 from datetime import date, time
 
 from backend.app.scheduling.models import (
@@ -26,9 +13,7 @@ from backend.app.scheduling.phase1.initial_solution import (
 from backend.app.scheduling.travel import TravelMatrix
 
 
-# ============================================================
-# HELPERS
-# ============================================================
+# helpers
 
 def make_location(lat, lon):
     return Location(
@@ -59,23 +44,10 @@ def make_poi(
 
 
 def build_matrix(poi_ids, travel_minutes=10):
-    """
-    Build a complete directed dummy travel matrix.
-
-    The production TravelMatrix is:
-
-        Dict[Tuple[str, str], TravelInfo]
-
-    Therefore every source -> destination pair is stored
-    using a tuple key.
-    """
-
     matrix = {}
 
     for source in poi_ids:
-
         for target in poi_ids:
-
             if source == target:
                 matrix[(source, target)] = {
                     "distance_km": 0.0,
@@ -92,33 +64,24 @@ def build_matrix(poi_ids, travel_minutes=10):
 
 
 def scheduled_ids(itinerary):
-    """
-    Return all POI IDs scheduled anywhere in the itinerary.
-    """
-
     result = set()
 
     for route in itinerary.daily_routes.values():
-
         for visit in route.visits:
-
             result.add(visit.poi.id)
 
     return result
 
 
 def print_itinerary(itinerary):
-
     print()
 
     for day, route in itinerary.daily_routes.items():
-
         print("=" * 60)
         print(f"DAY {day}")
         print("=" * 60)
 
         if not route.visits:
-
             print("EMPTY")
 
             continue
@@ -131,7 +94,6 @@ def print_itinerary(itinerary):
         )
 
         for visit in route.visits:
-
             print(
                 f"{visit.poi.id:10} "
                 f"{visit.arrival_time.strftime('%H:%M')} - "
@@ -139,13 +101,7 @@ def print_itinerary(itinerary):
             )
 
 
-# ============================================================
-# TEST 1
-# MANDATORY POIS FIT ACROSS MULTIPLE DAYS
-# ============================================================
-
 def test_mandatory_distribution():
-
     print()
     print("=" * 70)
     print("TEST 1 — MANDATORY POI DISTRIBUTION")
@@ -225,13 +181,7 @@ def test_mandatory_distribution():
     print("PASS: Both mandatory POIs were preserved.")
 
 
-# ============================================================
-# TEST 2
-# MANDATORY POIS IMPOSSIBLE
-# ============================================================
-
 def test_impossible_mandatory():
-
     print()
     print("=" * 70)
     print("TEST 2 — IMPOSSIBLE MANDATORY POI")
@@ -290,7 +240,6 @@ def test_impossible_mandatory():
     print()
     print("Scheduled:", scheduled)
 
-    # At least one mandatory POI must be recognized.
     assert (
         "FORT" in scheduled
         or "MUSEUM" in scheduled
@@ -304,13 +253,7 @@ def test_impossible_mandatory():
     )
 
 
-# ============================================================
-# TEST 3
-# OPTIONAL POIS MUST NOT REPLACE MANDATORY POIS
-# ============================================================
-
 def test_optional_does_not_replace_mandatory():
-
     print()
     print("=" * 70)
     print("TEST 3 — MANDATORY PRIORITY")
@@ -385,13 +328,7 @@ def test_optional_does_not_replace_mandatory():
     )
 
 
-# ============================================================
-# TEST 4
-# NO OPTIONAL POIS
-# ============================================================
-
 def test_only_mandatory():
-
     print()
     print("=" * 70)
     print("TEST 4 — ONLY MANDATORY POIS")
@@ -450,13 +387,7 @@ def test_only_mandatory():
     print("PASS")
 
 
-# ============================================================
-# TEST 5
-# EMPTY POI LIST
-# ============================================================
-
 def test_empty_pois():
-
     print()
     print("=" * 70)
     print("TEST 5 — EMPTY POI LIST")
@@ -483,12 +414,9 @@ def test_empty_pois():
     print("PASS: Empty POI list handled.")
 
 
-# ============================================================
-# RUN ALL
-# ============================================================
+# run all
 
 if __name__ == "__main__":
-
     print()
     print("=" * 70)
     print("PHASE 1 — MULTI-DAY / MANDATORY TEST SUITE")
