@@ -1,13 +1,8 @@
-"""Categorisation into the fixed Orbis taxonomy.
-
-Rules run first (free, deterministic). Only POIs the rules cannot place are sent
-to Gemini, which must answer with a category from ``config.TAXONOMY``. Answers
-outside the taxonomy are rejected, never accepted or guessed.
-"""
 from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Iterable, Optional
 
 import requests
@@ -17,7 +12,6 @@ from ..models import POI
 
 log = logging.getLogger(__name__)
 
-# Ordered: first matching keyword wins. Matched against lower-cased hints.
 _RULES: list[tuple[str, str]] = [
     ("national_park", "wildlife_reserve"),
     ("nature_reserve", "wildlife_reserve"),
@@ -60,8 +54,39 @@ _RULES: list[tuple[str, str]] = [
 ]
 
 
+WORSHIP_SUBCATEGORIES = ("church", "temple", "mosque")
+_RELIGION_TAG = {
+    "religion=christian": "church",
+    "religion=muslim": "mosque",
+    "religion=hindu": "temple",
+    "religion=jain": "temple",
+    "religion=buddhist": "temple",
+}
+_WORSHIP_WORDS = (
+    (re.compile(r"\b(mosque|masjid|juma|jamaath?)\b", re.IGNORECASE), "mosque"),
+    (re.compile(r"\b(church|cathedral|chapel|basilica|forane)\b", re.IGNORECASE), "church"),
+    (re.compile(r"\b(temple|kshetram|kovil|ambalam|devasthanam|mandir)\b", re.IGNORECASE), "temple"),
+)
+
+
+def worship_subcategory(poi: POI) -> Optional[str]:
+    for hint in poi.hints:
+        if hint.lower() in _RELIGION_TAG:
+            return _RELIGION_TAG[hint.lower()]
+    text = " ".join([poi.name, *poi.hints])
+    for pattern, sub in _WORSHIP_WORDS:
+        if pattern.search(text):
+            return sub
+    return None
+
+
+SKIP = "skip"
+
+
 def rule_category(poi: POI) -> Optional[str]:
-    hints = [h.lower() for h in poi.hints]
+    if any(pattern.search(poi.name) for pattern, _ in _WORSHIP_WORDS):
+        return "worship_site"
+    hints = [h.lower().replace(" ", "_") for h in poi.hints]
     for keyword, category in _RULES:
         if any(keyword in h for h in hints):
             return category
@@ -74,8 +99,10 @@ def _build_prompt(batch: list[POI]) -> str:
         for i, p in enumerate(batch)
     ]
     return (
-        "Classify each tourist place into exactly one category from this list: "
-        f"{list(config.TAXONOMY)}. Use only the information given; do not invent facts. "
+        "Classify each place into exactly one category from this list: "
+        f"{list(config.TAXONOMY)}. If a place is not somewhere a tourist would visit "
+        f"(lodging, shop, office, parking, private property), answer \"{SKIP}\" instead. "
+        "Use only the information given; do not invent facts. "
         'Reply with JSON: {"results": [{"i": <int>, "category": "<one of the list>"}]}.\n'
         f"Places: {json.dumps(items, ensure_ascii=False)}"
     )
@@ -87,7 +114,7 @@ def parse_llm_response(content: str, batch_size: int) -> dict[int, str]:
     out: dict[int, str] = {}
     for item in data.get("results", []):
         idx, cat = item.get("i"), item.get("category")
-        if isinstance(idx, int) and 0 <= idx < batch_size and cat in config.TAXONOMY:
+        if isinstance(idx, int) and 0 <= idx < batch_size and (cat in config.TAXONOMY or cat == SKIP):
             out[idx] = cat
     return out
 
@@ -110,7 +137,6 @@ def _call_gemini(batch: list[POI]) -> dict[int, str]:
 
 
 def categorize(pois: Iterable[POI], *, use_llm: bool = False, batch_size: int = 20) -> list[POI]:
-    """Assign ``poi.category``. Returns all POIs; uncategorised ones keep ``None``."""
     pois = list(pois)
     for p in pois:
         p.category = rule_category(p)
@@ -125,4 +151,15 @@ def categorize(pois: Iterable[POI], *, use_llm: bool = False, batch_size: int = 
         left = sum(1 for p in pending if p.category is None)
         if left:
             log.warning("%d POIs still uncategorised after LLM", left)
+        for p in pending:
+            if p.category == SKIP:
+                log.info("Dropped %r (%s): LLM says not a tourist place", p.name, p.key)
+        pois = [p for p in pois if p.category != SKIP]
+    unknown = 0
+    for p in pois:
+        p.subcategory = worship_subcategory(p) if p.category == "worship_site" else None
+        if p.category == "worship_site" and p.subcategory is None:
+            unknown += 1
+    if unknown:
+        log.warning("%d worship sites have no church/temple/mosque sub-type", unknown)
     return pois

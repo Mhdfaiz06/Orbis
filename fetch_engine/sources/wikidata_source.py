@@ -11,22 +11,20 @@ from ..models import RawPOI
 
 log = logging.getLogger(__name__)
 
-# Wikidata classes of interest (instance-of / subclass-of). Verify against
-# https://www.wikidata.org if results look odd.
 TYPE_QIDS = (
-    "Q570116",  # tourist attraction
-    "Q4989906",  # monument
-    "Q34038",  # waterfall
-    "Q8502",  # mountain
-    "Q40080",  # beach
-    "Q46169",  # national park
-    "Q33506",  # museum
-    "Q44539",  # temple
-    "Q16970",  # church building
-    "Q32815",  # mosque
-    "Q57821",  # fortification
-    "Q23397",  # lake
-    "Q12323",  # dam
+    "Q570116",
+    "Q4989906",
+    "Q34038",
+    "Q8502",
+    "Q40080",
+    "Q46169",
+    "Q33506",
+    "Q44539",
+    "Q16970",
+    "Q32815",
+    "Q57821",
+    "Q23397",
+    "Q12323",
 )
 
 _WKT_POINT = re.compile(r"Point\(\s*(-?[\d.]+)\s+(-?[\d.]+)\s*\)")
@@ -53,7 +51,7 @@ def parse_bindings(payload: dict[str, Any]) -> list[RawPOI]:
         label = row.get("itemLabel", {}).get("value", "")
         match = _WKT_POINT.match(row.get("coord", {}).get("value", ""))
         if not match or not label or re.fullmatch(r"Q\d+", label):
-            continue  # unlabeled or no coordinates
+            continue
         type_label = row.get("typeLabel", {}).get("value", "")
         if qid in by_qid:
             if type_label and type_label not in by_qid[qid].hints:

@@ -1,16 +1,4 @@
 from __future__ import annotations
-
-"""Phase 3 — Local Search refinement for the tour scheduling module.
-
-This module refines a feasible route produced by Phase 1 / ALNS using
-relocate, swap, and 2-opt neighbourhood moves. Every candidate is rebuilt
-so travel times, arrival/departure times, waiting times, and route totals
-are recalculated before feasibility and objective checks.
-
-Locked and completed visits are treated as immutable anchors: their order,
-position, status, and scheduled arrival/departure times must not change.
-"""
-
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
@@ -48,7 +36,6 @@ class LocalSearchResult:
     operator_counts: dict[str, int] = field(default_factory=dict)
 
     def __iter__(self):
-        # Convenient compatibility: route, score = result
         yield self.best_route
         yield self.best_score
 
@@ -178,7 +165,7 @@ def _candidate_orders(
                         )
                         yield operator, candidate
 
-            else:  # 2-opt: reverse each contiguous subsegment
+            else:
                 for first in range(left, right):
                     for second in range(first + 1, right + 1):
                         candidate = visits.copy()
@@ -208,7 +195,6 @@ def _evaluate_candidate(
 
     _copy_visit_metadata(rebuilt, current_route)
 
-    # Do not permit any change to a locked/completed visit's position or time.
     if _protected_signature(rebuilt) != _protected_signature(current_route):
         return None, None
 
@@ -233,7 +219,6 @@ def _evaluate_candidate(
             previous_route,
         )
     except Exception:
-        # A malformed candidate should not terminate the search.
         return None, None
 
     return rebuilt, candidate_score
@@ -248,17 +233,6 @@ def local_search(
     previous_route: Optional[Route] = None,
     config: Optional[LocalSearchConfig] = None,
 ) -> LocalSearchResult:
-    """Improve a route using feasible relocate, swap, and 2-opt moves.
-
-    The search uses best-improvement by default: it examines the configured
-    neighbourhood and accepts the best feasible move whose score improves by
-    more than ``improvement_epsilon``. It stops at a local optimum or when
-    ``max_iterations`` accepted improvement rounds have been performed.
-
-    Note: the current route should normally be the feasible ``best_route``
-    returned by ALNS. If it is infeasible, this function returns it unchanged
-    with its validation violations rather than claiming a successful result.
-    """
     if config is None:
         config = LocalSearchConfig()
 
@@ -301,7 +275,6 @@ def local_search(
         best_operator: Optional[str] = None
 
         for operator, order in _candidate_orders(current, config.operators):
-            # Identical sequences cannot improve anything.
             if [v.poi.id for v in order] == [v.poi.id for v in current.visits]:
                 continue
 
@@ -325,7 +298,6 @@ def local_search(
                     break
 
         if best_candidate is None:
-            # No strictly improving feasible neighbour was found.
             iterations -= 1
             break
 
@@ -358,7 +330,6 @@ def local_search(
     )
 
 
-# Alternate descriptive name for callers that prefer an explicit verb.
 improve_route = local_search
 
 

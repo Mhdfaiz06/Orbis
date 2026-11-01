@@ -37,12 +37,10 @@ def test_rain_swaps_outdoor_stops_and_keeps_completed_visit(client):
     assert result["itinerary"]["feasible"], result["itinerary"]["violations"]
     assert result["affected_poi_ids"]
 
-    # Completed visit: same place, same times, marked completed.
     assert after[0]["poi_id"] == completed["poi_id"]
     assert (after[0]["arrival"], after[0]["departure"]) == (completed["arrival"], completed["departure"])
     assert after[0]["status"] == "completed"
 
-    # No non-mandatory outdoor-only stop remains inside the rain window.
     for visit in after[1:]:
         if visit["outdoor"] and not visit["indoor"] and not visit["mandatory"]:
             assert not _overlaps(visit, "12:00", "17:00"), visit
@@ -102,7 +100,6 @@ def test_consent_false_is_a_proposal_and_not_stored(client):
 
     assert applied["status"] == "applied"
     assert stored["version"] == 2
-    # Seeded ALNS: accepting gives exactly what was proposed.
     assert applied["itinerary"]["days"] == proposal["itinerary"]["days"]
 
 
@@ -131,7 +128,6 @@ def test_replan_of_day_two_keeps_day_two_dates(client):
 
     result = rain(client, itinerary, day=2, start="09:00", end="18:00")
 
-    # check_itinerary flags any visit dated on the wrong day.
     assert result["itinerary"]["feasible"], result["itinerary"]["violations"]
     assert result["itinerary"]["days"][0] == itinerary["days"][0]
 

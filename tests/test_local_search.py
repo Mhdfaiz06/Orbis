@@ -1,11 +1,3 @@
-"""Comprehensive integration-style tests for the tour planner Local Search.
-
-Run from the project root:
-    python -m pytest -v tests/test_local_search.py
-
-These tests use deterministic synthetic travel times (not a live OSRM call),
-so they are repeatable and do not require an internet connection.
-"""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
@@ -36,7 +28,7 @@ from backend.app.scheduling.phase2.local_search import (
     local_search,
 )
 
-TEST_DATE = date(2026, 10, 12)  # Monday
+TEST_DATE = date(2026, 10, 12)
 
 
 def make_poi(
@@ -104,9 +96,6 @@ def make_matrix(
                     (source.id, destination.id),
                     (default_minutes, default_km),
                 )
-            # Current insertion.py accesses travel records by dictionary keys.
-            # Keep fixtures in that runtime format until the project standardizes
-            # on either TravelInfo objects or dictionaries end-to-end.
             matrix[(source.id, destination.id)] = {
                 "from_poi_id": source.id,
                 "to_poi_id": destination.id,
@@ -164,20 +153,11 @@ def run_search(route, request, matrix, **kwargs):
     )
 
 
-
 def test_real_travel_matrix_builder_is_compatible_with_route_rebuild():
-    """Integration contract: production matrix output must work with the scheduler.
-
-    This currently exposes a known mismatch: build_travel_matrix returns
-    TravelInfo dataclass objects, while phase2/insertion.py indexes each value
-    as a dictionary (travel_info["travel_time_minutes"]). Keep this test so the
-    integration regression is visible until that interface is standardized.
-    """
     a, b = make_poi("A"), make_poi("B", longitude=76.1)
     request = make_request()
     real_matrix = build_travel_matrix([a, b], travel_mode=TravelMode.DRIVING)
 
-    # This should work after the TravelMatrix/route-rebuild contract is fixed.
     route = make_route([a, b], request, real_matrix)
     assert route.poi_ids() == ["A", "B"]
     assert route.total_travel_time_minutes > 0
@@ -334,8 +314,6 @@ def test_completed_visit_is_not_reordered_or_rescheduled():
 
 
 def test_opening_hours_are_respected_when_candidate_order_is_rebuilt():
-    # B can only be visited 09:00-10:00. The original order is feasible,
-    # but moving B after long C should be rejected by rebuild_route.
     a = make_poi("A", duration=10)
     b = make_poi(
         "B",
@@ -352,7 +330,6 @@ def test_opening_hours_are_respected_when_candidate_order_is_rebuilt():
 
     assert result.feasible
     assert validate_route(result.best_route, request)[0]
-    # Every visit in the returned route must have a valid, non-negative duration.
     assert all(v.departure_time >= v.arrival_time for v in result.best_route.visits)
 
 

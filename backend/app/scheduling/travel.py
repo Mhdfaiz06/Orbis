@@ -6,9 +6,7 @@ from typing import Dict, Iterable, Tuple
 from .models import POI, TravelInfo, TravelMode
 
 
-# ============================================================
-# BASIC GEOGRAPHIC CALCULATION
-# ============================================================
+# basic geographic calculation
 
 EARTH_RADIUS_KM = 6371.0
 
@@ -19,14 +17,6 @@ def haversine_distance(
     latitude_2: float,
     longitude_2: float,
 ) -> float:
-    """
-    Calculate straight-line distance between two geographic
-    coordinates using the Haversine formula.
-
-    Returns:
-        Distance in kilometres.
-    """
-
     lat1 = math.radians(latitude_1)
     lon1 = math.radians(longitude_1)
 
@@ -51,9 +41,7 @@ def haversine_distance(
     return EARTH_RADIUS_KM * c
 
 
-# ============================================================
-# TRAVEL TIME ESTIMATION
-# ============================================================
+# travel time estimation
 
 DEFAULT_SPEEDS_KMPH = {
     TravelMode.WALKING: 5.0,
@@ -68,15 +56,6 @@ def estimate_travel_time(
     travel_mode: TravelMode = TravelMode.DRIVING,
     average_speed_kmph: float | None = None,
 ) -> int:
-    """
-    Estimate travel time from distance.
-
-    This is only an MVP approximation.
-
-    Later, this function can be replaced by a routing service
-    that provides actual road-network travel times.
-    """
-
     if distance_km <= 0:
         return 0
 
@@ -91,9 +70,7 @@ def estimate_travel_time(
     return max(1, math.ceil(travel_hours * 60))
 
 
-# ============================================================
-# PAIRWISE TRAVEL INFORMATION
-# ============================================================
+# pairwise travel information
 
 def calculate_travel_info(
     source: POI,
@@ -101,10 +78,6 @@ def calculate_travel_info(
     travel_mode: TravelMode = TravelMode.DRIVING,
     average_speed_kmph: float | None = None,
 ) -> TravelInfo:
-    """
-    Calculate travel information between two POIs.
-    """
-
     if source.id == destination.id:
         return TravelInfo(
             from_poi_id=source.id,
@@ -138,9 +111,7 @@ def calculate_travel_info(
     )
 
 
-# ============================================================
-# TRAVEL MATRIX
-# ============================================================
+# travel matrix
 
 TravelMatrix = Dict[Tuple[str, str], TravelInfo]
 
@@ -150,32 +121,12 @@ def build_travel_matrix(
     travel_mode: TravelMode = TravelMode.DRIVING,
     average_speed_kmph: float | None = None,
 ) -> TravelMatrix:
-    """
-    Build travel information between every pair of POIs.
-
-    Example:
-
-        A -> B
-        A -> C
-        B -> A
-        B -> C
-        C -> A
-        C -> B
-
-    The scheduler can then quickly ask:
-
-        matrix[("A", "B")]
-
-    instead of recalculating the distance every time.
-    """
-
     poi_list = list(pois)
 
     matrix: TravelMatrix = {}
 
     for source in poi_list:
         for destination in poi_list:
-
             info = calculate_travel_info(
                 source=source,
                 destination=destination,
@@ -188,19 +139,13 @@ def build_travel_matrix(
     return matrix
 
 
-# ============================================================
-# MATRIX ACCESS
-# ============================================================
+# matrix access
 
 def get_travel_info(
     matrix: TravelMatrix,
     from_poi_id: str,
     to_poi_id: str,
 ) -> TravelInfo:
-    """
-    Safely retrieve travel information from the matrix.
-    """
-
     key = (from_poi_id, to_poi_id)
 
     if key not in matrix:
@@ -210,3 +155,16 @@ def get_travel_info(
         )
 
     return matrix[key]
+
+def start_leg(request, poi_id: str, matrix: TravelMatrix) -> tuple[int, float]:
+    start = getattr(request, "start_location_id", None)
+
+    if start is None or (start, poi_id) not in matrix:
+        return 0, 0.0
+
+    info = matrix[(start, poi_id)]
+
+    if isinstance(info, dict):
+        return info["travel_time_minutes"], info["distance_km"]
+
+    return info.travel_time_minutes, info.distance_km

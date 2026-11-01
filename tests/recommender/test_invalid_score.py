@@ -1,4 +1,3 @@
-
 import pytest
 from recommender.validator import validate_recommendations
 
@@ -168,5 +167,3 @@ def test_boolean_score_is_rejected():
 
     with pytest.raises(ValueError):
         validate_recommendations(result, pois, preferences)
-
-

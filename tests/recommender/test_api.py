@@ -114,7 +114,6 @@ def test_recommend_success_with_mocked_llm():
     assert recommendation["recommendation_score"] == 8
 
 
-
 def test_recommend_demo_success_with_mocked_llm():
     with open(
         DATA_DIR / "user_preferences.json",
@@ -177,7 +176,6 @@ def test_recommend_demo_success_with_mocked_llm():
             })
 
              
-
     mocked_llm_result = {
         "recommended_places": mocked_recommendations
     }
@@ -197,7 +195,6 @@ def test_recommend_demo_success_with_mocked_llm():
 
     assert len(body["recommended_places"]) == len(mandatory_names)
 
-        # Verify that only scheduler-required fields are returned.
     expected_fields = {
         "poi_id",
         "name",

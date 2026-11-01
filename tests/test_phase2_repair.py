@@ -24,9 +24,7 @@ from backend.app.scheduling.phase2.repair import (
 )
 
 
-# ============================================================
-# TEST DATA
-# ============================================================
+# test data
 
 START = "START"
 
@@ -87,21 +85,12 @@ def build_matrix(
     default_minutes: int = 10,
     default_distance: float = 3.0,
 ):
-    """
-    Build a complete directed travel matrix.
-
-    We intentionally create BOTH directions for every pair.
-    This prevents missing-road-data failures from hiding inside
-    repair tests.
-    """
-
     matrix = {}
 
     all_ids = [START] + list(dict.fromkeys(poi_ids))
 
     for source in all_ids:
         for target in all_ids:
-
             if source == target:
                 continue
 
@@ -160,13 +149,6 @@ def base_route(
     matrix,
     allow_violations=False,
 ):
-    """Build a test route.
-
-    Most tests require a valid starting route. The mandatory-repair
-    tests intentionally start with a route that is missing a required
-    POI, so those tests opt into allow_violations=True and let
-    repair.py fix the missing requirement.
-    """
     route, violations = build_daily_route(
         pois=base_pois,
         request=request,
@@ -181,13 +163,7 @@ def base_route(
     return route
 
 
-# ============================================================
-# TEST 1
-# GREEDY REPAIR
-# ============================================================
-
 def test_greedy_repair():
-
     print("=" * 70)
     print("TEST 1 — GREEDY REPAIR")
     print("=" * 70)
@@ -227,13 +203,7 @@ def test_greedy_repair():
     print("PASS — greedy repair inserted feasible candidates.\n")
 
 
-# ============================================================
-# TEST 2
-# REGRET-2
-# ============================================================
-
 def test_regret_2():
-
     print("=" * 70)
     print("TEST 2 — REGRET-2 REPAIR")
     print("=" * 70)
@@ -274,13 +244,7 @@ def test_regret_2():
     print("PASS — regret-2 repair completed successfully.\n")
 
 
-# ============================================================
-# TEST 3
-# REGRET-3
-# ============================================================
-
 def test_regret_3():
-
     print("=" * 70)
     print("TEST 3 — REGRET-3 REPAIR")
     print("=" * 70)
@@ -322,13 +286,7 @@ def test_regret_3():
     print("PASS — regret-3 repair completed successfully.\n")
 
 
-# ============================================================
-# TEST 4
-# RANDOM REPAIR DIVERSIFICATION
-# ============================================================
-
 def test_random_diversification():
-
     print("=" * 70)
     print("TEST 4 — RANDOM REPAIR DIVERSIFICATION")
     print("=" * 70)
@@ -356,7 +314,6 @@ def test_random_diversification():
     combinations = set()
 
     for seed in range(20):
-
         result = random_repair(
             route=route,
             candidates=pois[1:],
@@ -392,13 +349,7 @@ def test_random_diversification():
     )
 
 
-# ============================================================
-# TEST 5
-# DUPLICATE CANDIDATES
-# ============================================================
-
 def test_duplicate_candidates():
-
     print("=" * 70)
     print("TEST 5 — DUPLICATE CANDIDATES")
     print("=" * 70)
@@ -446,13 +397,7 @@ def test_duplicate_candidates():
     print("PASS — duplicate candidates were handled safely.\n")
 
 
-# ============================================================
-# TEST 6
-# ALREADY-SCHEDULED POI
-# ============================================================
-
 def test_already_scheduled():
-
     print("=" * 70)
     print("TEST 6 — ALREADY-SCHEDULED POI")
     print("=" * 70)
@@ -492,13 +437,7 @@ def test_already_scheduled():
     )
 
 
-# ============================================================
-# TEST 7
-# EMPTY CANDIDATE LIST
-# ============================================================
-
 def test_empty_candidates():
-
     print("=" * 70)
     print("TEST 7 — EMPTY CANDIDATE LIST")
     print("=" * 70)
@@ -529,13 +468,7 @@ def test_empty_candidates():
     print("PASS — empty candidate list handled.\n")
 
 
-# ============================================================
-# TEST 8
-# IMPOSSIBLE CANDIDATE
-# ============================================================
-
 def test_impossible_candidate():
-
     print("=" * 70)
     print("TEST 8 — IMPOSSIBLE CANDIDATE")
     print("=" * 70)
@@ -591,13 +524,7 @@ def test_impossible_candidate():
     )
 
 
-# ============================================================
-# TEST 9
-# BUDGET CONSTRAINT
-# ============================================================
-
 def test_budget():
-
     print("=" * 70)
     print("TEST 9 — BUDGET CONSTRAINT")
     print("=" * 70)
@@ -660,13 +587,7 @@ def test_budget():
     )
 
 
-# ============================================================
-# TEST 10
-# TIGHT DAILY TIME CAPACITY
-# ============================================================
-
 def test_tight_time():
-
     print("=" * 70)
     print("TEST 10 — TIGHT DAILY TIME CAPACITY")
     print("=" * 70)
@@ -718,8 +639,6 @@ def test_tight_time():
     assert result.feasible
     assert_unique(result.route)
 
-    # The 4-hour day cannot contain all three 2-hour visits
-    # plus travel.
     assert len(result.route.visits) < 3
 
     print(
@@ -727,13 +646,7 @@ def test_tight_time():
     )
 
 
-# ============================================================
-# TEST 11
-# MANDATORY POI REPAIR
-# ============================================================
-
 def test_mandatory_repair():
-
     print("=" * 70)
     print("TEST 11 — MANDATORY POI REPAIR")
     print("=" * 70)
@@ -787,13 +700,7 @@ def test_mandatory_repair():
     )
 
 
-# ============================================================
-# TEST 12
-# LOCKED POI PROTECTION
-# ============================================================
-
 def test_locked_poi():
-
     print("=" * 70)
     print("TEST 12 — LOCKED POI PROTECTION")
     print("=" * 70)
@@ -846,13 +753,7 @@ def test_locked_poi():
     )
 
 
-# ============================================================
-# TEST 13
-# COMPLETED VISIT PRESERVATION
-# ============================================================
-
 def test_completed_visit():
-
     print("=" * 70)
     print("TEST 13 — COMPLETED VISIT PRESERVATION")
     print("=" * 70)
@@ -878,7 +779,6 @@ def test_completed_visit():
         matrix,
     )
 
-    # A completed/frozen visit must remain in the route.
     visit = route.visits[0]
 
     if hasattr(visit, "locked"):
@@ -918,13 +818,7 @@ def test_completed_visit():
     )
 
 
-# ============================================================
-# TEST 14
-# MULTI-DAY REPAIR
-# ============================================================
-
 def test_multi_day():
-
     print("=" * 70)
     print("TEST 14 — MULTI-DAY REPAIR")
     print("=" * 70)
@@ -1009,13 +903,7 @@ def test_multi_day():
     )
 
 
-# ============================================================
-# TEST 15
-# TRAVEL-AWARE REPAIR
-# ============================================================
-
 def test_travel_aware():
-
     print("=" * 70)
     print("TEST 15 — TRAVEL-AWARE REPAIR")
     print("=" * 70)
@@ -1046,7 +934,6 @@ def test_travel_aware():
         ["A", "NEAR", "FAR"]
     )
 
-    # Make the far POI significantly more expensive to reach.
     matrix[("A", "FAR")] = {
         "travel_time_minutes": 120,
         "distance_km": 80,
@@ -1094,13 +981,7 @@ def test_travel_aware():
     )
 
 
-# ============================================================
-# TEST 16
-# MAX INSERTIONS
-# ============================================================
-
 def test_max_insertions():
-
     print("=" * 70)
     print("TEST 16 — CONFIGURABLE MAX INSERTIONS")
     print("=" * 70)
@@ -1147,13 +1028,7 @@ def test_max_insertions():
     )
 
 
-# ============================================================
-# TEST 17
-# OBJECTIVE RECALCULATION
-# ============================================================
-
 def test_objective_recalculation():
-
     print("=" * 70)
     print("TEST 17 — OBJECTIVE RECALCULATION")
     print("=" * 70)
@@ -1211,13 +1086,7 @@ def test_objective_recalculation():
     )
 
 
-# ============================================================
-# TEST 18
-# DISPATCHER
-# ============================================================
-
 def test_dispatcher():
-
     print("=" * 70)
     print("TEST 18 — REPAIR OPERATOR DISPATCHER")
     print("=" * 70)
@@ -1247,7 +1116,6 @@ def test_dispatcher():
     ]
 
     for operator in operators:
-
         result = apply_repair(
             operator=operator,
             route=route,
@@ -1278,13 +1146,7 @@ def test_dispatcher():
     )
 
 
-# ============================================================
-# TEST 19
-# ALL CANDIDATES INFEASIBLE
-# ============================================================
-
 def test_all_infeasible():
-
     print("=" * 70)
     print("TEST 19 — ALL CANDIDATES INFEASIBLE")
     print("=" * 70)
@@ -1344,13 +1206,7 @@ def test_all_infeasible():
     )
 
 
-# ============================================================
-# TEST 20
-# COMBINED REAL-WORLD SCENARIO
-# ============================================================
-
 def test_combined_real_world():
-
     print("=" * 70)
     print("TEST 20 — COMBINED REAL-WORLD SCENARIO")
     print("=" * 70)
@@ -1469,12 +1325,9 @@ def test_combined_real_world():
     )
 
 
-# ============================================================
-# MAIN
-# ============================================================
+# main
 
 if __name__ == "__main__":
-
     print()
     print("=" * 70)
     print("PHASE 2 — REPAIR OPERATOR REAL-WORLD STRESS TEST")
@@ -1508,13 +1361,11 @@ if __name__ == "__main__":
     failed = 0
 
     for test in tests:
-
         try:
             test()
             passed += 1
 
         except Exception as exc:
-
             failed += 1
 
             print()
@@ -1534,7 +1385,6 @@ if __name__ == "__main__":
     print(f"Failed: {failed}")
 
     if failed == 0:
-
         print()
         print("ALL REPAIR TESTS PASSED")
         print()
@@ -1543,7 +1393,6 @@ if __name__ == "__main__":
         )
 
     else:
-
         print()
         print(
             "REPAIR LAYER HAS FAILURES."

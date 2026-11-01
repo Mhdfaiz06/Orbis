@@ -1,8 +1,3 @@
-"""Google Places data source (optional, selective backfill).
-
-Per Google's terms only ``place_id``, name and coordinates are kept. Enabled
-only when ``GOOGLE_PLACES_API_KEY`` is set and ``--google`` is passed.
-"""
 from __future__ import annotations
 
 import logging
@@ -22,7 +17,6 @@ def fetch(
     api_key = config.require_env("GOOGLE_PLACES_API_KEY")
     lat = (region.south + region.north) / 2
     lon = (region.west + region.east) / 2
-    # Radius capped by the API at 50 km.
     radius = min(50_000.0, 111_000 * max(region.north - region.south, region.east - region.west) / 2)
     body = {
         "includedTypes": INCLUDED_TYPES,

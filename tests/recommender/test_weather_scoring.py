@@ -1,4 +1,3 @@
-
 from recommender.weather_scoring import calculate_weather_score
 
 

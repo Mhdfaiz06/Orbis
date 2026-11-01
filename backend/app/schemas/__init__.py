@@ -11,9 +11,16 @@ from recommender.models import ScoreBreakdown, UserPreferences
 HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
+class StartIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class PlanRequest(BaseModel):
     preferences: UserPreferences
     region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
+    start: Optional[StartIn] = None
+    include_lunch: bool = True
 
 
 class VisitOut(BaseModel):
@@ -24,10 +31,13 @@ class VisitOut(BaseModel):
     lon: float
     arrival: str
     departure: str
+    # departure - arrival
+    stay_minutes: int
     travel_minutes: int
     travel_km: float
     waiting_minutes: int
     entry_cost: float
+    entry_cost_known: bool
     indoor: bool
     outdoor: bool
     mandatory: bool
@@ -41,6 +51,26 @@ class DayTotals(BaseModel):
     cost: float
     distance_km: float
     travel_minutes: int
+    unknown_cost_visits: int = 0
+
+
+class LegOut(BaseModel):
+    from_poi_id: str
+    to_poi_id: str
+    minutes: int
+    km: float
+
+
+class RouteOut(BaseModel):
+    geometry: dict
+    legs: list[LegOut]
+    source: str
+
+
+class BreakOut(BaseModel):
+    type: Literal["lunch"]
+    start: str
+    end: str
 
 
 class DayOut(BaseModel):
@@ -48,6 +78,19 @@ class DayOut(BaseModel):
     date: str
     visits: list[VisitOut]
     totals: DayTotals
+    route: Optional[RouteOut] = None
+    breaks: list[BreakOut] = Field(default_factory=list)
+
+
+class StartOut(BaseModel):
+    poi_id: str
+    lat: float
+    lon: float
+
+
+class RoutingOut(BaseModel):
+    source: str
+    warning: Optional[str] = None
 
 
 class ItineraryOut(BaseModel):
@@ -61,6 +104,8 @@ class ItineraryOut(BaseModel):
     feasible: bool
     violations: list[str]
     warnings: list[str]
+    routing: Optional[RoutingOut] = None
+    start: Optional[StartOut] = None
 
 
 class RecommendationOut(BaseModel):
@@ -74,8 +119,12 @@ class RecommendationOut(BaseModel):
 
 class PlanResponse(BaseModel):
     trace_id: str
+    # live | canned | canned_fallback
     recommender_mode: str
+    cache_hit: bool
     candidates: int
+    shortlisted: int
+    rain_reserve: list[str]
     recommended: list[RecommendationOut]
     itinerary: ItineraryOut
 

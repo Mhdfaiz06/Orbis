@@ -1,19 +1,8 @@
-"""
-Deterministic offline recommender (RECOMMENDER_MODE=canned).
-
-Used when Gemini or the internet is unavailable during the demo.
-It scores only the given POIs with simple keyword / category rules
-and produces the same shape as the live path, so the validator can
-check it exactly like an LLM reply.
-"""
-
 import re
 
 from .scoring import calculate_budget_score
 from .weather_scoring import calculate_weather_score
 
-
-# Interest keyword -> recommender categories it relates to.
 INTEREST_CATEGORIES = {
     "nature": {"nature", "viewpoint", "wildlife"},
     "tea": {"museum", "nature"},
@@ -33,7 +22,6 @@ INTEREST_CATEGORIES = {
     "leisure": {"leisure"},
 }
 
-# Categories considered "related" for a partial category match.
 RELATED_CATEGORIES = {
     "nature": {"viewpoint", "wildlife"},
     "viewpoint": {"nature"},
@@ -99,13 +87,6 @@ def _category_score(poi, preferred):
 
 
 def canned_recommendations(user_preferences, pois):
-    """
-    Build a recommendation result from the POI list alone.
-
-    Returns the same dict shape as recommendation.get_recommendations,
-    sorted by score (ties broken by poi_id for determinism).
-    """
-
     interest_tokens = _interest_tokens(
         user_preferences.get("interests", [])
     )

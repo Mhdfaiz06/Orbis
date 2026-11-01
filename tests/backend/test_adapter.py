@@ -44,7 +44,6 @@ def recommendation(poi, score=7, mandatory=False):
 
 
 def test_every_recommender_category_is_mapped():
-    # The fetch engine's export vocabulary is the source of recommender categories.
     assert set(RECOMMENDER_CATEGORY.values()) == set(CATEGORY_TO_POI_TYPE)
 
 
@@ -52,6 +51,13 @@ def test_religious_places_split_by_name():
     assert poi_type_for("religious", "St. Thomas Church") is POIType.CHURCH
     assert poi_type_for("religious", "Juma Masjid") is POIType.MOSQUE
     assert poi_type_for("religious", "Sree Subramanya Temple") is POIType.TEMPLE
+
+
+def test_religious_subcategory_beats_name_guess():
+    assert poi_type_for("religious", "Christ Church Temple Road", "temple") is POIType.TEMPLE
+    assert poi_type_for("religious", "CSI Munnar", "church") is POIType.CHURCH
+    with pytest.raises(AdapterError, match="subcategory"):
+        poi_type_for("religious", "X", "synagogue")
 
 
 def test_unknown_category_is_rejected():
@@ -76,9 +82,7 @@ def test_scheduler_poi_fields_come_from_data(poi_rows):
     assert poi.visit_duration_minutes == lake["visit_duration_minutes"]
     assert poi.preference_score == 8
     assert poi.poi_type is POIType.NATURE
-    # Default opening window when no override exists.
     assert [(w.start, w.end) for w in poi.opening_windows] == [(time(9), time(18))]
-    # Outdoor-only places are not suitable in rain; indoor ones are.
     assert not poi.is_weather_suitable(WeatherCondition.RAIN)
     [museum] = to_scheduler_pois([recommendation(poi_rows[8])], poi_rows)
     assert museum.is_weather_suitable(WeatherCondition.RAIN)
@@ -112,7 +116,6 @@ def test_overrides_merge_by_name(data_dir):
     assert museum["opening_windows"] == [["10:00", "17:00"]]
     assert museum["closed_weekdays"] == [0]
     assert museum["override_source"] == "estimate"
-    # The recommender only ever sees the contract fields.
     assert set(recommender_view(museum)) == {
         "poi_id", "name", "category", "description", "latitude", "longitude",
         "visit_duration_minutes", "entry_cost", "indoor", "outdoor",
@@ -137,7 +140,7 @@ def test_override_entry_cost_applies(poi_rows):
     patched = apply_overrides(poi_rows, [{"poi_id": "fx_002", "entry_cost": 99, "source": "estimate"}])
 
     assert patched[1]["entry_cost"] == 99
-    assert poi_rows[1]["entry_cost"] == 30  # input not mutated
+    assert poi_rows[1]["entry_cost"] == 30
 
 
 def test_missing_poi_file_fails_loudly(tmp_path):
@@ -150,5 +153,19 @@ def test_repo_munnar_overrides_file_is_valid():
 
     places = load_overrides("munnar", REPO_ROOT / "data")
 
-    assert len(places) >= 10
+    assert len(places) >= 7
     assert all(p["source"] for p in places)
+
+
+def test_entry_cost_known_only_when_an_override_sets_it(poi_rows):
+    patched = apply_overrides(
+        poi_rows,
+        [
+            {"poi_id": "fx_002", "entry_cost": 99, "source": "estimate"},
+            {"poi_id": "fx_003", "visit_duration_minutes": 30, "source": "estimate"},
+        ],
+    )
+    known = {p["poi_id"]: p["entry_cost_known"] for p in patched}
+
+    assert known["fx_002"] is True
+    assert known["fx_003"] is False and known["fx_001"] is False

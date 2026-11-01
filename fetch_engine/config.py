@@ -1,16 +1,10 @@
-"""Configuration for the fetch engine.
-
-Secrets are read from environment variables (optionally loaded from a local
-``.env`` file) and are never stored in source. Missing *required* values raise
-``ConfigError`` at the point they are needed rather than failing silently.
-"""
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
-try:  # python-dotenv is optional at import time
+try:
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -22,7 +16,6 @@ class ConfigError(RuntimeError):
     """Raised when a required setting is missing or invalid."""
 
 
-# Orbis 10-category taxonomy (fixed; the LLM may only choose from these).
 TAXONOMY = (
     "heritage_monument",
     "natural_landscape",
@@ -54,7 +47,6 @@ class Region:
             raise ConfigError(f"Invalid longitude range for region {self.name!r}")
 
 
-# Approximate boxes - adjust to taste. Munnar is the demo region.
 REGIONS = {
     "munnar": Region("munnar", 9.95, 76.90, 10.25, 77.25),
     "thekkady": Region("thekkady", 9.45, 77.05, 9.70, 77.30),
@@ -76,18 +68,18 @@ def region_from_bbox(name: str, bbox: str) -> Region:
     return region
 
 
-# Tunables for conflation (match the design doc).
 DEDUP_RADIUS_M = 50.0
 DEDUP_NAME_SIMILARITY = 0.4
+DEDUP_SAME_NAME_RADIUS_M = 2000.0
 
-# Public Overpass servers, tried in order. Override with OVERPASS_URLS (comma separated).
 OVERPASS_URLS = [
     u.strip()
     for u in os.getenv(
         "OVERPASS_URLS",
         os.getenv(
             "OVERPASS_URL",
-            "https://overpass-api.de/api/interpreter,"
+            "https://lz4.overpass-api.de/api/interpreter,"
+            "https://z.overpass-api.de/api/interpreter,"
             "https://overpass.private.coffee/api/interpreter,"
             "https://overpass.kumi.systems/api/interpreter",
         ),
@@ -99,11 +91,11 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GOOGLE_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 HTTP_TIMEOUT_S = 120
+HTTP_CONNECT_TIMEOUT_S = 15
 RETRY_BACKOFF_S = float(os.getenv("FETCH_RETRY_BACKOFF_S", "5"))
 OVERPASS_GROUP_DELAY_S = float(os.getenv("OVERPASS_GROUP_DELAY_S", "1.5"))
 CACHE_TTL_S = int(os.getenv("FETCH_CACHE_TTL_S", str(7 * 24 * 3600)))
 CACHE_DIR = Path(os.getenv("FETCH_CACHE_DIR", ".fetch_cache"))
-# Overpass and Wikidata both require an identifying User-Agent.
 USER_AGENT = os.getenv(
     "FETCH_USER_AGENT", "OrbisTourismPlanner/0.1 (student capstone project)"
 )

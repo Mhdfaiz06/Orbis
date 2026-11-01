@@ -1,52 +1,212 @@
-# Oris
-main project
+# Orbis — Dynamic Smart Tourism Planner
 
-## Fetch engine (POI ingestion)
+Final-year BTech CSE capstone (Saintgits College of Engineering). A Kerala-focused travel planner that builds a
+personalised, feasible multi-day itinerary from **verified place data** and **re-plans it** when conditions change
+(rain, closures, delays).
 
-Pulls POIs from OpenStreetMap (Overpass) and Wikidata for a bounding box, conflates duplicates
-(exact ID, then 50 m + name similarity >= 0.4), categorises into the 10-category Orbis taxonomy
-(rules first, optional Gemini fallback) and exports JSON for the recommender.
+**The LLM never invents places or numbers.** Places come from OpenStreetMap and Wikidata, the LLM only ranks the
+given list (its answer is validated against the input ids), and a deterministic optimiser (TOPTW, ALNS) builds the
+schedule.
+
+Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
+
+---
+
+## Status (2026-10-21)
+
+| Module | State |
+|---|---|
+| 1. Data fetching (`fetch_engine/`) | **Working live.** Munnar: 190 POIs from OSM + Wikidata (schools and fragments filtered; Supabase `fetched_pois` needs the 4-row delete in PROGRESS) |
+| 2. POI selection with LLM (`recommender/`) | **Working live** on the real data: shortlist → Gemini → validator, one retry, `canned` fallback, in-memory cache |
+| 3. Monitoring (agentic monitor + observability) | Trace spans + `/api/traces` + `WS /ws/traces` done; n8n/LangGraph monitor and dashboard **not started** |
+| 4. Scheduling (`backend/app/scheduling/`) | Done: cluster-first days → Phase-1 insertion → ALNS → local search; OSRM road times, lunch break, replanning |
+| 5. Interface (backend API, web, mobile) | Backend API done; day-planner web page in `dashboard/`; pipeline dashboard and Flutter app **not started** |
+
+Tests: **317 passed** (`pytest -q`, offline, ~8 s).
+
+---
+
+## Setup
+
+Python 3.11+ (developed on 3.11.9, Windows).
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-cp .env.example .env            # fill GEMINI_API_KEY (and DATABASE_URL for --db)
+cp .env.example .env                 # PowerShell: Copy-Item .env.example .env
+```
 
-# Demo run: fetch Munnar, write recommender-format JSON (responses cached in .fetch_cache/)
-python -m fetch_engine.pipeline --region munnar --llm --out data/munnar_pois.json
+Fill `.env` (never commit it):
 
-# Re-run without internet (e.g. during the demo) using the cache from a previous run
+| Variable | Needed for | Notes |
+|---|---|---|
+| `GEMINI_API_KEY` | `--llm` categorisation, `RECOMMENDER_MODE=live` | Google AI Studio key |
+| `DATABASE_URL` | `--db`, `--apply-schema` | Supabase **Session pooler** URL (see below) |
+| `GOOGLE_PLACES_API_KEY` | `--google` only | optional |
+| `RECOMMENDER_MODE` | backend | `canned` (offline, rule-based) or `live` (Gemini) |
+| `WEATHER_MODE`, `MOCK_WEATHER` | backend | `mock` + `clear/rainy/...`, or `live` (Open-Meteo) |
+| `OVERPASS_URLS` | fetch | optional; comma-separated mirrors, tried in order |
+| `RECOMMENDER_FALLBACK` | backend | `canned` = use the offline ranking if Gemini fails twice (labelled `canned_fallback`); `none` = HTTP 502 |
+| `RECOMMENDER_TIMEOUT_S` | backend | seconds per Gemini reply (default 45); slower falls back to canned when `RECOMMENDER_FALLBACK=canned` |
+| `RECOMMENDER_CACHE` | backend | `1` = reuse Gemini replies for identical requests (in memory, still validated) |
+| `ROUTING_MODE` | backend | `osrm` (road times, cached in `.route_cache/`) or `haversine` (straight line ×1.4, offline) |
+| `START_LAT`, `START_LON` | backend | day start point (default Munnar town centre) |
+| `CORS_ORIGINS` | backend | origins allowed to call the API (default `http://localhost:5173,http://127.0.0.1:5173`) |
+| `ROUTE_SIMPLIFY_M` | backend | Douglas-Peucker tolerance for day geometry in metres (default 10; 0 = full OSRM shape) |
+| `VITE_API_URL` | dashboard | API base URL for the page (default `http://localhost:8000`) |
+| `LUNCH_START`, `LUNCH_MINUTES` | backend | daily lunch break (default 13:00, 60 min; `0` = off; request `include_lunch`) |
+
+OpenStreetMap (Overpass), Wikidata and Open-Meteo need **no API key**.
+
+**Supabase URL format.** The direct host `db.<ref>.supabase.co` is IPv6-only and does not resolve on IPv4-only
+networks. Use the Session pooler (port 5432; the 6543 transaction pooler breaks psycopg prepared statements):
+```
+DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+```
+No `[brackets]` around the password; URL-encode special characters (`@` → `%40`, `%` → `%25`).
+
+---
+
+## Testing
+
+All tests are offline: no network, no database, no LLM calls (a fake LLM client is installed by `tests/conftest.py`).
+
+```bash
+pytest -q                                   # everything (317)
+pytest -q tests/test_fetch_engine.py        # data fetching: parsing, dedup tiers, filters, categories (23)
+pytest -q tests/recommender                 # LLM recommender: shortlist, selection, cache, validator (101)
+pytest -q tests/backend                     # API, adapter, routing, replan, traces, weather (76)
+pytest -q tests --ignore=tests/recommender --ignore=tests/backend --ignore=tests/test_fetch_engine.py   # scheduler (110)
+python -m unittest tests.test_fetch_engine -v   # fetch engine without pytest
+```
+
+### Manual checks against live services (not part of the test suite)
+```bash
+# 1. Fetch Munnar to JSON only (no DB write); look at the category counts and the "Dropped ..." log lines
+python -m fetch_engine.pipeline --region munnar --llm --out data/munnar_pois.json -v
+
+# 2. Same thing offline from the cache (.fetch_cache/, 7-day TTL)
 python -m fetch_engine.pipeline --region munnar --offline --llm
 
-# Persist to Supabase Postgres
+# 3. Create/upgrade the DB table, then save (writes to Supabase)
 python -m fetch_engine.pipeline --apply-schema
-python -m fetch_engine.pipeline --region munnar --llm --db
+python -m fetch_engine.pipeline --region munnar --llm --db --out data/munnar_pois.json
 
-# Tests (offline, no network/database needed)
-python -m unittest tests.test_fetch_engine -v
+# 4. Backend end-to-end on the fetched data: plan -> simulate rain -> replan -> traces
+bash scripts/demo_backend.sh
 ```
 
-Notes: `entry_cost` is exported as 0 and visit duration / indoor flags are per-category defaults
-(OSM has no reliable data for them). Google backfill (`--google`) needs `GOOGLE_PLACES_API_KEY`.
+---
 
-## Backend pipeline (plan / replan API)
+## Day planner demo (from a clean terminal)
 
 ```bash
-bash scripts/demo_backend.sh                                           # offline demo: plan -> rain -> replan
-RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --port 8000   # API, Swagger at /docs
-uvicorn recommender.main:app --port 8001                               # standalone recommender (optional)
-pytest -q                                                              # all tests, offline
+# once: Python + Node deps, data, road-time cache
+python -m venv .venv && .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python -m fetch_engine.pipeline --region munnar --offline --llm --out data/munnar_pois.json   # from .fetch_cache
+python -m backend.app.services.routing --warm munnar     # ~16 OSRM calls; writes .route_cache/
+(cd dashboard && npm install)
+
+# terminal 1: backend in demo settings (real Gemini, canned fallback, reply cache, road routing)
+RECOMMENDER_MODE=live RECOMMENDER_FALLBACK=canned RECOMMENDER_CACHE=1 ROUTING_MODE=osrm WEATHER_MODE=mock   uvicorn backend.app.main:app --port 8000
+
+# terminal 2: the page on http://localhost:5173 (API from VITE_API_URL, default http://localhost:8000)
+cd dashboard && npm run dev
 ```
-Endpoints and JSON shapes: `docs/API_CONTRACTS.md`. Settings: `.env.example`.
+PowerShell: set the variables with `$env:RECOMMENDER_MODE="live"` etc. before `uvicorn`.
 
-### If Overpass is down (HTTP 502/504)
-The fetcher splits the OSM query into 7 small ones, tries 3 public servers with retries, and caches every
-group that succeeded, so just re-run to retry the rest. A partial result is logged as `PARTIAL`.
+**Pre-run before presenting:** restart the backend, then plan each demo profile once from the page (nature + tea,
+heritage + religious + museum, adventure + viewpoint; the day counts you will show). The Gemini reply (in memory,
+`RECOMMENDER_CACHE=1`) and the route geometry (`.route_cache/`) are then cached, so the live plans come back in ~1–2 s.
+A first live plan takes 5–30 s (one Gemini call); a reply slower than 45 s (`RECOMMENDER_TIMEOUT_S`) falls back to the
+canned ranking, labelled "Canned fallback" on the page.
+
+Without the backend: open http://localhost:5173/?mock=1 (or click "Show example plan" when the page cannot reach the
+planner) to show the saved real plan `docs/examples/plan_response_munnar_3day.json`.
+Screenshots: `cd dashboard && npx playwright install chromium && npm run screenshots` (writes `dashboard/screenshots/`).
+
+## Running
+
+**Demo settings** (in `.env`): `RECOMMENDER_MODE=live`, `RECOMMENDER_FALLBACK=canned`, `RECOMMENDER_CACHE=1`,
+`ROUTING_MODE=osrm`. Warm the road-time cache once while online, so the demo works without OSRM:
 ```bash
-python -m fetch_engine.pipeline --region munnar -v            # normal (uses cache <7 days old)
-python -m fetch_engine.pipeline --region munnar --refresh     # force re-fetch
-# Manual fallback: paste the printed query into https://overpass-turbo.eu -> Run -> Export -> raw OSM data (JSON)
-python -m fetch_engine.pipeline --region munnar --print-query osm
+python -m backend.app.services.routing --warm munnar     # ~16 OSRM calls, rate-limited; writes .route_cache/
+```
+
+```bash
+# Backend API (Swagger UI at http://localhost:8000/docs)
+RECOMMENDER_MODE=canned WEATHER_MODE=mock uvicorn backend.app.main:app --reload --port 8000
+
+# Standalone recommender service (live mode needs GEMINI_API_KEY)
+uvicorn recommender.main:app --port 8001
+```
+The backend reads `data/<region>_pois.json` (or `POI_DATA_FILE`) and merges curated facts from
+`data/overrides/<region>.json`. Endpoint shapes: `docs/API_CONTRACTS.md` (local doc).
+
+### Fetch engine options
+```
+--region munnar|thekkady|alleppey|kochi|varkala|wayanad   --bbox s,w,n,e
+--llm          Gemini fallback categorisation for places the rules cannot place
+--db           upsert into Postgres table fetched_pois      --apply-schema   create/upgrade table, exit
+--offline      cache only        --refresh   ignore cache   --google   Google Places backfill
+--osm-json F / --wikidata-json F    use a manual export     --print-query osm|wikidata
+--out F (recommender JSON)       --full-out F (full JSON with keys, sources, subcategory)   -v
+```
+
+### If Overpass is slow or down
+`overpass-api.de` round-robins between two backends (`lz4`, `z`); when one is full the shared name keeps
+failing. The default mirror list therefore names `lz4.` and `z.` directly, then private.coffee and kumi. Each of
+the 7 query groups is cached once it succeeds, so just re-run to retry the rest.
+```bash
+python -m fetch_engine.pipeline --region munnar --print-query osm      # paste into https://overpass-turbo.eu
 python -m fetch_engine.pipeline --region munnar --osm-json export.json --out data/munnar_pois.json
-# Wikidata equivalent: --print-query wikidata, run at query.wikidata.org, Download -> JSON, then --wikidata-json file.json
+```
+
+---
+
+## Changes log
+
+### 2026-10-21 (later) — road routing, start point, demo settings
+- Road travel times from OSRM (`backend/app/services/routing.py`): one `/table` matrix per plan (recommended + rain
+  reserve + start point), reused by replans; `/route` per day for the map geometry; disk cache `.route_cache/`;
+  10 s timeout, one retry, then an explicit Haversine ×1.4 fallback (`itinerary.routing.source`, warning, trace).
+- Each day starts at a start point (default Munnar town centre), so the first stop has a real travel leg.
+- Response: per day `route {geometry, legs, source}`, per visit `stay_minutes`; `cache_hit`, `itinerary.routing`,
+  `itinerary.start`.
+- Shortlist → Gemini → validator → diversity cap; one retry, `RECOMMENDER_FALLBACK`, in-memory `RECOMMENDER_CACHE`.
+- Data: schools/colleges and "Part of ..." fragments dropped (190 Munnar POIs); `wikidata_id` exported for the
+  backend; 15 more curated visit durations.
+
+### 2026-10-21 — live data, cleanup, worship sub-types
+- **Supabase**: fetch engine writes its own table `fetched_pois` (RLS on, no policies) instead of the existing
+  hand-designed `pois` table (district/climate model, left untouched). New column `subcategory`.
+- **Overpass root cause**: shared `overpass-api.de` name hit an overloaded backend; mirrors now list `lz4`/`z`
+  directly; 15 s connect timeout (was 120 s for connect+read); queries declare `[maxsize:64MiB]`.
+- **Cleanup**: name filter drops parking/resort/stay/hotel/lodge/homestay/spa/shop/store and placeholder names (each
+  logged); Gemini may answer `skip` for non-tourist places; a worship word in the name beats a weak OSM tag.
+- **Dedup Tier 3**: same normalised name within 2 km when one side has a Wikidata id; national parks by name alone.
+- **Categories**: Wikidata labels with spaces ("national park") now match underscore rules; all named places of
+  worship are fetched; `worship_site` carries `subcategory` = church | temple | mosque, used by the backend.
+- Munnar live run: 224 raw → 204 merged → 194 kept; saved to Supabase.
+
+### 2026-10-20 — backend pipeline
+- Recommender package (`recommender/`, canned + live modes, validator on both), backend API (plan, replan, simulate
+  rain, POIs, weather, traces), adapter recommender → scheduler, observability spans, offline demo script.
+- Scheduler fixes: replan used the trip start date for day N; destroy config + locked visits on replan.
+
+### Earlier
+- Fetch engine (PR #3), Overpass resilience (PR #4), scheduler (TOPTW: Phase 1, ALNS, local search).
+
+---
+
+## Repository layout
+```
+fetch_engine/   sources/ (osm, wikidata, google) · dedup · filters · enrichment/ · export · db · schema.sql · pipeline (CLI)
+recommender/    service (mode switch) · canned · recommendation (Gemini) · prompt · scoring · validator · main (FastAPI)
+backend/app/    main · config · observability · api/routes · schemas · services/ · scheduling/
+data/overrides/ curated per-region facts (estimates, marked with "source")
+scripts/        demo_backend.sh · show_itinerary.py
+tests/          scheduler · test_fetch_engine · recommender/ · backend/ · fixtures/
 ```

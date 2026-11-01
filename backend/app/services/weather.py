@@ -1,14 +1,3 @@
-"""
-Weather service: Open-Meteo forecast (no key) or a mock, behind one interface.
-
-WEATHER_MODE=live  -> OpenMeteoProvider (network)
-WEATHER_MODE=mock  -> MockWeatherProvider (MOCK_WEATHER=clear|cloudy|rain|...)
-
-Forecasts are mapped to the scheduler's WeatherCondition. The worst
-condition inside a time window decides (storm > heavy_rain > rain > hot >
-cloudy > clear).
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -23,7 +12,6 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 TIMEZONE = "Asia/Kolkata"
 HOT_CELSIUS = 35.0
 
-# Higher = worse; used to pick the decisive condition in a window.
 SEVERITY = {
     WeatherCondition.UNKNOWN: 0,
     WeatherCondition.CLEAR: 1,

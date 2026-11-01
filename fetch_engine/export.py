@@ -1,9 +1,3 @@
-"""Export conflated POIs to JSON for the recommender (and a richer full dump).
-
-visit_duration_minutes / entry_cost / indoor / outdoor are DEFAULTS per
-category, not sourced facts - entry_cost is 0 (unknown). Replace with real data
-when available.
-"""
 from __future__ import annotations
 
 import json
@@ -12,7 +6,6 @@ from pathlib import Path
 
 from .models import POI
 
-# Orbis taxonomy -> recommender category vocabulary.
 RECOMMENDER_CATEGORY = {
     "heritage_monument": "historical",
     "natural_landscape": "nature",
@@ -26,7 +19,6 @@ RECOMMENDER_CATEGORY = {
     "urban_leisure": "leisure",
 }
 
-# category -> (visit minutes, indoor)
 _DEFAULTS = {
     "heritage_monument": (60, False),
     "natural_landscape": (90, False),
@@ -52,6 +44,8 @@ def to_recommender_json(pois: list[POI], region: str) -> list[dict]:
                 "poi_id": f"{prefix}_{n:03d}",
                 "name": p.name,
                 "category": RECOMMENDER_CATEGORY[p.category],
+                "subcategory": p.subcategory,
+                "wikidata_id": p.wikidata_id,
                 "description": p.description or f"{p.name} ({p.category.replace('_', ' ')}).",
                 "latitude": round(p.latitude, 6),
                 "longitude": round(p.longitude, 6),
@@ -70,6 +64,7 @@ def to_full_json(pois: list[POI]) -> list[dict]:
             "key": p.key,
             "name": p.name,
             "category": p.category,
+            "subcategory": p.subcategory,
             "latitude": p.latitude,
             "longitude": p.longitude,
             "osm_id": p.osm_id,

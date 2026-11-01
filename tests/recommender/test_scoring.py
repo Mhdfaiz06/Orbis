@@ -1,4 +1,3 @@
-
 from recommender.scoring import calculate_budget_score
 
 
@@ -28,8 +27,6 @@ def test_entry_cost_just_above_ten_percent():
 
 def test_zero_entry_cost():
     assert calculate_budget_score(5000, 0) == 1
-
-
 
 
 import pytest

@@ -1,15 +1,3 @@
-"""
-Load region POIs (fetch-engine export format) and apply curated overrides.
-
-POI file:       data/<region>_pois.json   (or POI_DATA_FILE)
-Overrides file: data/overrides/<region>.json (optional)
-
-Overrides patch facts the fetch engine cannot source (opening windows,
-closed weekdays, entry cost, visit duration, indoor/outdoor). They are
-matched by poi_id or by normalised name, because fetch-engine ids are
-positional and can change between runs.
-"""
-
 from __future__ import annotations
 
 import json
@@ -22,10 +10,10 @@ from recommender.models import POI as RecommenderPOI
 
 logger = logging.getLogger(__name__)
 
-# Keys of the fetch engine -> recommender contract (API_CONTRACTS §1).
 CONTRACT_FIELDS = tuple(RecommenderPOI.model_fields)
 
-# Override keys that replace a contract field.
+_EXTRA_FIELDS = ("subcategory", "wikidata_id")
+
 _FIELD_OVERRIDES = ("entry_cost", "visit_duration_minutes", "indoor", "outdoor")
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -65,6 +53,10 @@ def _validate_poi_rows(rows, path: Path) -> list[dict]:
             poi = RecommenderPOI.model_validate(row).model_dump()
         except ValueError as e:
             raise POIDataError(f"Invalid POI in {path}: {e}") from e
+
+        for key in _EXTRA_FIELDS:
+            if row.get(key) is not None:
+                poi[key] = row[key]
 
         if poi["poi_id"] in seen:
             raise POIDataError(f"Duplicate poi_id '{poi['poi_id']}' in {path}.")
@@ -125,13 +117,7 @@ def load_overrides(region: str, data_dir: Path) -> list[dict]:
 
 
 def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
-    """
-    Return copies of the POIs with override facts merged in.
-
-    Adds optional keys: opening_windows, closed_weekdays, override_source.
-    """
-
-    patched = [dict(poi) for poi in pois]
+    patched = [dict(poi, entry_cost_known=False) for poi in pois]
 
     for entry in overrides:
         names = {normalise_name(n) for n in entry.get("match", [])}
@@ -159,6 +145,9 @@ def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
 
             poi["override_source"] = entry["source"]
 
+            if "entry_cost" in entry:
+                poi["entry_cost_known"] = True
+
     return patched
 
 
@@ -167,12 +156,6 @@ def load_region_pois(
     data_dir: Path,
     data_file: Optional[Path] = None,
 ) -> list[dict]:
-    """
-    Load, validate and patch the POIs for a region.
-
-    Raises POIDataError with a clear message if the file is missing.
-    """
-
     path = data_file or region_poi_file(region, data_dir)
 
     if not path.exists():

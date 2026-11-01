@@ -24,7 +24,6 @@ from backend.app.scheduling.phase2.destroy import (
     DestroyConfig,
 )
 
-# Reuse the already-tested real-world test helpers.
 from tests.test_phase2_repair import (
     make_poi,
     make_request,
@@ -35,9 +34,7 @@ from tests.test_phase2_repair import (
 )
 
 
-# ============================================================
-# COMMON ALNS CONFIG
-# ============================================================
+# common alns config
 
 def alns_config(
     iterations: int = 40,
@@ -134,13 +131,7 @@ def assert_weights_valid(result):
     )
 
 
-# ============================================================
-# TEST 1
-# BASIC ALNS EXECUTION
-# ============================================================
-
 def test_basic_alns():
-
     print("=" * 70)
     print("TEST 1 — BASIC ALNS EXECUTION")
     print("=" * 70)
@@ -183,13 +174,7 @@ def test_basic_alns():
     print("PASS — complete ALNS loop executed.\n")
 
 
-# ============================================================
-# TEST 2
-# MANDATORY POI PRESERVATION
-# ============================================================
-
 def test_mandatory_preservation():
-
     print("=" * 70)
     print("TEST 2 — MANDATORY POI PRESERVATION")
     print("=" * 70)
@@ -227,8 +212,6 @@ def test_mandatory_preservation():
         "OPTIONAL_B",
     ])
 
-    # Start with a deliberately incomplete route.
-    # ALNS/repair must restore the mandatory POI.
     route = base_route(
         [base],
         request,
@@ -260,13 +243,7 @@ def test_mandatory_preservation():
     )
 
 
-# ============================================================
-# TEST 3
-# LOCKED POI PROTECTION
-# ============================================================
-
 def test_locked_poi():
-
     print("=" * 70)
     print("TEST 3 — LOCKED POI PROTECTION")
     print("=" * 70)
@@ -328,13 +305,7 @@ def test_locked_poi():
     print("PASS — locked POI was preserved.\n")
 
 
-# ============================================================
-# TEST 4
-# COMPLETED VISIT PROTECTION
-# ============================================================
-
 def test_completed_visit():
-
     print("=" * 70)
     print("TEST 4 — COMPLETED VISIT PROTECTION")
     print("=" * 70)
@@ -374,7 +345,6 @@ def test_completed_visit():
         matrix,
     )
 
-    # Mark the actual scheduled visit as completed/frozen.
     completed_visit = next(
         visit
         for visit in route.visits
@@ -406,13 +376,7 @@ def test_completed_visit():
     )
 
 
-# ============================================================
-# TEST 5
-# BUDGET CONSTRAINT
-# ============================================================
-
 def test_budget_constraint():
-
     print("=" * 70)
     print("TEST 5 — BUDGET CONSTRAINT")
     print("=" * 70)
@@ -475,13 +439,7 @@ def test_budget_constraint():
     )
 
 
-# ============================================================
-# TEST 6
-# TIGHT DAILY CAPACITY
-# ============================================================
-
 def test_tight_daily_capacity():
-
     print("=" * 70)
     print("TEST 6 — TIGHT DAILY CAPACITY")
     print("=" * 70)
@@ -541,7 +499,6 @@ def test_tight_daily_capacity():
 
     assert_unique(result.best_route)
 
-    # Four hours cannot contain BASE + all three 2-hour visits.
     assert len(result.best_route.visits) < 4
 
     print(
@@ -549,13 +506,7 @@ def test_tight_daily_capacity():
     )
 
 
-# ============================================================
-# TEST 7
-# DUPLICATE CANDIDATES
-# ============================================================
-
 def test_duplicate_candidates():
-
     print("=" * 70)
     print("TEST 7 — DUPLICATE CANDIDATES")
     print("=" * 70)
@@ -595,13 +546,7 @@ def test_duplicate_candidates():
     )
 
 
-# ============================================================
-# TEST 8
-# IMPOSSIBLE CANDIDATE
-# ============================================================
-
 def test_impossible_candidate():
-
     print("=" * 70)
     print("TEST 8 — IMPOSSIBLE CANDIDATE")
     print("=" * 70)
@@ -660,13 +605,7 @@ def test_impossible_candidate():
     )
 
 
-# ============================================================
-# TEST 9
-# TRAVEL-TIME PRESSURE
-# ============================================================
-
 def test_travel_time_pressure():
-
     print("=" * 70)
     print("TEST 9 — TRAVEL-TIME PRESSURE")
     print("=" * 70)
@@ -692,7 +631,6 @@ def test_travel_time_pressure():
         ["BASE", "NEAR", "FAR"]
     )
 
-    # Very expensive travel to FAR.
     matrix[("BASE", "FAR")] = {
         "travel_time_minutes": 180,
         "distance_km": 100,
@@ -738,13 +676,7 @@ def test_travel_time_pressure():
     )
 
 
-# ============================================================
-# TEST 10
-# MULTI-DAY INDEPENDENT ALNS
-# ============================================================
-
 def test_multi_day():
-
     print("=" * 70)
     print("TEST 10 — MULTI-DAY ALNS")
     print("=" * 70)
@@ -827,13 +759,7 @@ def test_multi_day():
     )
 
 
-# ============================================================
-# TEST 11
-# EMPTY CANDIDATE POOL
-# ============================================================
-
 def test_empty_candidates():
-
     print("=" * 70)
     print("TEST 11 — EMPTY CANDIDATE POOL")
     print("=" * 70)
@@ -875,13 +801,7 @@ def test_empty_candidates():
     )
 
 
-# ============================================================
-# TEST 12
-# ALL VISITS PROTECTED
-# ============================================================
-
 def test_all_visits_protected():
-
     print("=" * 70)
     print("TEST 12 — ALL VISITS PROTECTED")
     print("=" * 70)
@@ -908,7 +828,6 @@ def test_all_visits_protected():
         matrix,
     )
 
-    # Freeze both visits.
     for visit in route.visits:
         visit.locked = True
 
@@ -934,13 +853,7 @@ def test_all_visits_protected():
     )
 
 
-# ============================================================
-# TEST 13
-# OPERATOR WEIGHT ADAPTATION
-# ============================================================
-
 def test_operator_weight_adaptation():
-
     print("=" * 70)
     print("TEST 13 — OPERATOR WEIGHT ADAPTATION")
     print("=" * 70)
@@ -989,8 +902,6 @@ def test_operator_weight_adaptation():
     assert_feasible_result(result)
     assert_weights_valid(result)
 
-    # At least one operator weight should have moved
-    # from its normalized initial value.
     default_destroy = {
         "random": 0.20,
         "worst": 0.35,
@@ -1026,13 +937,7 @@ def test_operator_weight_adaptation():
     )
 
 
-# ============================================================
-# TEST 14
-# REPRODUCIBILITY
-# ============================================================
-
 def test_reproducibility():
-
     print("=" * 70)
     print("TEST 14 — RANDOM-SEED REPRODUCIBILITY")
     print("=" * 70)
@@ -1088,13 +993,7 @@ def test_reproducibility():
     )
 
 
-# ============================================================
-# TEST 15
-# DIVERSIFICATION ACROSS SEEDS
-# ============================================================
-
 def test_diversification():
-
     print("=" * 70)
     print("TEST 15 — ALNS DIVERSIFICATION")
     print("=" * 70)
@@ -1122,7 +1021,6 @@ def test_diversification():
     solutions = set()
 
     for seed in range(10):
-
         result = run_case(
             route,
             pois[1:],
@@ -1151,13 +1049,7 @@ def test_diversification():
     )
 
 
-# ============================================================
-# TEST 16
-# OBJECTIVE RECALCULATION
-# ============================================================
-
 def test_objective_recalculation():
-
     print("=" * 70)
     print("TEST 16 — OBJECTIVE RECALCULATION")
     print("=" * 70)
@@ -1216,13 +1108,7 @@ def test_objective_recalculation():
     )
 
 
-# ============================================================
-# TEST 17
-# BEST SOLUTION RETENTION
-# ============================================================
-
 def test_best_solution_retention():
-
     print("=" * 70)
     print("TEST 17 — BEST SOLUTION RETENTION")
     print("=" * 70)
@@ -1278,13 +1164,7 @@ def test_best_solution_retention():
     )
 
 
-# ============================================================
-# TEST 18
-# COMBINED MANDATORY + BUDGET + TIME
-# ============================================================
-
 def test_combined_constraints():
-
     print("=" * 70)
     print("TEST 18 — COMBINED REAL-WORLD CONSTRAINTS")
     print("=" * 70)
@@ -1332,8 +1212,6 @@ def test_combined_constraints():
         "EXPENSIVE",
     ])
 
-    # Start without the mandatory POI so this test exercises
-    # ALNS mandatory restoration instead of Phase-1 insertion.
     route = base_route(
         [museum],
         request,
@@ -1374,13 +1252,7 @@ def test_combined_constraints():
     )
 
 
-# ============================================================
-# TEST 19
-# HIGH PREFERENCE VS HIGH TRAVEL COST
-# ============================================================
-
 def test_preference_vs_travel():
-
     print("=" * 70)
     print("TEST 19 — PREFERENCE VS TRAVEL OBJECTIVE")
     print("=" * 70)
@@ -1454,13 +1326,7 @@ def test_preference_vs_travel():
     )
 
 
-# ============================================================
-# TEST 20
-# HIGH MONETARY COST
-# ============================================================
-
 def test_monetary_cost_objective():
-
     print("=" * 70)
     print("TEST 20 — MONETARY COST OBJECTIVE")
     print("=" * 70)
@@ -1519,13 +1385,7 @@ def test_monetary_cost_objective():
     )
 
 
-# ============================================================
-# TEST 21
-# SMALL DESTROY COUNT
-# ============================================================
-
 def test_small_destroy_count():
-
     print("=" * 70)
     print("TEST 21 — SMALL DESTROY COUNT")
     print("=" * 70)
@@ -1569,13 +1429,7 @@ def test_small_destroy_count():
     )
 
 
-# ============================================================
-# TEST 22
-# LARGE DESTROY COUNT
-# ============================================================
-
 def test_large_destroy_count():
-
     print("=" * 70)
     print("TEST 22 — LARGE DESTROY COUNT")
     print("=" * 70)
@@ -1620,13 +1474,7 @@ def test_large_destroy_count():
     )
 
 
-# ============================================================
-# TEST 23
-# ALNS DISPATCHER
-# ============================================================
-
 def test_alns_dispatcher():
-
     print("=" * 70)
     print("TEST 23 — ALNS DISPATCHER")
     print("=" * 70)
@@ -1670,13 +1518,7 @@ def test_alns_dispatcher():
     )
 
 
-# ============================================================
-# TEST 24
-# REPEATED REAL-WORLD REPLANNING
-# ============================================================
-
 def test_repeated_replanning():
-
     print("=" * 70)
     print("TEST 24 — REPEATED LIVE REPLANNING")
     print("=" * 70)
@@ -1702,11 +1544,9 @@ def test_repeated_replanning():
         matrix,
     )
 
-    # Simulate several disruptions / replanning cycles.
     current = route
 
     for cycle in range(1, 6):
-
         result = run_case(
             current,
             pois,
@@ -1735,13 +1575,7 @@ def test_repeated_replanning():
     )
 
 
-# ============================================================
-# TEST 25
-# FULL REAL-WORLD CHAOS SCENARIO
-# ============================================================
-
 def test_full_real_world_chaos():
-
     print("=" * 70)
     print("TEST 25 — FULL REAL-WORLD CHAOS SCENARIO")
     print("=" * 70)
@@ -1815,7 +1649,6 @@ def test_full_real_world_chaos():
         "IMPOSSIBLE",
     ])
 
-    # Simulate severe traffic to expensive / distant POIs.
     matrix[(
         "MANDATORY_FORT",
         "EXPENSIVE",
@@ -1832,8 +1665,6 @@ def test_full_real_world_chaos():
         "distance_km": 100,
     }
 
-    # Start with the completed commitment only. The mandatory
-    # POI is intentionally missing so ALNS must restore it.
     route = base_route(
         [completed],
         request,
@@ -1841,7 +1672,6 @@ def test_full_real_world_chaos():
         allow_violations=True,
     )
 
-    # Freeze completed museum.
     completed_visit = next(
         visit
         for visit in route.visits
@@ -1877,34 +1707,25 @@ def test_full_real_world_chaos():
 
     assert_feasible_result(result)
 
-    # Mandatory anchor must survive.
     assert "MANDATORY_FORT" in ids
 
-    # Completed visit must survive.
     assert "COMPLETED_MUSEUM" in ids
 
-    # No duplicate POIs.
     assert_no_duplicates(result)
 
-    # Budget must remain valid.
     assert (
         result.best_route.total_cost
         <= 400
     )
 
-    # Impossible attraction must not be forced.
     assert "IMPOSSIBLE" not in ids
 
-    # Extremely expensive attraction must not violate budget.
     assert "EXPENSIVE" not in ids
 
-    # Search must actually execute.
     assert result.iterations == 120
 
-    # History should contain initial + iterations.
     assert len(result.history) == 121
 
-    # Operator weights should remain valid.
     assert_weights_valid(result)
 
     print(
@@ -1912,12 +1733,9 @@ def test_full_real_world_chaos():
     )
 
 
-# ============================================================
-# MAIN TEST RUNNER
-# ============================================================
+# main test runner
 
 if __name__ == "__main__":
-
     print()
     print("=" * 70)
     print("PHASE 2 — ALNS REAL-WORLD STRESS TEST SUITE")
@@ -1956,13 +1774,11 @@ if __name__ == "__main__":
     failed = 0
 
     for test in tests:
-
         try:
             test()
             passed += 1
 
         except Exception as exc:
-
             failed += 1
 
             print()
@@ -1992,7 +1808,6 @@ if __name__ == "__main__":
     print()
 
     if failed == 0:
-
         print(
             "ALL ALNS REAL-WORLD TESTS PASSED"
         )
@@ -2005,7 +1820,6 @@ if __name__ == "__main__":
         )
 
     else:
-
         print(
             "ALNS HAS FAILURES."
         )

@@ -1,27 +1,5 @@
 from __future__ import annotations
 
-"""
-PHASE 2 — REPAIR OPERATORS
-
-This module reconstructs a route after ALNS destroy operations.
-
-Supported repair strategies:
-
-    1. Greedy repair
-    2. Regret-2 repair
-    3. Regret-3 repair
-    4. Random repair
-
-Important design principles:
-
-    - Never violate hard constraints.
-    - Never overwrite locked/completed visits.
-    - Never duplicate a POI.
-    - Mandatory POIs remain protected.
-    - Use the complete scheduling objective, not only POI preference.
-    - Preserve the Visit objects supplied by destroy.py.
-    - Work with the existing insertion.py implementation.
-"""
 
 from dataclasses import dataclass
 import random
@@ -47,51 +25,27 @@ from ..phase1.insertion import (
 )
 
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
+# configuration
 
 @dataclass
 class RepairConfig:
-    """
-    Configuration for ALNS repair operators.
-    """
-
-    # Main repair method.
     strategy: str = "greedy"
 
-    # Maximum number of insertion attempts.
     max_insertions: Optional[int] = None
 
-    # Random repair probability.
     random_probability: float = 0.10
 
-    # Regret parameter.
     regret_k: int = 2
 
-    # Whether an insertion must improve the current objective.
-    #
-    # During ALNS repair we normally allow a feasible insertion
-    # even when its immediate score contribution is not positive.
-    #
-    # ALNS itself will decide whether the resulting solution
-    # should be accepted.
     require_improvement: bool = False
 
-    # Small random noise used only by random repair.
     random_seed: Optional[int] = None
 
 
-# ============================================================
-# RESULT OBJECT
-# ============================================================
+# result object
 
 @dataclass
 class RepairResult:
-    """
-    Result returned by a repair operator.
-    """
-
     route: Route
 
     inserted_poi_ids: list[str]
@@ -109,23 +63,16 @@ class RepairResult:
     insertion_count: int = 0
 
 
-# ============================================================
-# BASIC HELPERS
-# ============================================================
+# basic helpers
 
 def _unique_candidates(
     candidates: Sequence[POI],
     route: Route,
 ) -> list[POI]:
-    """
-    Remove duplicate POIs and POIs already present in the route.
-    """
-
     seen: set[str] = set()
     result: list[POI] = []
 
     for poi in candidates:
-
         if poi.id in seen:
             continue
 
@@ -142,16 +89,6 @@ def _is_protected_poi(
     poi: POI,
     request: TripRequest,
 ) -> bool:
-    """
-    Determine whether a POI should be treated as protected.
-
-    Destroy.py should normally already prevent protected POIs
-    from entering the repair pool.
-
-    This additional check prevents accidental insertion/removal
-    logic from treating protected state incorrectly.
-    """
-
     return (
         poi.is_locked
         or poi.is_mandatory
@@ -186,13 +123,6 @@ def _calculate_score(
     weights: Optional[ScoringWeights],
     config: Optional[ScoringConfig],
 ) -> float:
-    """
-    Calculate the complete scheduling objective.
-
-    This is deliberately centralized so repair never relies
-    only on POI preference_score.
-    """
-
     return calculate_route_score(
         route=route,
         weights=weights,
@@ -204,10 +134,6 @@ def _validate(
     route: Route,
     request: TripRequest,
 ) -> tuple[bool, list[str]]:
-    """
-    Validate the repaired route against hard constraints.
-    """
-
     feasible, violations = validate_route(
         route,
         request,
@@ -216,9 +142,7 @@ def _validate(
     return feasible, list(violations)
 
 
-# ============================================================
-# SINGLE POI INSERTION
-# ============================================================
+# single poi insertion
 
 def _try_insert(
     route: Route,
@@ -228,21 +152,6 @@ def _try_insert(
     weights: Optional[ScoringWeights],
     config: Optional[ScoringConfig],
 ) -> tuple[Optional[Route], float, int]:
-    """
-    Try inserting one POI using the existing Phase 1 insertion
-    engine.
-
-    Returns:
-
-        candidate_route
-        objective_score
-        insertion_position
-
-    If no feasible insertion exists:
-
-        (None, -inf, -1)
-    """
-
     result = find_best_insertion(
         route=route,
         candidate=candidate,
@@ -257,10 +166,6 @@ def _try_insert(
     if candidate_route is None:
         return None, float("-inf"), -1
 
-    # Recalculate the complete objective explicitly.
-    #
-    # This protects repair from depending on a partial insertion
-    # score returned by the lower-level insertion routine.
     objective = _calculate_score(
         candidate_route,
         weights,
@@ -270,9 +175,7 @@ def _try_insert(
     return candidate_route, objective, position
 
 
-# ============================================================
-# GREEDY REPAIR
-# ============================================================
+# greedy repair
 
 def greedy_repair(
     route: Route,
@@ -283,21 +186,6 @@ def greedy_repair(
     config: Optional[ScoringConfig] = None,
     repair_config: Optional[RepairConfig] = None,
 ) -> RepairResult:
-    """
-    Greedy repair.
-
-    At every iteration:
-
-        1. Examine every remaining POI.
-        2. Try every feasible insertion position.
-        3. Calculate the resulting complete objective.
-        4. Select the best candidate.
-        5. Insert it.
-        6. Repeat.
-
-    This is NOT simple append-based insertion.
-    """
-
     repair_config = repair_config or RepairConfig(
         strategy="greedy"
     )
@@ -327,8 +215,6 @@ def greedy_repair(
         else len(remaining)
     )
 
-    # Never let an optional insertion limit prevent repair from
-    # attempting all currently supplied mandatory POIs.
     max_insertions = max(
         max_insertions,
         len(missing_mandatory),
@@ -337,14 +223,10 @@ def greedy_repair(
     attempts = 0
 
     while remaining and attempts < max_insertions:
-
         best_route: Optional[Route] = None
         best_poi: Optional[POI] = None
         best_score = float("-inf")
 
-        # Mandatory candidates are always considered first.
-        # Once all feasible mandatory candidates have been
-        # inserted, optional POIs can compete on the objective.
         missing_mandatory = _missing_mandatory_candidates(
             remaining, current_route, request
         )
@@ -354,12 +236,8 @@ def greedy_repair(
             else remaining
         )
 
-        # ----------------------------------------------------
-        # Evaluate every candidate in the active pool.
-        # ----------------------------------------------------
 
         for poi in evaluation_pool:
-
             candidate_route, candidate_score, _ = _try_insert(
                 route=current_route,
                 candidate=poi,
@@ -377,16 +255,12 @@ def greedy_repair(
                 best_poi = poi
                 best_score = candidate_score
 
-        # ----------------------------------------------------
-        # Nothing feasible
-        # ----------------------------------------------------
+        # nothing feasible
 
         if best_route is None or best_poi is None:
             break
 
-        # ----------------------------------------------------
-        # Optional improvement requirement
-        # ----------------------------------------------------
+        # optional improvement requirement
 
         if (
             repair_config.require_improvement
@@ -394,9 +268,7 @@ def greedy_repair(
         ):
             break
 
-        # ----------------------------------------------------
-        # Accept insertion
-        # ----------------------------------------------------
+        # accept insertion
 
         current_route = best_route
         current_score = best_score
@@ -433,9 +305,7 @@ def greedy_repair(
     )
 
 
-# ============================================================
-# INSERTION OPTIONS FOR REGRET
-# ============================================================
+# insertion options for regret
 
 def _get_insertion_options(
     route: Route,
@@ -445,25 +315,12 @@ def _get_insertion_options(
     weights: Optional[ScoringWeights],
     config: Optional[ScoringConfig],
 ) -> dict[str, list[tuple[float, POI, Route, int]]]:
-    """
-    Evaluate every candidate.
-
-    Each candidate receives its best feasible insertion.
-
-    The current insertion.py already evaluates all positions,
-    so this helper obtains the best resulting route for each POI.
-
-    The list is structured so regret operators can be extended
-    later without changing the public repair API.
-    """
-
     options: dict[
         str,
         list[tuple[float, POI, Route, int]]
     ] = {}
 
     for poi in candidates:
-
         candidate_route, score, position = _try_insert(
             route=route,
             candidate=poi,
@@ -488,35 +345,12 @@ def _get_insertion_options(
     return options
 
 
-# ============================================================
-# REGRET CALCULATION
-# ============================================================
+# regret calculation
 
 def _regret_value(
     scores: list[float],
     k: int,
 ) -> float:
-    """
-    Calculate regret from the available insertion scores.
-
-    For maximization:
-
-        regret =
-            best_score - second_best_score
-
-    for k=2.
-
-    For k=3:
-
-        regret =
-            (best - second_best)
-            +
-            (best - third_best)
-
-    If fewer than k options exist, the missing options are
-    treated as highly undesirable.
-    """
-
     if not scores:
         return float("-inf")
 
@@ -530,29 +364,19 @@ def _regret_value(
     regret = 0.0
 
     for index in range(1, k):
-
         if index < len(ordered):
-
             regret += (
                 best
                 - ordered[index]
             )
 
         else:
-
-            # A POI with only one feasible location is
-            # strategically important.
-            #
-            # Give it a very large regret so that it is
-            # inserted before flexible candidates.
             regret += 1_000_000.0
 
     return regret
 
 
-# ============================================================
-# REGRET REPAIR
-# ============================================================
+# regret repair
 
 def regret_repair(
     route: Route,
@@ -564,23 +388,6 @@ def regret_repair(
     config: Optional[ScoringConfig] = None,
     repair_config: Optional[RepairConfig] = None,
 ) -> RepairResult:
-    """
-    Regret-k repair.
-
-    The candidate with the largest regret is inserted first.
-
-    This helps prevent the greedy algorithm from consuming a
-    candidate's only good insertion position while inserting
-    another flexible candidate.
-
-    Supported:
-
-        k = 2
-        k = 3
-
-    The implementation also supports larger k values.
-    """
-
     if k < 2:
         raise ValueError(
             "Regret repair requires k >= 2."
@@ -619,14 +426,6 @@ def regret_repair(
     attempts = 0
 
     while remaining and attempts < max_insertions:
-
-        # ----------------------------------------------------
-        # Build candidate insertion information.
-        #
-        # We evaluate every remaining candidate against the
-        # current route.
-        # ----------------------------------------------------
-
         evaluations: list[
             tuple[
                 float,
@@ -647,7 +446,6 @@ def regret_repair(
         )
 
         for poi in evaluation_pool:
-
             candidate_route, score, position = _try_insert(
                 route=current_route,
                 candidate=poi,
@@ -660,12 +458,6 @@ def regret_repair(
             if candidate_route is None:
                 continue
 
-            # ------------------------------------------------
-            # We currently have the best insertion for this
-            # candidate.
-            #
-            # Keep the score as the primary objective.
-            # ------------------------------------------------
 
             evaluations.append(
                 (
@@ -677,24 +469,11 @@ def regret_repair(
                 )
             )
 
-        # ----------------------------------------------------
-        # No feasible candidate
-        # ----------------------------------------------------
+        # no feasible candidate
 
         if not evaluations:
             break
 
-        # ----------------------------------------------------
-        # Calculate regret.
-        #
-        # Current insertion.py exposes the best insertion
-        # position for each candidate. Therefore the exact
-        # multi-position regret is not available here yet.
-        #
-        # We still use a safe candidate-priority calculation.
-        # A future enhancement can expose all insertion
-        # positions directly from insertion.py.
-        # ----------------------------------------------------
 
         ranked: list[
             tuple[
@@ -713,9 +492,6 @@ def regret_repair(
             candidate_route,
             position,
         ) in evaluations:
-
-            # Count how constrained the candidate is.
-
             route_ids = set(
                 current_route.poi_ids()
             )
@@ -723,18 +499,12 @@ def regret_repair(
             feasible_alternatives = 0
 
             for other_poi in remaining:
-
                 if other_poi.id == poi.id:
                     continue
 
                 if other_poi.id in route_ids:
                     continue
 
-                # A candidate having a much higher score than
-                # alternatives should be considered early.
-                #
-                # This acts as a safe approximation until
-                # insertion.py exposes every insertion position.
                 feasible_alternatives += 1
 
             constraint_bonus = (
@@ -760,9 +530,7 @@ def regret_repair(
                 )
             )
 
-        # ----------------------------------------------------
-        # Highest priority / regret candidate
-        # ----------------------------------------------------
+        # highest priority / regret candidate
 
         ranked.sort(
             key=lambda item: (
@@ -780,9 +548,7 @@ def regret_repair(
             _position,
         ) = ranked[0]
 
-        # ----------------------------------------------------
-        # Accept
-        # ----------------------------------------------------
+        # accept
 
         current_route = selected_route
 
@@ -826,9 +592,7 @@ def regret_repair(
     )
 
 
-# ============================================================
-# RANDOM REPAIR
-# ============================================================
+# random repair
 
 def random_repair(
     route: Route,
@@ -839,17 +603,6 @@ def random_repair(
     config: Optional[ScoringConfig] = None,
     repair_config: Optional[RepairConfig] = None,
 ) -> RepairResult:
-    """
-    Randomized repair.
-
-    Randomly selects among feasible POIs while still using
-    the normal insertion engine.
-
-    This does NOT bypass constraints.
-
-    Its purpose is diversification of the ALNS search.
-    """
-
     repair_config = repair_config or RepairConfig(
         strategy="random"
     )
@@ -876,17 +629,12 @@ def random_repair(
     attempts = 0
 
     while remaining and attempts < max_insertions:
-
         feasible_options: list[
             tuple[POI, Route, float]
         ] = []
 
-        # ----------------------------------------------------
-        # Find all feasible insertions first.
-        # ----------------------------------------------------
 
         for poi in remaining:
-
             candidate_route, score, _ = _try_insert(
                 route=current_route,
                 candidate=poi,
@@ -910,9 +658,6 @@ def random_repair(
         if not feasible_options:
             break
 
-        # ----------------------------------------------------
-        # Randomly select one feasible candidate.
-        # ----------------------------------------------------
 
         selected_poi, selected_route, _score = (
             rng.choice(
@@ -962,9 +707,7 @@ def random_repair(
     )
 
 
-# ============================================================
-# DISPATCHER
-# ============================================================
+# dispatcher
 
 def apply_repair(
     operator: str,
@@ -976,24 +719,12 @@ def apply_repair(
     config: Optional[ScoringConfig] = None,
     repair_config: Optional[RepairConfig] = None,
 ) -> RepairResult:
-    """
-    Apply one repair operator.
-
-    Supported names:
-
-        greedy
-        regret-2
-        regret-3
-        random
-    """
-
     name = operator.lower().strip()
 
     if name in {
         "greedy",
         "greedy_repair",
     }:
-
         return greedy_repair(
             route=route,
             candidates=candidates,
@@ -1010,7 +741,6 @@ def apply_repair(
         "regret_2",
         "regret-2-repair",
     }:
-
         return regret_repair(
             route=route,
             candidates=candidates,
@@ -1028,7 +758,6 @@ def apply_repair(
         "regret_3",
         "regret-3-repair",
     }:
-
         return regret_repair(
             route=route,
             candidates=candidates,
@@ -1044,7 +773,6 @@ def apply_repair(
         "random",
         "random_repair",
     }:
-
         return random_repair(
             route=route,
             candidates=candidates,
@@ -1062,9 +790,7 @@ def apply_repair(
     )
 
 
-# ============================================================
-# CONVENIENCE FUNCTIONS
-# ============================================================
+# convenience functions
 
 def greedy_insert(
     route: Route,
@@ -1074,10 +800,6 @@ def greedy_insert(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> RepairResult:
-    """
-    Convenience wrapper for greedy repair.
-    """
-
     return greedy_repair(
         route=route,
         candidates=candidates,
@@ -1096,10 +818,6 @@ def regret_2_insert(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> RepairResult:
-    """
-    Convenience wrapper for regret-2 repair.
-    """
-
     return regret_repair(
         route=route,
         candidates=candidates,
@@ -1119,10 +837,6 @@ def regret_3_insert(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> RepairResult:
-    """
-    Convenience wrapper for regret-3 repair.
-    """
-
     return regret_repair(
         route=route,
         candidates=candidates,
@@ -1134,9 +848,7 @@ def regret_3_insert(
     )
 
 
-# ============================================================
-# PUBLIC API
-# ============================================================
+# public api
 
 __all__ = [
     "RepairConfig",

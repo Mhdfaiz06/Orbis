@@ -44,7 +44,6 @@ def test_schedule_trip_and_replan_end_to_end():
     assert len(day_1.visits) >= 1
     assert "poi_0" in day_1.poi_ids()
 
-    # Test dynamic replanning on sudden rain
     rain_disruption = Disruption(
         reason="Heavy rain in the afternoon",
         affected_poi_ids=["poi_2"],

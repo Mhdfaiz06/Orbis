@@ -1,20 +1,32 @@
-
 import json
 
 
-def build_recommendation_prompt(user_preferences, pois):
+def _count_rule(min_results, max_results):
+    """How many places to return; relevance still wins over the count."""
 
+    if max_results is None:
+        return ""
+
+    minimum = min_results if min_results is not None else 0
+
+    return (
+        f"- Return at most {max_results} places, best first.\n"
+        f"- If at least {minimum} candidates are relevant, return at least\n"
+        f"  {minimum}; the scheduler needs spare places to choose from.\n"
+    )
+
+
+def build_recommendation_prompt(user_preferences, pois, min_results=None, max_results=None):
     user_json = json.dumps(
         user_preferences,
         indent=2,
         ensure_ascii=False
     )
 
-    pois_json = json.dumps(
-        pois,
-        indent=2,
-        ensure_ascii=False
-    )
+    pois_json = "[\n" + ",\n".join(
+        json.dumps(poi, ensure_ascii=False, separators=(",", ":"))
+        for poi in pois
+    ) + "\n]"
 
     prompt = f"""
 You are the POI Recommendation Module of an
@@ -67,7 +79,7 @@ RELEVANCE RULES:
 - If no suitable candidates exist and no must-visit POI
   needs to be included, return an empty list.
 - Do not invent places or information.
-
+{_count_rule(min_results, max_results)}
 IMPORTANT SCORE RULES:
 - Python calculates budget_match.
 - Python calculates weather_suitability.

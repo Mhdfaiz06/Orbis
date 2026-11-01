@@ -1,4 +1,3 @@
-
 def calculate_weather_score(weather_condition, indoor, outdoor):
     if not isinstance(weather_condition, str):
         raise ValueError("Weather condition must be a string.")

@@ -1,4 +1,3 @@
-
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -211,4 +210,3 @@ def test_string_score_is_rejected_before_total_calculation():
     ):
         with pytest.raises((ValueError, TypeError)):
             get_recommendations(user_preferences, pois)
-

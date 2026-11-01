@@ -1,11 +1,9 @@
-
 import pytest
 from recommender.models import RecommendResponse
 from recommender.validator import validate_recommendations
 
 
 def test_empty_recommendation_list_is_accepted():
-    # An empty list is valid when no places are mandatory.
     result = {
         "recommended_places": []
     }
@@ -16,7 +14,6 @@ def test_empty_recommendation_list_is_accepted():
 
 
 def test_missing_mandatory_poi_is_rejected():
-    # Eravikulam National Park is mandatory.
     user_preferences = {
         "must_visit": ["Eravikulam National Park"]
     }

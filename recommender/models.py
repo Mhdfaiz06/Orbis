@@ -32,10 +32,6 @@ class POI(BaseModel):
     outdoor: bool
 
 
-
-
-
-    
 from pydantic import BaseModel, Field, StrictInt
 
 class ScoreBreakdown(BaseModel):
@@ -45,7 +41,6 @@ class ScoreBreakdown(BaseModel):
     poi_relevance: StrictInt = Field(ge=0, le=1)
     budget_match: StrictInt = Field(ge=0, le=1)
     weather_suitability: StrictInt = Field(ge=0, le=1)
-
 
 
 class Recommendation(BaseModel):
@@ -63,12 +58,8 @@ class Recommendation(BaseModel):
     mandatory: bool
 
 
-
-
 class RecommendResponse(BaseModel):
     recommended_places: List[Recommendation]
-
-
 
 
 class SchedulerRecommendation(BaseModel):

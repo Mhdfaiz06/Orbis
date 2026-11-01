@@ -1,16 +1,9 @@
-"""
-Itinerary persistence behind a small interface.
-
-The demo uses InMemoryItineraryRepository; a Postgres implementation
-can replace it later without touching the planner or the routes.
-"""
-
 from __future__ import annotations
 
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Optional, Protocol
 
 from ..scheduling.models import POI, Itinerary
 
@@ -25,13 +18,16 @@ class StoredItinerary:
     region: str
     preferences: dict
     itinerary: Itinerary
-    # Every recommended POI (scheduler form); the replan candidate pool.
     pois: list[POI]
-    # poi_id -> recommender reason, shown next to each visit.
     reasons: dict[str, str] = field(default_factory=dict)
     trip_budget: float = 0.0
     violations: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    travel_matrix: dict = field(default_factory=dict)
+    routing: dict = field(default_factory=dict)
+    day_routes: dict = field(default_factory=dict)
+    start: Optional[object] = None
+    known_cost_ids: set = field(default_factory=set)
 
 
 class ItineraryRepository(Protocol):

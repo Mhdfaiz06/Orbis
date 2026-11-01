@@ -14,9 +14,7 @@ from backend.app.scheduling.phase1.initial_solution import (
 from backend.app.scheduling.travel import TravelMatrix
 
 
-# ============================================================
-# LOCATIONS
-# ============================================================
+# locations
 
 locations = {
     "START": Location(
@@ -85,9 +83,7 @@ locations = {
 }
 
 
-# ============================================================
-# DUMMY POIS
-# ============================================================
+# dummy pois
 
 pois = [
 
@@ -172,14 +168,6 @@ pois = [
 ]
 
 
-# ============================================================
-# TRAVEL MATRIX
-#
-# Values are deliberately controlled so that we can observe
-# whether Phase 1 chooses a sensible route instead of simply
-# following POI preference order.
-# ============================================================
-
 travel_times = {
 
     ("START", "A"): 10,
@@ -219,14 +207,11 @@ travel_times = {
 }
 
 
-# ============================================================
-# CREATE BIDIRECTIONAL MATRIX
-# ============================================================
+# create bidirectional matrix
 
 matrix_data = {}
 
 for (source, destination), minutes in travel_times.items():
-
     distance = minutes / 3.0
 
     matrix_data[
@@ -244,7 +229,7 @@ for (source, destination), minutes in travel_times.items():
     }
 
 
-# START → START
+# start → start
 matrix_data[
     ("START", "START")
 ] = {
@@ -253,16 +238,12 @@ matrix_data[
 }
 
 
-# ============================================================
-# TRAVEL MATRIX
-# ============================================================
+# travel matrix
 
 travel_matrix = matrix_data
 
 
-# ============================================================
-# TRIP REQUEST
-# ============================================================
+# trip request
 
 request = TripRequest(
     destination="Thiruvananthapuram",
@@ -291,9 +272,7 @@ request = TripRequest(
 )
 
 
-# ============================================================
-# RUN PHASE 1
-# ============================================================
+# run phase 1
 
 print()
 print("=" * 70)
@@ -308,17 +287,13 @@ itinerary = build_initial_itinerary(
 )
 
 
-# ============================================================
-# PRINT RESULTS
-# ============================================================
+# print results
 
 for day, route in itinerary.daily_routes.items():
-
     print(f"DAY {day}")
     print("-" * 70)
 
     if not route.visits:
-
         print("No POIs scheduled.")
 
         continue
@@ -334,7 +309,6 @@ for day, route in itinerary.daily_routes.items():
         route.visits,
         start=1,
     ):
-
         print(
             f"{index}. {visit.poi.id} "
             f"- {visit.poi.name}"
@@ -399,9 +373,7 @@ for day, route in itinerary.daily_routes.items():
     print()
 
 
-# ============================================================
-# ITINERARY TOTALS
-# ============================================================
+# itinerary totals
 
 print("=" * 70)
 print("ITINERARY TOTALS")

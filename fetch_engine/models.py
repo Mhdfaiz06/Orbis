@@ -9,7 +9,7 @@ from typing import Optional
 class RawPOI:
     """A POI as returned by one source, normalised to a common shape."""
 
-    source: str  # "osm" | "wikidata" | "google"
+    source: str
     source_id: str
     name: str
     latitude: float
@@ -18,7 +18,6 @@ class RawPOI:
     wikidata_id: Optional[str] = None
     google_place_id: Optional[str] = None
     description: Optional[str] = None
-    # Free-text hints used for categorisation, e.g. "tourism=museum", "waterfall".
     hints: list[str] = field(default_factory=list)
     tags: dict[str, str] = field(default_factory=dict)
 
@@ -38,6 +37,7 @@ class POI:
     hints: list[str] = field(default_factory=list)
     tags: dict[str, str] = field(default_factory=dict)
     category: Optional[str] = None
+    subcategory: Optional[str] = None
 
     @property
     def key(self) -> str:

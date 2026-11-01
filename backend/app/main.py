@@ -1,6 +1,8 @@
 import logging
+import os
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .api.routes import router
 from .config import get_settings
@@ -20,6 +22,8 @@ def create_app() -> FastAPI:
         version="1.0.0",
     )
     app.state.planner = PlannerService(settings, InMemoryItineraryRepository())
+    origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
     app.include_router(router)
 
     @app.get("/")

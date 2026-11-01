@@ -1,17 +1,3 @@
-"""
-Trace spans for the pipeline (docs/MONITORING.md).
-
-    with span("recommend.llm", input={...}) as s:
-        ...
-        s.output = {...}
-
-Spans go into an in-memory ring buffer (TraceStore) that backs
-GET /api/traces and WS /ws/traces. Recording a span must never break
-the request: failures are logged with a stack trace and the pipeline
-continues. Exceptions raised by the wrapped code are recorded as
-status=error and re-raised unchanged.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -110,7 +96,6 @@ class TraceStore:
             try:
                 loop.call_soon_threadsafe(self._offer, queue, record)
             except RuntimeError:
-                # The subscriber's event loop has closed; drop it.
                 logger.warning("Dropping trace subscriber with a closed event loop.")
                 self.unsubscribe(queue)
 

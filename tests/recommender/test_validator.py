@@ -1,4 +1,3 @@
-
 import pytest
 from recommender.validator import validate_recommendations
 
@@ -35,7 +34,6 @@ def test_missing_mandatory_poi_is_rejected():
         "must_visit": ["Mattupetty Dam"]
     }
 
-    # Tea Museum is recommended, but Mattupetty Dam is missing.
     bad_result = {
         "recommended_places": [
             {

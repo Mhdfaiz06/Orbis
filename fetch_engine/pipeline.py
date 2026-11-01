@@ -1,10 +1,3 @@
-"""Fetch pipeline orchestration and CLI.
-
-Examples:
-    python -m fetch_engine.pipeline --region munnar --out data/munnar_pois.json
-    python -m fetch_engine.pipeline --region munnar --offline      # use cache only
-    python -m fetch_engine.pipeline --region munnar --llm --db     # Gemini + Postgres
-"""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional
 
-from . import config, dedup, export
+from . import config, dedup, export, filters
 from .enrichment import llm_categorize
 from .http import FetchError
 from .models import POI, RawPOI
@@ -34,11 +27,6 @@ def run(
     wikidata_json: Optional[Path] = None,
     raws: Optional[list[RawPOI]] = None,
 ) -> list[POI]:
-    """Fetch -> conflate -> categorise. ``raws`` lets tests inject source data.
-
-    ``osm_json`` / ``wikidata_json`` load a manually exported file instead of
-    calling the live service (fallback when a public server is down).
-    """
     if raws is None:
         raws = []
         fetchers = [
@@ -55,11 +43,12 @@ def run(
             try:
                 raws.extend(fetch())
             except FetchError as exc:
-                if name == "osm":  # OSM is the backbone; others degrade gracefully
+                if name == "osm":
                     raise
                 log.error("Source %s failed and was SKIPPED: %s", name, exc)
     pois = dedup.deduplicate(raws)
     log.info("Conflated %d raw records into %d POIs", len(raws), len(pois))
+    pois = filters.drop_non_tourist(pois)
     return llm_categorize.categorize(pois, use_llm=use_llm)
 
 

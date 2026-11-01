@@ -11,12 +11,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from ..config import get_settings
 from ..observability import get_trace_store, record_span
 from ..schemas import (
+    BreakOut,
     ChangeOut,
     DayOut,
     DayTotals,
     ItineraryOut,
     PlanRequest,
     PlanResponse,
+    RouteOut,
+    RoutingOut,
+    StartOut,
     RecommendationOut,
     ReplanRequest,
     ReplanResponse,
@@ -27,6 +31,7 @@ from ..schemas import (
 from ..services.itinerary_store import ItineraryNotFound, StoredItinerary
 from ..services.pipeline import AdapterError, parse_hhmm, parse_weather
 from ..services.planner import (
+    day_breaks,
     GroundingError,
     PlannerService,
     RecommendationRejected,
@@ -44,9 +49,7 @@ def get_planner(request: Request) -> PlannerService:
     return request.app.state.planner
 
 
-# ------------------------------------------------------------
-# Serialisation
-# ------------------------------------------------------------
+# serialisation
 
 def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str], warnings: list[str]) -> ItineraryOut:
     itinerary = stored.itinerary
@@ -64,11 +67,13 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                 lat=v.poi.location.latitude,
                 lon=v.poi.location.longitude,
                 arrival=v.arrival_time.strftime("%H:%M"),
+                stay_minutes=int((v.departure_time - v.arrival_time).total_seconds() // 60),
                 departure=v.departure_time.strftime("%H:%M"),
                 travel_minutes=v.travel_time_from_previous,
                 travel_km=round(v.travel_distance_from_previous, 2),
                 waiting_minutes=v.waiting_time_minutes,
                 entry_cost=v.poi.entry_cost,
+                entry_cost_known=v.poi.id in stored.known_cost_ids,
                 indoor=v.poi.indoor,
                 outdoor=v.poi.outdoor,
                 mandatory=v.poi.is_mandatory,
@@ -88,7 +93,10 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                     cost=route.total_cost,
                     distance_km=round(route.total_distance_km, 2),
                     travel_minutes=route.total_travel_time_minutes,
+                    unknown_cost_visits=sum(1 for v in route.visits if v.poi.id not in stored.known_cost_ids),
                 ),
+                route=_route_out(stored.day_routes.get(day)),
+                breaks=[BreakOut(**b) for b in day_breaks(itinerary.trip_request)],
             )
         )
 
@@ -101,13 +109,25 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
             cost=itinerary.total_cost,
             distance_km=round(itinerary.total_distance_km, 2),
             travel_minutes=itinerary.total_travel_time_minutes,
+            unknown_cost_visits=sum(
+                1 for r in itinerary.daily_routes.values() for v in r.visits if v.poi.id not in stored.known_cost_ids
+            ),
         ),
         budget=stored.trip_budget,
         score=round(itinerary.score, 4),
         feasible=feasible,
         violations=violations,
         warnings=warnings,
+        routing=RoutingOut(**stored.routing) if stored.routing else None,
+        start=StartOut(poi_id=stored.start.id, lat=stored.start.lat, lon=stored.start.lon) if stored.start else None,
     )
+
+
+def _route_out(day_route) -> Optional[RouteOut]:
+    if day_route is None:
+        return None
+
+    return RouteOut(geometry=day_route.geometry, legs=day_route.legs, source=day_route.source)
 
 
 def _http_error(e: Exception) -> HTTPException:
@@ -128,7 +148,6 @@ def _http_error(e: Exception) -> HTTPException:
         return HTTPException(500, f"Grounding check failed: {e}")
 
     if isinstance(e, RuntimeError):
-        # LLM / upstream failure (e.g. Gemini unreachable, key missing).
         return HTTPException(502, str(e))
 
     if isinstance(e, ValueError):
@@ -138,9 +157,7 @@ def _http_error(e: Exception) -> HTTPException:
     return HTTPException(500, "Unexpected internal error.")
 
 
-# ------------------------------------------------------------
-# Routes
-# ------------------------------------------------------------
+# routes
 
 @router.get("/api/health")
 def api_health():
@@ -168,6 +185,7 @@ def list_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
             "opening_windows": p.get("opening_windows"),
             "closed_weekdays": p.get("closed_weekdays", []),
             "override_source": p.get("override_source"),
+            "entry_cost_known": p.get("entry_cost_known", False),
         }
         for p in pois
     ]
@@ -186,14 +204,18 @@ def get_itinerary(itinerary_id: str, planner: PlannerService = Depends(get_plann
 @router.post("/api/plan", response_model=PlanResponse)
 def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
     try:
-        outcome = planner.plan(body.preferences, body.region)
+        start = (body.start.lat, body.start.lon) if body.start else None
+        outcome = planner.plan(body.preferences, body.region, start, include_lunch=body.include_lunch)
     except Exception as e:
         raise _http_error(e) from e
 
     return PlanResponse(
         trace_id=outcome.trace_id,
         recommender_mode=outcome.recommender_mode,
+        cache_hit=outcome.cache_hit,
         candidates=outcome.candidates,
+        shortlisted=outcome.shortlisted,
+        rain_reserve=outcome.rain_reserve,
         recommended=[
             RecommendationOut(**r.model_dump()) for r in outcome.recommendations.recommended_places
         ],
@@ -284,9 +306,7 @@ def weather(
     }
 
 
-# ------------------------------------------------------------
-# Traces
-# ------------------------------------------------------------
+# traces
 
 @router.post("/trace", status_code=202)
 def post_trace(body: TraceIn):

@@ -10,12 +10,16 @@ from .conftest import plan
 PLAN_STAGES = [
     "request.received",
     "fetch.pois",
+    "recommend.shortlist",
     "recommend.llm",
     "recommend.validate",
     "adapter",
+    "routing.matrix",
     "schedule.phase1",
     "schedule.alns",
     "schedule.local_search",
+    "routing.route",
+    "routing.route",
     "validate.itinerary",
     "response",
 ]
@@ -40,7 +44,7 @@ def test_replan_emits_replan_stages(client):
     ).json()
     stages = [s["stage"] for s in client.get("/api/traces", params={"trace_id": result["trace_id"]}).json()]
 
-    assert stages == ["request.received", "agent.impact", "replan.alns", "validate.itinerary", "notify"]
+    assert stages == ["request.received", "agent.impact", "replan.alns", "validate.itinerary", "routing.route", "notify"]
 
 
 def test_span_records_errors_and_reraises():

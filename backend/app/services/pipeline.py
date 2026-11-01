@@ -1,18 +1,11 @@
-"""
-Adapter: recommender output + POI data -> scheduler POI list + TripRequest.
-
-See docs/API_CONTRACTS.md §3. Every coordinate, cost, duration and
-opening window comes from the POI data (or the curated overrides),
-never from the recommender; the recommender only contributes the
-score, the reason and the mandatory flag.
-"""
-
 from __future__ import annotations
 
 from datetime import date, time
 from typing import Iterable
 
-from recommender.models import Recommendation, UserPreferences
+from recommender.models import Recommendation, ScoreBreakdown, UserPreferences
+from recommender.scoring import calculate_budget_score
+from recommender.weather_scoring import calculate_weather_score
 
 from ..scheduling.models import (
     POI,
@@ -24,7 +17,6 @@ from ..scheduling.models import (
     WeatherCondition,
 )
 
-# Recommender category -> scheduler POIType (single source of truth).
 CATEGORY_TO_POI_TYPE: dict[str, POIType] = {
     "historical": POIType.HERITAGE,
     "nature": POIType.NATURE,
@@ -38,14 +30,11 @@ CATEGORY_TO_POI_TYPE: dict[str, POIType] = {
     "leisure": POIType.PARK,
 }
 
-# The export carries no religion tag, so churches/mosques are told
-# apart from temples by name.
 _RELIGIOUS_NAME_TYPES = (
     (("church", "cathedral", "chapel"), POIType.CHURCH),
     (("mosque", "masjid", "juma"), POIType.MOSQUE),
 )
 
-# Weather words used by the app / recommender -> scheduler enum.
 WEATHER_ALIASES: dict[str, WeatherCondition] = {
     "clear": WeatherCondition.CLEAR,
     "sunny": WeatherCondition.CLEAR,
@@ -115,11 +104,19 @@ def parse_travel_mode(value: str) -> TravelMode:
     return TRAVEL_MODE_ALIASES[key]
 
 
-def poi_type_for(category: str, name: str) -> POIType:
+_WORSHIP_SUBCATEGORY_TYPES = {"church": POIType.CHURCH, "mosque": POIType.MOSQUE, "temple": POIType.TEMPLE}
+
+
+def poi_type_for(category: str, name: str, subcategory: str | None = None) -> POIType:
     if category not in CATEGORY_TO_POI_TYPE:
         raise AdapterError(f"No POIType mapping for category '{category}'.")
 
     poi_type = CATEGORY_TO_POI_TYPE[category]
+
+    if poi_type is POIType.TEMPLE and subcategory is not None:
+        if subcategory not in _WORSHIP_SUBCATEGORY_TYPES:
+            raise AdapterError(f"Unknown worship subcategory '{subcategory}' for '{name}'.")
+        return _WORSHIP_SUBCATEGORY_TYPES[subcategory]
 
     if poi_type is POIType.TEMPLE:
         lowered = name.lower()
@@ -156,7 +153,7 @@ def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
         id=poi["poi_id"],
         name=poi["name"],
         location=Location(latitude=poi["latitude"], longitude=poi["longitude"]),
-        poi_type=poi_type_for(poi["category"], poi["name"]),
+        poi_type=poi_type_for(poi["category"], poi["name"], poi.get("subcategory")),
         categories=[poi["category"]],
         description=poi["description"],
         visit_duration_minutes=poi["visit_duration_minutes"],
@@ -171,16 +168,27 @@ def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
     )
 
 
+def reserve_recommendation(poi: dict, trip_budget: float) -> Recommendation:
+    budget = calculate_budget_score(trip_budget, poi["entry_cost"])
+    weather = calculate_weather_score("rainy", poi["indoor"], poi["outdoor"])
+
+    return Recommendation(
+        poi_id=poi["poi_id"],
+        name=poi["name"],
+        score_breakdown=ScoreBreakdown(
+            interest_match=0, category_match=0, must_visit=0,
+            poi_relevance=0, budget_match=budget, weather_suitability=weather,
+        ),
+        recommendation_score=budget + weather,
+        reason="Rain reserve: indoor alternative kept for weather replans (not ranked by the recommender).",
+        mandatory=False,
+    )
+
+
 def to_scheduler_pois(
     recommendations: Iterable[Recommendation],
     pois: list[dict],
 ) -> list[POI]:
-    """
-    Join recommended places with POI data by poi_id.
-
-    An id that is not in the POI data is rejected, never guessed.
-    """
-
     lookup = {poi["poi_id"]: poi for poi in pois}
     result = []
 
@@ -204,16 +212,6 @@ def to_scheduler_pois(
 
 
 def to_trip_request(preferences: UserPreferences) -> TripRequest:
-    """
-    Build the scheduler TripRequest.
-
-    - budget is split evenly per day, because the scheduler enforces
-      the budget per daily route; the per-day shares sum to the trip budget.
-    - must_visit stays empty: mandatory POIs are flagged on the POI
-      (is_mandatory) since validate_route checks request.must_visit
-      against every single day.
-    """
-
     if preferences.number_of_days < 1:
         raise AdapterError("number_of_days must be at least 1.")
 

@@ -6,20 +6,10 @@ from typing import Optional
 from .models import POI, Route, Visit
 
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
+# configuration
 
 @dataclass(frozen=True)
 class ScoringWeights:
-    """
-    Configurable objective weights.
-
-    These are deliberately configurable rather than fixed
-    project-wide values. The final weights can be tuned after
-    testing and validation.
-    """
-
     preference: float = 1.0
     visit_reward: float = 1.0
 
@@ -34,13 +24,6 @@ class ScoringWeights:
 
 @dataclass(frozen=True)
 class ScoringConfig:
-    """
-    Additional parameters used for normalizing scores.
-
-    Normalization prevents one metric such as distance or
-    money from dominating simply because it has larger numbers.
-    """
-
     preference_scale: float = 1.0
     visit_reward_scale: float = 1.0
 
@@ -53,15 +36,9 @@ class ScoringConfig:
     stability_scale: float = 1.0
 
 
-# ============================================================
-# BASIC METRICS
-# ============================================================
+# basic metrics
 
 def calculate_total_travel_time(route: Route) -> int:
-    """
-    Total travel time for the route in minutes.
-    """
-
     return sum(
         visit.travel_time_from_previous
         for visit in route.visits
@@ -69,10 +46,6 @@ def calculate_total_travel_time(route: Route) -> int:
 
 
 def calculate_total_travel_distance(route: Route) -> float:
-    """
-    Total travel distance for the route in kilometres.
-    """
-
     return sum(
         visit.travel_distance_from_previous
         for visit in route.visits
@@ -80,10 +53,6 @@ def calculate_total_travel_distance(route: Route) -> float:
 
 
 def calculate_total_waiting_time(route: Route) -> int:
-    """
-    Total waiting time caused by arriving before a POI opens.
-    """
-
     return sum(
         visit.waiting_time_minutes
         for visit in route.visits
@@ -91,13 +60,6 @@ def calculate_total_waiting_time(route: Route) -> int:
 
 
 def calculate_total_cost(route: Route) -> float:
-    """
-    Total POI entry/visit cost.
-
-    Travel/fuel cost can be added later if the project model
-    includes it.
-    """
-
     return sum(
         visit.poi.entry_cost
         for visit in route.visits
@@ -110,20 +72,9 @@ def calculate_visit_count(route: Route) -> int:
     return len(route.visits)
 
 
-# ============================================================
-# PREFERENCE SCORE
-# ============================================================
+# preference score
 
 def get_poi_preference_score(poi: POI) -> float:
-    """
-    Read the preference score associated with a POI.
-
-    The score is expected to come from upstream preference
-    processing, such as the LLM/user-preference module.
-
-    If no preference score is available, use 0.
-    """
-
     value = getattr(
         poi,
         "preference_score",
@@ -137,37 +88,18 @@ def get_poi_preference_score(poi: POI) -> float:
 
 
 def calculate_preference_score(route: Route) -> float:
-    """
-    Sum preference values of scheduled POIs.
-    """
-
     return sum(
         get_poi_preference_score(visit.poi)
         for visit in route.visits
     )
 
 
-# ============================================================
-# STABILITY
-# ============================================================
+# stability
 
 def calculate_stability_score(
     route: Route,
     previous_route: Optional[Route] = None,
 ) -> float:
-    """
-    Measure how much of the previous route remains unchanged.
-
-    This is particularly useful during Phase 2 replanning.
-
-    A value of 1 means the scheduled POI sequence is identical.
-
-    A value of 0 means none of the previous POIs remain in the
-    same relative position.
-
-    If there is no previous route, stability is neutral.
-    """
-
     if previous_route is None:
         return 0.0
 
@@ -204,21 +136,12 @@ def calculate_stability_score(
     return same_position / len(previous_ids)
 
 
-# ============================================================
-# NORMALIZATION
-# ============================================================
+# normalization
 
 def normalize(
     value: float,
     scale: float,
 ) -> float:
-    """
-    Convert a raw metric to a roughly comparable scale.
-
-    Values are not clipped because retaining magnitude can be
-    useful during optimization.
-    """
-
     if scale <= 0:
         raise ValueError(
             "Normalization scale must be greater than zero."
@@ -227,28 +150,17 @@ def normalize(
     return value / scale
 
 
-# ============================================================
-# POSITIVE REWARDS
-# ============================================================
+# positive rewards
 
 def calculate_visit_reward(
     route: Route,
 ) -> float:
-    """
-    Reward for successfully scheduling useful POIs.
-
-    Every feasible visit contributes one unit.
-    Preference is handled separately.
-    """
-
     return float(
         calculate_visit_count(route)
     )
 
 
-# ============================================================
-# ROUTE SCORE
-# ============================================================
+# route score
 
 def calculate_route_score(
     route: Route,
@@ -256,36 +168,13 @@ def calculate_route_score(
     config: Optional[ScoringConfig] = None,
     previous_route: Optional[Route] = None,
 ) -> float:
-    """
-    Calculate the optimization objective for a route.
-
-    Higher score = better route.
-
-    Positive components:
-        - preference satisfaction
-        - number of useful visits
-        - route stability
-
-    Negative components:
-        - travel time
-        - travel distance
-        - waiting time
-        - monetary cost
-
-    IMPORTANT:
-        This function assumes that the route has already passed
-        the hard feasibility checks in constraints.py.
-    """
-
     if weights is None:
         weights = ScoringWeights()
 
     if config is None:
         config = ScoringConfig()
 
-    # --------------------------------------------------------
-    # Positive components
-    # --------------------------------------------------------
+    # positive components
 
     preference = normalize(
         calculate_preference_score(route),
@@ -305,9 +194,7 @@ def calculate_route_score(
         config.stability_scale,
     )
 
-    # --------------------------------------------------------
-    # Negative components
-    # --------------------------------------------------------
+    # negative components
 
     travel_time = normalize(
         calculate_total_travel_time(route),
@@ -329,9 +216,7 @@ def calculate_route_score(
         config.monetary_cost_scale,
     )
 
-    # --------------------------------------------------------
-    # Final objective
-    # --------------------------------------------------------
+    # final objective
 
     score = (
         weights.preference * preference
@@ -346,9 +231,7 @@ def calculate_route_score(
     return score
 
 
-# ============================================================
-# ROUTE COMPARISON
-# ============================================================
+# route comparison
 
 def compare_routes(
     candidate: Route,
@@ -357,19 +240,6 @@ def compare_routes(
     config: Optional[ScoringConfig] = None,
     previous_route: Optional[Route] = None,
 ) -> float:
-    """
-    Calculate how much better/worse the candidate is.
-
-    Positive value:
-        candidate is better.
-
-    Negative value:
-        candidate is worse.
-
-    Zero:
-        equal score.
-    """
-
     candidate_score = calculate_route_score(
         route=candidate,
         weights=weights,
@@ -387,9 +257,7 @@ def compare_routes(
     return candidate_score - current_score
 
 
-# ============================================================
-# INSERTION SCORE
-# ============================================================
+# insertion score
 
 def calculate_insertion_score(
     route_before: Route,
@@ -397,15 +265,6 @@ def calculate_insertion_score(
     weights: Optional[ScoringWeights] = None,
     config: Optional[ScoringConfig] = None,
 ) -> float:
-    """
-    Calculate the improvement caused by inserting a POI.
-
-    This is useful for Phase 1 insertion.
-
-        positive → insertion improves route
-        negative → insertion makes route worse
-    """
-
     before_score = calculate_route_score(
         route_before,
         weights,
