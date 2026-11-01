@@ -5,12 +5,12 @@ __pycache__/
 .vscode/
 .pytest_cache/
 structure.txt
+repomix-output.xml
 .fetch_cache/
 .route_cache/
 data/*_pois.json
 
-# Markdown docs stay local; only README.md and PROGRESS.md are tracked
+# Markdown docs stay local; only README.md and docs/CODE_NOTES.md are tracked
 *.md
 !README.md
-!PROGRESS.md
 !docs/CODE_NOTES.md
