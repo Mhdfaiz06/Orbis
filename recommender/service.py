@@ -76,6 +76,20 @@ class Selection:
     capped_ids: list
     cache_hit: bool = False
 
+    @property
+    def ranking(self) -> dict:
+        """poi_id -> validated recommender score, 0..1."""
+
+        return {r.poi_id: r.recommendation_score / 10 for r in self.response.recommended_places}
+
+    @property
+    def shortlist_ids(self) -> list:
+        return [p["poi_id"] for p in self.shortlist.pois]
+
+    @property
+    def reserve_ids(self) -> list:
+        return list(self.shortlist.reserve_ids)
+
 
 def get_mode(mode=None):
     """Resolve the mode from the argument or RECOMMENDER_MODE (default live)."""
