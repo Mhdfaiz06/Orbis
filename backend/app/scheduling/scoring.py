@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import Optional
+from datetime import datetime
+from typing import Callable, Optional
 
 from .models import POI, Route, Visit
+
+
+MAX_LEG_MINUTES = float(os.getenv("MAX_LEG_MINUTES", "45"))
+DAILY_TRAVEL_SHARE_CAP = float(os.getenv("DAILY_TRAVEL_SHARE_CAP", "0.35"))
+
+TimeMultiplier = Callable[[POI, datetime], float]
 
 
 # configuration
@@ -21,6 +29,9 @@ class ScoringWeights:
 
     stability: float = 1.0
 
+    long_leg: float = 1.0
+    travel_share: float = 1.0
+
 
 @dataclass(frozen=True)
 class ScoringConfig:
@@ -34,6 +45,11 @@ class ScoringConfig:
     monetary_cost_scale: float = 1000.0
 
     stability_scale: float = 1.0
+
+    max_leg_minutes: float = MAX_LEG_MINUTES
+    travel_share_cap: float = DAILY_TRAVEL_SHARE_CAP
+
+    time_multiplier: Optional[TimeMultiplier] = None
 
 
 # basic metrics
@@ -70,6 +86,45 @@ def calculate_visit_count(route: Route) -> int:
     """Number of scheduled POIs."""
 
     return len(route.visits)
+
+
+# time-of-day multiplier hook (crowd / peak hours); 1.0 when no hook is set
+
+def time_multiplier(
+    poi: POI,
+    arrival: datetime,
+    config: Optional[ScoringConfig] = None,
+) -> float:
+    hook = config.time_multiplier if config is not None else None
+
+    if hook is None:
+        return 1.0
+
+    return float(hook(poi, arrival))
+
+
+# route quality: long legs and the share of the day spent driving
+
+def visit_minutes(route: Route) -> int:
+    return sum(visit.visit_duration() for visit in route.visits)
+
+
+def travel_share(route: Route) -> float:
+    travel = calculate_total_travel_time(route)
+    total = travel + visit_minutes(route)
+
+    return travel / total if total else 0.0
+
+
+def long_leg_minutes(route: Route, max_leg_minutes: float = MAX_LEG_MINUTES) -> float:
+    return sum(
+        max(0.0, visit.travel_time_from_previous - max_leg_minutes)
+        for visit in route.visits
+    )
+
+
+def travel_share_excess(route: Route, cap: float = DAILY_TRAVEL_SHARE_CAP) -> float:
+    return max(0.0, travel_share(route) - cap)
 
 
 # preference score
@@ -176,13 +231,21 @@ def calculate_route_score(
 
     # positive components
 
+    if config.time_multiplier is None:
+        preference_total = calculate_preference_score(route)
+        visit_total = calculate_visit_reward(route)
+    else:
+        factors = [time_multiplier(v.poi, v.arrival_time, config) for v in route.visits]
+        preference_total = sum(f * get_poi_preference_score(v.poi) for f, v in zip(factors, route.visits))
+        visit_total = sum(factors)
+
     preference = normalize(
-        calculate_preference_score(route),
+        preference_total,
         config.preference_scale,
     )
 
     visit_reward = normalize(
-        calculate_visit_reward(route),
+        visit_total,
         config.visit_reward_scale,
     )
 
@@ -216,6 +279,13 @@ def calculate_route_score(
         config.monetary_cost_scale,
     )
 
+    long_legs = normalize(
+        long_leg_minutes(route, config.max_leg_minutes),
+        config.travel_time_scale,
+    )
+
+    share_excess = travel_share_excess(route, config.travel_share_cap)
+
     # final objective
 
     score = (
@@ -226,6 +296,8 @@ def calculate_route_score(
         - weights.travel_distance * travel_distance
         - weights.waiting_time * waiting_time
         - weights.monetary_cost * monetary_cost
+        - weights.long_leg * long_legs
+        - weights.travel_share * share_excess
     )
 
     return score

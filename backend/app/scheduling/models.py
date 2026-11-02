@@ -110,6 +110,8 @@ class POI:
         default_factory=lambda: set(range(7))
     )
 
+    closed_dates: set[date] = field(default_factory=set)
+
     # cost
 
     entry_cost: float = 0.0
@@ -161,7 +163,7 @@ class POI:
     data_confidence: float = 1.0
 
     def is_open_on(self, visit_date: date) -> bool:
-        return visit_date.weekday() in self.operating_days
+        return visit_date.weekday() in self.operating_days and visit_date not in self.closed_dates
 
     def is_open_at(self, visit_date: date, visit_time: time) -> bool:
         if not self.is_open_on(visit_date):
@@ -261,6 +263,8 @@ class TripRequest:
         WeatherCondition.UNKNOWN
     )
 
+    weather_windows: list[tuple[time, time, WeatherCondition]] = field(default_factory=list)
+
 
 # visit
 
@@ -279,6 +283,8 @@ class Visit:
     status: VisitStatus = VisitStatus.PLANNED
 
     locked: bool = False
+
+    added_by: str = "planner"
 
     def visit_duration(self) -> int:
         return max(
@@ -363,6 +369,8 @@ class Disruption:
     additional_budget: Optional[float] = None
 
     description: Optional[str] = None
+
+    delay_minutes: Optional[int] = None
 
 
 # scheduling result

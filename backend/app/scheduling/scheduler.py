@@ -26,7 +26,13 @@ from .scoring import (
     ScoringConfig,
     ScoringWeights,
     calculate_route_score,
+    long_leg_minutes,
+    travel_share,
+    travel_share_excess,
 )
+from .phase1.insertion import find_best_insertion
+from .reorder import reorder_exact
+from .timeline import is_anchor
 from .phase1.clustering import MAX_DETOUR_MINUTES, nearest_day
 from .phase1.initial_solution import (
     build_initial_itinerary,
@@ -62,11 +68,142 @@ def _stage(hook: Optional[StageHook], name: str) -> Iterator[dict]:
         yield info if info is not None else {}
 
 
+def _recalculate(itinerary: Itinerary) -> None:
+    itinerary.total_cost = sum(r.total_cost for r in itinerary.daily_routes.values())
+    itinerary.total_distance_km = sum(r.total_distance_km for r in itinerary.daily_routes.values())
+    itinerary.total_travel_time_minutes = sum(r.total_travel_time_minutes for r in itinerary.daily_routes.values())
+    itinerary.score = sum(r.score for r in itinerary.daily_routes.values())
+
+
 def _route_counts(itinerary: Itinerary) -> dict:
     return {
         str(day): len(route.visits)
         for day, route in itinerary.daily_routes.items()
     }
+
+
+def _day_request(request: TripRequest, day: int, route: Route) -> TripRequest:
+    return replace(
+        request,
+        start_date=request.start_date + timedelta(days=day - 1),
+        number_of_days=1,
+        interests=list(request.interests),
+        preferred_categories=list(request.preferred_categories),
+        must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
+        weather_windows=list(request.weather_windows),
+    )
+
+
+def _quality_penalty(route: Route, weights: ScoringWeights, config: ScoringConfig) -> float:
+    return (
+        weights.long_leg * long_leg_minutes(route, config.max_leg_minutes) / config.travel_time_scale
+        + weights.travel_share * travel_share_excess(route, config.travel_share_cap)
+    )
+
+
+def _feasible(route: Route, request: TripRequest) -> bool:
+    return validate_route(route, request)[0]
+
+
+def improve_route_quality(
+    route: Route,
+    request: TripRequest,
+    travel_matrix: TravelMatrix,
+    pool: Sequence[POI],
+    weights: Optional[ScoringWeights] = None,
+    scoring_config: Optional[ScoringConfig] = None,
+) -> tuple[Route, list[str]]:
+    """Exact reorder, then (if a leg is still too long or the day drives too much) swap or drop one
+    movable stop when that lowers the penalty. Returns the route and warnings for what is left."""
+
+    weights = weights or ScoringWeights()
+    config = scoring_config or ScoringConfig()
+    warnings: list[str] = []
+
+    if not route.visits:
+        return route, warnings
+
+    reordered = reorder_exact(route, request, travel_matrix, anchors=set())
+
+    if _feasible(reordered, request):
+        route = reordered
+
+    penalty = _quality_penalty(route, weights, config)
+
+    if penalty > 0:
+        route = _repair_quality(route, request, travel_matrix, pool, weights, config, penalty)
+
+    for visit in route.visits:
+        if visit.travel_time_from_previous > config.max_leg_minutes:
+            warnings.append(
+                f"The drive to {visit.poi.name} is {visit.travel_time_from_previous} min "
+                f"(over {config.max_leg_minutes:g}); no closer option fits."
+            )
+
+    share = travel_share(route)
+
+    if share > config.travel_share_cap:
+        warnings.append(
+            f"Driving is {share:.0%} of the day (cap {config.travel_share_cap:.0%}); no better order or swap fits."
+        )
+
+    route.score = calculate_route_score(route, weights=weights, config=config)
+
+    return route, warnings
+
+
+def _repair_quality(
+    route: Route,
+    request: TripRequest,
+    travel_matrix: TravelMatrix,
+    pool: Sequence[POI],
+    weights: ScoringWeights,
+    config: ScoringConfig,
+    penalty: float,
+) -> Route:
+    """Replace (or, failing that, drop) the one movable stop whose removal lowers the penalty most."""
+
+    in_route = set(route.poi_ids())
+    best: Optional[tuple[float, int, Route]] = None
+
+    for visit in route.visits:
+        if is_anchor(visit) or visit.poi.is_mandatory or visit.poi.id in request.must_visit:
+            continue
+
+        rest = [v for v in route.visits if v.poi.id != visit.poi.id]
+        shorter = reorder_exact(Route(visits=rest), request, travel_matrix, anchors=set())
+
+        if len(shorter.visits) != len(rest) or not _feasible(shorter, request):
+            continue
+
+        option = shorter
+
+        for candidate in pool:
+            if candidate.id in in_route or candidate.id == visit.poi.id:
+                continue
+
+            filled, _, _ = find_best_insertion(shorter, candidate, request, travel_matrix, weights=weights, config=config)
+
+            if filled is None or not _feasible(filled, request):
+                continue
+
+            filled = reorder_exact(filled, request, travel_matrix, anchors=set())
+            filled_penalty = _quality_penalty(filled, weights, config)
+
+            if filled_penalty < penalty and (
+                len(option.visits) < len(filled.visits) or filled_penalty < _quality_penalty(option, weights, config)
+            ):
+                option = filled
+
+        option_penalty = _quality_penalty(option, weights, config)
+
+        if option_penalty < penalty:
+            key = (option_penalty, -len(option.visits))
+
+            if best is None or key < (best[0], -best[1]):
+                best = (option_penalty, len(option.visits), option)
+
+    return best[2] if best is not None else route
 
 
 def schedule_trip(
@@ -114,26 +251,14 @@ def schedule_trip(
                 if not route.visits:
                     continue
 
-                day_request = TripRequest(
-                    destination=request.destination,
+                day_request = replace(
+                    request,
                     start_date=request.start_date + timedelta(days=day - 1),
                     number_of_days=1,
-                    budget=request.budget,
-                    currency=request.currency,
-                    daily_start_time=request.daily_start_time,
-                    daily_end_time=request.daily_end_time,
-                    travel_mode=request.travel_mode,
                     interests=list(request.interests),
                     preferred_categories=list(request.preferred_categories),
                     must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
-                    start_location_id=request.start_location_id,
-                    lunch_start=request.lunch_start,
-                    lunch_minutes=request.lunch_minutes,
-                    end_location_id=request.end_location_id,
-                    return_to_start=request.return_to_start,
-                    group_size=request.group_size,
-                    accessibility_required=request.accessibility_required,
-                    weather_condition=request.weather_condition,
+                    weather_windows=list(request.weather_windows),
                 )
 
                 other_days_poi_ids = {
@@ -169,26 +294,14 @@ def schedule_trip(
                 if len(route.visits) < 2:
                     continue
 
-                day_request = TripRequest(
-                    destination=request.destination,
+                day_request = replace(
+                    request,
                     start_date=request.start_date + timedelta(days=day - 1),
                     number_of_days=1,
-                    budget=request.budget,
-                    currency=request.currency,
-                    daily_start_time=request.daily_start_time,
-                    daily_end_time=request.daily_end_time,
-                    travel_mode=request.travel_mode,
                     interests=list(request.interests),
                     preferred_categories=list(request.preferred_categories),
                     must_visit=[v.poi.id for v in route.visits if v.poi.is_mandatory or v.poi.id in request.must_visit],
-                    start_location_id=request.start_location_id,
-                    lunch_start=request.lunch_start,
-                    lunch_minutes=request.lunch_minutes,
-                    end_location_id=request.end_location_id,
-                    return_to_start=request.return_to_start,
-                    group_size=request.group_size,
-                    accessibility_required=request.accessibility_required,
-                    weather_condition=request.weather_condition,
+                    weather_windows=list(request.weather_windows),
                 )
 
                 ls_res = local_search(
@@ -202,6 +315,26 @@ def schedule_trip(
 
                 if ls_res.feasible:
                     itinerary.daily_routes[day] = ls_res.best_route
+
+        # Route quality: exact reorder (Held-Karp up to 9 movable stops), long-leg and driving-share repair.
+        scheduled_now = {v.poi.id for r in itinerary.daily_routes.values() for v in r.visits}
+        saved: dict[str, int] = {}
+
+        for day, route in list(itinerary.daily_routes.items()):
+            if not route.visits:
+                continue
+
+            pool = [p for p in poi_list if p.id not in scheduled_now and home_day.get(p.id) in (day, None)]
+            drive_before = route.total_travel_time_minutes
+            improved, day_warnings = improve_route_quality(
+                route, _day_request(request, day, route), travel_matrix, pool, weights, scoring_config
+            )
+            itinerary.daily_routes[day] = improved
+            scheduled_now = {v.poi.id for r in itinerary.daily_routes.values() for v in r.visits}
+            warnings.extend(f"Day {day}: {w}" for w in day_warnings)
+            saved[str(day)] = drive_before - improved.total_travel_time_minutes
+
+        info["quality_saved_minutes"] = saved
         info["visits_per_day"] = _route_counts(itinerary)
 
     itinerary.total_cost = sum(r.total_cost for r in itinerary.daily_routes.values())
@@ -236,14 +369,15 @@ def replan_trip(
     poi_list = list(pois)
     req = current_itinerary.trip_request
 
-    # update weather condition if changed
+    # A new weather condition applies to the copy only; the caller's request is not mutated (KNOWN_ISSUES #21).
     if disruption.new_weather is not None and disruption.new_weather != WeatherCondition.UNKNOWN:
-        req.weather_condition = disruption.new_weather
+        req = replace(req, weather_condition=disruption.new_weather)
 
     if travel_matrix is None:
         travel_matrix = build_travel_matrix(poi_list, travel_mode=req.travel_mode)
 
     itinerary = deepcopy(current_itinerary)
+    itinerary.trip_request = replace(itinerary.trip_request, weather_condition=req.weather_condition)
     itinerary.version += 1
 
     route = itinerary.get_route(day_number)
@@ -253,6 +387,24 @@ def replan_trip(
         start_date=req.start_date + timedelta(days=day_number - 1),
         number_of_days=1,
     )
+
+    if disruption.delay_minutes:
+        from .edit_ops import shift_for_delay
+
+        since = disruption.current_time or (route.visits[0].arrival_time if route.visits else None)
+        shifted = shift_for_delay(route, day_req, travel_matrix, disruption.delay_minutes, since)
+        itinerary.daily_routes[day_number] = shifted.route
+        _recalculate(itinerary)
+        feasible, violations = validate_itinerary(itinerary)
+
+        return SchedulingResult(
+            itinerary=itinerary,
+            feasible=feasible,
+            violations=violations,
+            warnings=shifted.warnings,
+            replanned=True,
+            message=f"Shifted day {day_number} by {disruption.delay_minutes} min.",
+        )
 
     # destroy affected chunk
     destroy_res = destroy_affected_chunk(
@@ -286,11 +438,7 @@ def replan_trip(
         info["removed_poi_ids"] = list(destroy_res.removed_poi_ids)
         info["visits"] = len(itinerary.daily_routes[day_number].visits)
 
-    # recalculate totals
-    itinerary.total_cost = sum(r.total_cost for r in itinerary.daily_routes.values())
-    itinerary.total_distance_km = sum(r.total_distance_km for r in itinerary.daily_routes.values())
-    itinerary.total_travel_time_minutes = sum(r.total_travel_time_minutes for r in itinerary.daily_routes.values())
-    itinerary.score = sum(r.score for r in itinerary.daily_routes.values())
+    _recalculate(itinerary)
 
     feasible, violations = validate_itinerary(itinerary)
 
@@ -305,6 +453,7 @@ def replan_trip(
 
 
 __all__ = [
+    "improve_route_quality",
     "schedule_trip",
     "replan_trip",
 ]
