@@ -3361,3 +3361,36 @@ so the reasoning behind the code isn't lost.
   `conditions.evaluate`), returning the 2.5 payload validated by `schemas.ConditionsOut`.
 - `recommender/shortlist.py`: `trip_day_fit` returns why a place does not fit; a seasonal closure touching any trip
   date drops it (conservative, the scheduler gets no per-date closures from the shortlist yet).
+
+## v1 platform (P2, 2026-11-03): versions, whole-shortlist matrix, edit API
+
+- `services/itinerary_store.py`: `StoredItinerary` gains `version`, `parent_version`, `source`
+  (`plan|user_edit|monitor|undo|restore`), `summary`, `created_at`, `restored_from`, `notes` (poi_id -> note),
+  `selection` (`ranking`, `shortlist_ids`, `reserve_ids`, `relevance`), `candidates` (shortlist + reserve as scheduler
+  POIs), `points` (the matrix's points), `session_prefs` and `rejected` (removal reasons, persisted per lineage),
+  `trip_code`. `payload_to_dict` / `assets_to_dict` / `from_dicts` (and `to_dict` / `from_dict`) are explicit and
+  round-trip exactly (`services/serialize.py` converts dates, times, sets, enums and dataclasses).
+- **Repository contract:** `save(stored, source=, summary=)` treats `stored.version` as the version the write is based
+  on; if that is not the head it raises `VersionConflict` (HTTP 409), otherwise it assigns head+1 and
+  `parent_version`=head. Versions are immutable; the matrix, routing, selection, candidates and points are stored
+  once per itinerary (`save_assets` updates them without a new version, e.g. after `extend_matrix`).
+  `InMemoryItineraryRepository` keeps serialised dicts, so every read is a fresh copy.
+- **Matrix:** `plan` routes the whole shortlist + reserve + start in one matrix call, so inserting any shortlisted
+  place needs no matrix call. `Router.extend_matrix(matrix, new_points, known=...)` adds a place outside it with one
+  `/table` call (cached; haversine fallback with a warning). Committing still fetches the changed day's road
+  geometry (one cached `/route` call per changed day).
+- `services/editing.py` (`EditService`, `app.state.editor`): `edit()` checks `base_version`, runs
+  `scheduling.edit_ops.apply_edit` (scheduler ops) or a platform op (`set_note`, `shift_dates`, `set_start`), then
+  re-derives route geometry for changed days and the grounding check (`check_itinerary`). Infeasible -> nothing
+  stored. `commit:false` returns the same result with the would-be version. `remove_stop` runs
+  `recommender.suggest.suggest_replacements` on the new itinerary: candidates are every verified region place,
+  feasibility is `edit_ops.try_insert_in_day`, conditions are `conditions.evaluate_stop` with an empty forecast
+  (opening hours, seasons, crowds; live weather is P6), rain windows come from `TripRequest.weather_windows`.
+  Widening to region places outside the matrix extends it with one call.
+- `restore` copies an old version into a new head (`source: restore`); `undo` restores the parent of the head (or,
+  after an undo, the parent of the version that undo restored, so undo-undo walks back). Session prefs and
+  rejections are kept from the head.
+- `services/pg_store.py`: `PostgresItineraryRepository` (psycopg 3) on `schema_orbis.sql` (orbis_* only, RLS on, no
+  policies); writes take `pg_advisory_xact_lock(hashtext(id))` so the head check and insert are atomic;
+  `orbis_itinerary_stops` rows carry the region's UTC offset. `make_repository()` picks `ITINERARY_STORE` and falls
+  back to memory with a warning. Never run against a real database yet.

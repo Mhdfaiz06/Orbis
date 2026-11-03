@@ -45,6 +45,9 @@ class VisitOut(BaseModel):
     status: str
     recommendation_score: float
     reason: str
+    # v1: planner | user | monitor
+    added_by: str = "planner"
+    notes: Optional[str] = None
 
 
 class DayTotals(BaseModel):
@@ -106,6 +109,12 @@ class ItineraryOut(BaseModel):
     warnings: list[str]
     routing: Optional[RoutingOut] = None
     start: Optional[StartOut] = None
+    # v1 versions (V1_API_AND_DATA.md section 1)
+    parent_version: Optional[int] = None
+    head_version: Optional[int] = None
+    trip_code: Optional[str] = None
+    source: Optional[str] = None
+    summary: Optional[str] = None
 
 
 class RecommendationOut(BaseModel):
@@ -189,3 +198,148 @@ class TraceIn(BaseModel):
     input: Any = None
     output: Any = None
     meta: dict = Field(default_factory=dict)
+
+
+# v1 editing and versions (V1_API_AND_DATA.md sections 1-2)
+
+EditOp = Literal[
+    "remove_stop", "insert_stop", "move_stop", "reorder_day", "set_duration", "set_lock", "set_note",
+    "mark_status", "optimise_day", "swap_days", "shift_dates", "set_pace", "regenerate_day", "set_start",
+]
+RemovalReason = Literal["not_interested", "too_far", "too_expensive", "been_there", "too_crowded", "other"]
+
+
+class EditStartIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    name: Optional[str] = None
+
+
+class EditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_version: int = Field(ge=1)
+    commit: bool = True
+    op: EditOp
+    day: Optional[int] = Field(default=None, ge=1)
+    poi_id: Optional[str] = None
+    reason: Optional[RemovalReason] = None
+    suggest: Optional[int] = Field(default=None, ge=0, le=8)
+    position: Literal["best", "index"] = "best"
+    index: Optional[int] = Field(default=None, ge=0)
+    to_day: Optional[int] = Field(default=None, ge=1)
+    to_index: Optional[int] = Field(default=None, ge=0)
+    order: Optional[list[str]] = None
+    minutes: Optional[int] = Field(default=None, ge=1, le=600)
+    locked: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=500)
+    status: Optional[Literal["completed", "skipped", "planned"]] = None
+    other_day: Optional[int] = Field(default=None, ge=1)
+    start_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    stops_per_day: Optional[int] = Field(default=None, ge=1, le=12)
+    start: Optional[EditStartIn] = None
+
+
+class EditChangeOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    action: Literal["removed", "added", "moved", "retimed", "resized", "locked", "status", "noted"]
+    day: int
+    poi_id: str
+    name: str
+    from_: Optional[str] = Field(default=None, alias="from")
+    to: Optional[str] = None
+    detail: str = ""
+
+
+class DeltaOut(BaseModel):
+    travel_minutes: int = 0
+    travel_km: float = 0.0
+    cost: float = 0.0
+    score: float = 0.0
+    visits: int = 0
+
+
+class ViolationOut(BaseModel):
+    code: str
+    poi_id: Optional[str] = None
+    day: Optional[int] = None
+    minutes_over: Optional[int] = None
+    message: str
+    fixes: list[str] = Field(default_factory=list)
+
+
+class SuggestionSlotOut(BaseModel):
+    day: int
+    index: int
+    arrival: str
+    departure: str
+    extra_minutes: int
+    extra_km: float
+    extra_cost: float
+
+
+class SuggestionFlagOut(BaseModel):
+    code: str
+    source: str
+
+
+class SuggestionOut(BaseModel):
+    poi_id: str
+    name: str
+    category: str
+    subcategory: Optional[str] = None
+    lat: float
+    lon: float
+    source: Literal["recommender", "shortlist", "region"]
+    rank_score: float
+    slot: SuggestionSlotOut
+    flags: list[SuggestionFlagOut]
+    reason: str
+    estimates: list[str]
+
+
+class EditResponse(BaseModel):
+    status: Literal["applied", "preview", "infeasible"]
+    version: int
+    itinerary: ItineraryOut
+    changes: list[EditChangeOut]
+    delta: DeltaOut
+    violations: list[ViolationOut]
+    warnings: list[str]
+    suggestions: list[SuggestionOut]
+    trace_id: str
+
+
+class SuggestionsResponse(BaseModel):
+    version: int
+    suggestions: list[SuggestionOut]
+    trace_id: str
+
+
+class VersionOut(BaseModel):
+    version: int
+    parent_version: Optional[int] = None
+    created_at: Optional[str] = None
+    source: Literal["plan", "user_edit", "monitor", "undo", "restore"]
+    summary: str = ""
+
+
+class RestoreRequest(BaseModel):
+    version: int = Field(ge=1)
+    base_version: int = Field(ge=1)
+
+
+class UndoRequest(BaseModel):
+    base_version: int = Field(ge=1)
+
+
+class HeadOut(BaseModel):
+    version: int
+    updated_at: Optional[str] = None
+
+
+class VersionedItineraryResponse(BaseModel):
+    version: int
+    itinerary: ItineraryOut
+    trace_id: str

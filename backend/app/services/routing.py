@@ -174,6 +174,64 @@ class Router:
 
         return MatrixResult(matrix, "osrm" if count else "cache", requests=count)
 
+    def extend_matrix(
+        self,
+        matrix: TravelMatrix,
+        new_points: list[Point],
+        *,
+        known: list[Point],
+        travel_mode: TravelMode = TravelMode.DRIVING,
+    ) -> MatrixResult:
+        """A copy of `matrix` with every pair between `new_points` and `known + new_points` added.
+
+        `known` are the points the matrix already covers (their coordinates are not in the matrix).
+        At most one /table call for a handful of new points (none if the pairs are cached); if OSRM
+        fails the new pairs are straight-line estimates and the result carries a warning.
+        """
+
+        known_ids = {p.id for p in known}
+        fresh = [p for p in new_points if p.id not in known_ids]
+        merged = dict(matrix)
+
+        if not fresh:
+            return MatrixResult(merged, "cache")
+
+        everyone = list(known) + fresh
+
+        def add(sub: TravelMatrix) -> None:
+            fresh_ids = {p.id for p in fresh}
+
+            for (a, b), info in sub.items():
+                if a in fresh_ids or b in fresh_ids:
+                    merged[(a, b)] = info
+
+        if self.mode == "haversine":
+            add(self._haversine(everyone, travel_mode))
+            return MatrixResult(merged, "haversine")
+
+        coords = sorted({p.coord for p in everyone})
+        fresh_coords = {p.coord for p in fresh}
+        pairs = self._pair_index()
+        missing = [
+            (a, b) for a in coords for b in coords
+            if a != b and (a in fresh_coords or b in fresh_coords) and (a, b) not in pairs
+        ]
+
+        if not missing:
+            add(_from_pairs(everyone, pairs))
+            return MatrixResult(merged, "cache")
+
+        try:
+            count = self._fetch_tables(coords)
+            add(_from_pairs(everyone, self._pair_index()))
+        except (RoutingError, KeyError) as e:
+            warning = f"Road routing unavailable for new places ({e}); their travel times are straight-line x{self.road_factor}."
+            logger.warning(warning)
+            add(self._haversine(everyone, travel_mode))
+            return MatrixResult(merged, "haversine_fallback", warning)
+
+        return MatrixResult(merged, "osrm" if count else "cache", requests=count)
+
     def _fetch_tables(self, coords: list[str], pause: float = 0.0) -> int:
         """Fetch /table blocks covering every pair of coords; returns the number of network calls."""
 
