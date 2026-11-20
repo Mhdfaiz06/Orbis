@@ -531,6 +531,10 @@ class PlannerService:
                 else:
                     affected = [v for v in suffix if _overlaps(v, window_start, window_end)]
 
+                if disruption.get("affected_poi_ids") is not None:
+                    chosen = set(disruption["affected_poi_ids"])
+                    affected = [v for v in suffix if v.poi.id in chosen]
+
                 protected = [
                     v for v in affected if v.poi.is_mandatory or v.locked or v.poi.id in locked
                 ]

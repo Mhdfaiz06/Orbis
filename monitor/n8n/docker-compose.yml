@@ -1,0 +1,24 @@
+# n8n for the Orbis monitor. The backend runs on the host (uvicorn on :8000); n8n reaches it via host.docker.internal.
+# Secrets come from monitor/n8n/.env (git-ignored): MONITOR_TOKEN (same value as the backend's), TELEGRAM_CHAT_ID.
+services:
+  n8n:
+    image: n8nio/n8n:1.64.0
+    ports:
+      - "5678:5678"
+    environment:
+      GENERIC_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Kolkata
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # the workflows read ORBIS_API_URL, MONITOR_TOKEN, TELEGRAM_CHAT_ID from env
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      ORBIS_API_URL: ${ORBIS_API_URL:-http://host.docker.internal:8000}
+      ORBIS_APP_URL: ${ORBIS_APP_URL:-http://localhost:5173}
+      MONITOR_TOKEN: ${MONITOR_TOKEN:?set MONITOR_TOKEN in monitor/n8n/.env}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./:/workflows:ro
+
+volumes:
+  n8n_data:

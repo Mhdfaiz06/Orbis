@@ -763,7 +763,6 @@ export class MockBackend implements EditBackend {
     if (knockOn.length) parts.push(`${listText(knockOn)} would then fall in the rain too and no later slot fits, so ${knockOn.length === 1 ? "it is" : "they are"} dropped.`);
     if (moved.length) parts.push(`${listText(moved)} ${moved.length === 1 ? "moves" : "move"} out of the window.`);
     if (changes.length === 0) parts.push("No change fits, so the plan stays as it is.");
-    parts.push("Nothing changes unless you accept.");
 
     const firstStart = found
       .map((f) => {

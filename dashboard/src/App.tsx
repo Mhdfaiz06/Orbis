@@ -204,6 +204,7 @@ export default function App() {
       editor.say(e instanceof PlannerError ? e.message : "The check did not finish.", "error");
     } finally {
       setChecking(false);
+      setWeatherTick((t) => t + 1); // the check may have seen new weather: refresh the conditions panel too
     }
   }
 

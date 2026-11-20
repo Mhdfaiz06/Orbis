@@ -1,0 +1,240 @@
+{
+  "name": "Orbis monitor demo (manual, mocked rain)",
+  "nodes": [
+    {
+      "id": "manual",
+      "name": "Run demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -220,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "mock-rain",
+      "name": "Mock rain tomorrow 09-12",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ORBIS_API_URL }}/api/monitor/mock-weather",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ rain: { [$today.plus({ days: 1 }).toFormat('yyyy-MM-dd')]: [['09:00', '12:00']] } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "tick",
+      "name": "Tick",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ORBIS_API_URL }}/api/monitor/tick",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Monitor-Token",
+              "value": "={{ $env.MONITOR_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"itinerary_ids\": []}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "any-proposals",
+      "name": "Any proposals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "created-count",
+              "leftValue": "={{ $json.proposals_created.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pending-proposals",
+      "name": "Pending proposals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.ORBIS_API_URL }}/api/proposals?status=pending",
+        "options": {}
+      }
+    },
+    {
+      "id": "only-new",
+      "name": "Only the new ones",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "is-new",
+              "leftValue": "={{ $('Tick').first().json.proposals_created.includes($json.id) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "notify",
+      "name": "Notify traveller",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=Orbis: {{ $json.reason }}\n{{ $json.explanation }}\nOpen Orbis to see the changes and accept or decline: {{ $env.ORBIS_APP_URL }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Orbis Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run demo": {
+      "main": [
+        [
+          {
+            "node": "Mock rain tomorrow 09-12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock rain tomorrow 09-12": {
+      "main": [
+        [
+          {
+            "node": "Tick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tick": {
+      "main": [
+        [
+          {
+            "node": "Any proposals?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any proposals?": {
+      "main": [
+        [
+          {
+            "node": "Pending proposals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Pending proposals": {
+      "main": [
+        [
+          {
+            "node": "Only the new ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only the new ones": {
+      "main": [
+        [
+          {
+            "node": "Notify traveller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "active": false
+}
