@@ -28,7 +28,11 @@ def _no_live_routing(*args, **kwargs):
 
 @pytest.fixture(autouse=True)
 def offline_routing(monkeypatch, tmp_path):
-    """Tests route with Haversine by default, never reach OSRM and never touch .route_cache/."""
+    """Tests route with Haversine by default, never reach OSRM and never touch .route_cache/.
+
+    The itinerary store is pinned to memory so a developer's .env (ITINERARY_STORE=postgres) never reaches a real DB.
+    """
     monkeypatch.setenv("ROUTING_MODE", "haversine")
+    monkeypatch.setenv("ITINERARY_STORE", "memory")
     monkeypatch.setattr(routing, "ROUTE_CACHE_DIR", tmp_path / "route_cache")
     monkeypatch.setattr(routing.requests, "get", _no_live_routing)

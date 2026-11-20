@@ -20,7 +20,8 @@ def all_visits(itinerary):
 def test_health_endpoints(client):
     assert client.get("/health").json()["status"] == "ok"
     body = client.get("/api/health").json()
-    assert body == {"status": "ok", "recommender_mode": "canned", "weather_mode": "mock"}
+    assert body == {"status": "ok", "recommender_mode": "canned", "weather_mode": "mock",
+                    "itinerary_store": "memory", "itinerary_store_warning": None}
 
 
 def test_pois_endpoint_includes_overrides(client):

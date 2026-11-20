@@ -225,6 +225,26 @@ def compute_changes(day: int, before: Route, after: Route) -> list[Change]:
     return changes
 
 
+def shortlist_candidates(selection, lookup: dict[str, dict], scheduled: list, trip_budget: float) -> list:
+    """Scheduler POIs for every place the edit loop may use: recommended + reserve + the rest of the shortlist."""
+
+    by_id = {p.id: p for p in scheduled}
+
+    for poi_id in selection.shortlist_ids + selection.reserve_ids:
+        if poi_id not in by_id and poi_id in lookup:
+            by_id[poi_id] = to_scheduler_poi(lookup[poi_id], shortlist_recommendation(lookup[poi_id], trip_budget))
+
+    return list(by_id.values())
+
+
+def shortlist_recommendation(poi: dict, trip_budget: float):
+    """Neutral recommendation for a shortlisted place the recommender did not rank (budget + weather only)."""
+
+    return reserve_recommendation(poi, trip_budget).model_copy(
+        update={"reason": "Shortlisted place (not ranked by the recommender)."}
+    )
+
+
 def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
     return visit.arrival_time < end and visit.departure_time > start
 
@@ -342,7 +362,8 @@ class PlannerService:
                 }
 
             origin = Point(START_ID, *(start or self.settings.start_location))
-            points = [origin] + [Point(p.id, p.location.latitude, p.location.longitude) for p in pois + reserve]
+            candidates = shortlist_candidates(selection, lookup, pois + reserve, preferences.budget)
+            points = [origin] + [Point(p.id, p.location.latitude, p.location.longitude) for p in candidates]
 
             with span(
                 "routing.matrix",
@@ -403,8 +424,21 @@ class PlannerService:
                 day_routes=day_routes,
                 start=origin,
                 known_cost_ids={p["poi_id"] for p in poi_data if p.get("entry_cost_known")},
+                selection={
+                    "ranking": selection.ranking,
+                    "shortlist_ids": selection.shortlist_ids,
+                    "reserve_ids": selection.reserve_ids,
+                    "relevance": dict(selection.shortlist.relevance),
+                },
+                candidates=candidates,
+                points=points,
             )
-            self.repository.save(stored)
+
+            with span("store.save", input={"source": "plan"}) as s:
+                s.output = {"version": self.repository.save(
+                    stored, source="plan",
+                    summary=f"Planned {len(result.itinerary.daily_routes)} day(s) in {region}",
+                )}
 
             with span("response") as s:
                 s.output = {
@@ -560,7 +594,14 @@ class PlannerService:
             )
 
             if consent:
-                self.repository.save(new_stored)
+                with span("store.save", input={"source": "monitor"}) as s:
+                    s.output = {"version": self.repository.save(
+                        new_stored, source="monitor",
+                        summary=f"Replanned day {day} for {kind} {disruption['start']}-{disruption['end']}",
+                    )}
+            else:
+                # A proposal shows the version it would become; nothing is stored.
+                new_stored.parent_version, new_stored.version = stored.version, stored.version + 1
 
             status = "applied" if consent else "proposal"
 
