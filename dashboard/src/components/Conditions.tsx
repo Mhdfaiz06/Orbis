@@ -202,6 +202,7 @@ export function ProposalBanner({
         {proposal.reason}. {question(proposal)}
       </p>
       <p className="small">{proposal.explanation}</p>
+      <p className="small muted">Nothing changes unless you accept.</p>
       {proposal.explanation_source === "llm" && (
         <p className="small muted">
           Worded by an AI model from the facts above.

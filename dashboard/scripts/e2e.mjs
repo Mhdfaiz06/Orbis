@@ -293,7 +293,7 @@ await test("rain proposal: see changes and accept", async (page) => {
   const banner = page.getByRole("region", { name: "Suggested change" });
   await banner.waitFor();
   await banner.getByText(/^Heavy rain forecast on day 3, 14:00–16:00 \(85%\)\. Swap \d stops for 2 indoor places\?$/).waitFor();
-  await banner.getByText("Nothing changes unless you accept.", { exact: false }).waitFor();
+  await banner.getByText("Nothing changes unless you accept.").waitFor();
   await page.locator('li.stop[data-poi="munnar_009"]').getByText("Rain likely 14:00–16:00 (85%)").waitFor();
 
   await banner.getByRole("button", { name: "See changes" }).click();

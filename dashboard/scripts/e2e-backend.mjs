@@ -1,6 +1,6 @@
 // End-to-end checks of the edit UI against a running backend (npm run test:e2e:backend).
-// Start the API first, offline is fine:
-//   RECOMMENDER_MODE=canned WEATHER_MODE=mock ROUTING_MODE=haversine uvicorn backend.app.main:app --port 8000
+// Start the API first, offline is fine (the look-ahead covers a trip that starts tomorrow):
+//   RECOMMENDER_MODE=canned WEATHER_MODE=mock ROUTING_MODE=haversine MONITOR_LOOKAHEAD_HOURS=48 //     uvicorn backend.app.main:app --port 8000
 // This script starts Vite on 5173 (the origin the backend allows by default) and plans a fresh trip.
 // Real data differs from the mock fixtures, so targets are picked from the plan the backend returns,
 // and the infeasible drag is found by asking the backend to preview moves first.
@@ -213,6 +213,71 @@ await test("backend: stale edit shows the conflict banner", async (page) => {
   await page.screenshot({ path: `${OUT}backend-conflict-1280.png` });
   const head = await (await fetch(`${API}/api/itineraries/${itinerary.itinerary_id}/head`)).json();
   assert.equal(head.version, 2, "the stale lock was not stored");
+});
+
+async function mockRain(day, windows) {
+  const r = await fetch(`${API}/api/monitor/mock-weather`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rain: day ? { [day]: windows } : {} }),
+  });
+  assert.equal(r.status, 200, "mock weather set (backend must run with WEATHER_MODE=mock)");
+}
+
+// 5. Monitor (P6): mocked rain -> Check now -> banner -> see changes -> accept -> v2 from the monitor.
+await test("backend: rain proposal, see changes and accept", async (page) => {
+  const itinerary = await openPlan(page);
+  const id = itinerary.itinerary_id;
+  await mockRain(itinerary.days[0].date, [["09:00", "12:00"]]);
+  try {
+    await page.getByRole("button", { name: "Check now" }).click();
+    const banner = page.getByRole("region", { name: "Suggested change" });
+    await banner.waitFor({ timeout: 30000 });
+    await banner.getByText("Nothing changes unless you accept.").waitFor();
+    await page.getByText(/rain likely 09:00-12:00/i).first().waitFor(); // conditions refreshed by Check now
+    const [proposal] = await (await fetch(`${API}/api/proposals?itinerary_id=${id}&status=pending`)).json();
+    assert.ok(proposal, "a pending proposal exists");
+    console.log(`      ${proposal.reason}: ${proposal.explanation}`);
+
+    await banner.getByRole("button", { name: "See changes" }).click();
+    const preview = proposal.preview_itinerary.days[0].visits.map((v) => v.name);
+    await page.waitForFunction(
+      (names) => JSON.stringify([...document.querySelectorAll('section.day[data-day="1"] .card-name')].map((n) => n.textContent)) === JSON.stringify(names),
+      preview,
+    );
+    await page.screenshot({ path: `${OUT}backend-proposal-1280.png` });
+    await banner.getByRole("button", { name: "Hide changes" }).click();
+
+    await banner.getByRole("button", { name: "Accept" }).click();
+    await page.getByText(/^Applied the change for:/).waitFor();
+    await page.getByText("Version: v2").waitFor();
+    assert.deepEqual(await dayStops(page, 1), preview, "the accepted plan is the previewed one");
+    const versions = await (await fetch(`${API}/api/itineraries/${id}/versions`)).json();
+    assert.deepEqual(versions.map((v) => v.source), ["plan", "monitor"]);
+
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.getByText("Checked: nothing in the plan needs to change.").waitFor();
+  } finally {
+    await mockRain(null);
+  }
+});
+
+// 6. Decline: the plan stays and the same proposal is not made again.
+await test("backend: rain proposal, decline is not repeated", async (page) => {
+  const itinerary = await openPlan(page);
+  await mockRain(itinerary.days[0].date, [["09:00", "12:00"]]);
+  try {
+    await page.getByRole("button", { name: "Check now" }).click();
+    const banner = page.getByRole("region", { name: "Suggested change" });
+    await banner.getByRole("button", { name: "Decline" }).click();
+    await page.getByText("Kept the plan as it is. This will not be suggested again.").waitFor();
+    await page.getByText("Version: v1").waitFor();
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.getByText("Checked: nothing in the plan needs to change.").waitFor();
+    assert.equal(await banner.count(), 0);
+  } finally {
+    await mockRain(null);
+  }
 });
 
 // 4. Screenshots at three widths against real data, each checked for horizontal overflow.

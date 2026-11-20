@@ -235,6 +235,13 @@ class InMemoryItineraryRepository:
             self._assets[stored.itinerary_id] = assets_to_dict(stored)
             return version
 
+    def seed(self, stored: StoredItinerary) -> None:
+        """Hold `stored` as-is as the head (no stamping): a sandbox for dry runs."""
+
+        with self._lock:
+            self._versions[stored.itinerary_id] = {stored.version: payload_to_dict(stored)}
+            self._assets[stored.itinerary_id] = assets_to_dict(stored)
+
     def save_assets(self, stored: StoredItinerary) -> None:
         with self._lock:
             self._chain(stored.itinerary_id)
@@ -248,6 +255,10 @@ class InMemoryItineraryRepository:
     def head(self, itinerary_id: str) -> int:
         with self._lock:
             return max(self._chain(itinerary_id))
+
+    def ids(self) -> list[str]:
+        with self._lock:
+            return sorted(self._versions)
 
     def head_info(self, itinerary_id: str) -> dict:
         with self._lock:

@@ -1,0 +1,274 @@
+"""Monitor, proposals, closures, delay and conditions routes (V1_API_AND_DATA.md sections 2.5 and 3)."""
+
+from __future__ import annotations
+
+import hmac
+import logging
+from datetime import date, datetime, time, timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+
+from ..api.routes import _error_body, _v1_error, itinerary_out
+from ..conditions.itinerary import build_itinerary_conditions
+from ..conditions.schemas import ConditionsOut
+from ..conditions.weather import WeatherFetchError, weather_mode
+from ..observability import span, trace
+from ..schemas import ItineraryOut
+from . import config
+from .graph import run_check
+from .schemas import (
+    AcceptIn,
+    CheckOut,
+    ClosureIn,
+    ClosureOut,
+    DeclineIn,
+    DelayIn,
+    DelayOut,
+    MockWeatherIn,
+    ProposalOut,
+    TickIn,
+    TickOut,
+)
+from .service import MonitorService, ProposalStateError, conditions_hook
+from .store import ClosureNotFound, ProposalNotFound
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+def get_monitor(request: Request) -> MonitorService:
+    return request.app.state.monitor
+
+
+def _now(monitor: MonitorService) -> datetime:
+    clock = getattr(monitor, "clock", None)
+    return clock() if clock else config.local_now()
+
+
+def _error(e: Exception):
+    if isinstance(e, ProposalNotFound):
+        return _error_body(404, "not_found", f"Proposal {e.args[0]} not found.")
+
+    if isinstance(e, ClosureNotFound):
+        return _error_body(404, "not_found", f"Closure {e.args[0]} not found.")
+
+    if isinstance(e, ProposalStateError):
+        return _error_body(409, "conflict", str(e), {"proposal_status": e.status})
+
+    if isinstance(e, WeatherFetchError):
+        return _error_body(502, "unavailable", str(e))
+
+    return _v1_error(e)
+
+
+def proposal_out(monitor: MonitorService, proposal: dict) -> ProposalOut:
+    preview = monitor.preview_of(proposal)
+    public = {k: v for k, v in proposal.items() if k not in ("preview", "note", "explanation_rejected")}
+    public["preview_itinerary"] = itinerary_out(preview, not preview.violations, preview.violations, preview.warnings)
+    return ProposalOut.model_validate(public)
+
+
+# monitor
+
+@router.post("/api/monitor/tick", response_model=TickOut)
+def monitor_tick(body: TickIn, monitor: MonitorService = Depends(get_monitor),
+                 x_monitor_token: Optional[str] = Header(None)):
+    expected = config.monitor_token()
+
+    if not expected:
+        return _error_body(503, "unavailable", "MONITOR_TOKEN is not set on the server; the tick endpoint is disabled.")
+
+    if not x_monitor_token or not hmac.compare_digest(x_monitor_token, expected):
+        return _error_body(401, "unauthorized", "Missing or wrong X-Monitor-Token.")
+
+    now = _now(monitor)
+    created, skipped, warnings = [], [], []
+
+    with trace() as trace_id:
+        with span("monitor.tick", component="monitor", input={"itinerary_ids": body.itinerary_ids}) as s:
+            ids = body.itinerary_ids or monitor.repository.ids()
+
+            for itinerary_id in ids:
+                try:
+                    state = run_check(monitor, itinerary_id, now)
+                except Exception as e:  # one broken itinerary must not stop the tick; it is reported, not hidden
+                    logger.exception("Monitor check failed for %s", itinerary_id)
+                    skipped.append({"itinerary_id": itinerary_id, "reason": f"error: {type(e).__name__}: {e}"})
+                    continue
+
+                if state.get("proposal"):
+                    created.append(state["proposal"]["id"])
+                else:
+                    reason = state.get("skip_reason") or "no valid replan"
+                    skipped.append({"itinerary_id": itinerary_id, "reason": reason})
+
+                warnings += [f"{itinerary_id}: {w}" for w in state.get("warnings", [])]
+
+            s.output = {"checked": len(ids), "proposals_created": created, "skipped": skipped}
+
+    return TickOut(checked=len(ids), proposals_created=created, skipped=skipped, warnings=warnings, trace_id=trace_id)
+
+
+@router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)
+def check_itinerary_now(itinerary_id: str, monitor: MonitorService = Depends(get_monitor)):
+    try:
+        with trace() as trace_id:
+            with span("monitor.tick", component="monitor", input={"itinerary_ids": [itinerary_id], "trigger": "check"}):
+                state = run_check(monitor, itinerary_id, _now(monitor))
+
+        proposal = proposal_out(monitor, state["proposal"]) if state.get("proposal") else None
+    except Exception as e:
+        return _error(e)
+
+    return CheckOut(proposal=proposal, skipped=state.get("skip_reason") if proposal is None else None,
+                    warnings=state.get("warnings", []), trace_id=trace_id)
+
+
+# proposals
+
+@router.get("/api/proposals", response_model=list[ProposalOut])
+def list_proposals(itinerary_id: Optional[str] = Query(None),
+                   status: Optional[str] = Query(None, pattern=r"^(pending|accepted|declined|expired|superseded)$"),
+                   monitor: MonitorService = Depends(get_monitor)):
+    try:
+        return [proposal_out(monitor, p) for p in monitor.proposals(itinerary_id, status, _now(monitor))]
+    except Exception as e:
+        return _error(e)
+
+
+@router.post("/api/proposals/{proposal_id}/accept", response_model=ItineraryOut)
+def accept_proposal(proposal_id: str, body: AcceptIn, monitor: MonitorService = Depends(get_monitor)):
+    try:
+        with trace():
+            with span("monitor.accept", component="monitor", input={"proposal_id": proposal_id,
+                                                                    "base_version": body.base_version}) as s:
+                stored = monitor.accept(proposal_id, body.base_version, _now(monitor))
+                s.output = {"version": stored.version}
+    except Exception as e:
+        return _error(e)
+
+    return itinerary_out(stored, not stored.violations, stored.violations, stored.warnings, stored.version)
+
+
+@router.post("/api/proposals/{proposal_id}/decline", response_model=ProposalOut)
+def decline_proposal(proposal_id: str, body: DeclineIn, monitor: MonitorService = Depends(get_monitor)):
+    try:
+        with trace():
+            with span("monitor.decline", component="monitor", input={"proposal_id": proposal_id}):
+                proposal = monitor.decline(proposal_id, body.note, _now(monitor))
+
+        return proposal_out(monitor, proposal)
+    except Exception as e:
+        return _error(e)
+
+
+# closures
+
+@router.post("/api/conditions/closures", response_model=ClosureOut)
+def add_closure(body: ClosureIn, monitor: MonitorService = Depends(get_monitor)):
+    try:
+        return monitor.add_closure(body.region, body.poi_id, datetime.fromisoformat(body.from_),
+                                   datetime.fromisoformat(body.to), body.reason, body.source)
+    except Exception as e:
+        return _error(e)
+
+
+@router.get("/api/conditions/closures", response_model=list[ClosureOut])
+def list_closures(region: Optional[str] = Query(None, pattern=r"^[a-z0-9_]+$"),
+                  monitor: MonitorService = Depends(get_monitor)):
+    return monitor.store.list_closures(region)
+
+
+@router.delete("/api/conditions/closures/{closure_id}", status_code=204)
+def delete_closure(closure_id: str, monitor: MonitorService = Depends(get_monitor)):
+    try:
+        monitor.store.delete_closure(closure_id)
+    except Exception as e:
+        return _error(e)
+
+    return None
+
+
+# delay
+
+@router.post("/api/itineraries/{itinerary_id}/delay", response_model=DelayOut)
+def report_delay(itinerary_id: str, body: DelayIn, monitor: MonitorService = Depends(get_monitor)):
+    delay = {"day": body.day, "minutes": body.minutes, "from_time": body.from_time}
+
+    try:
+        stored = monitor.repository.get(itinerary_id)
+
+        if body.day not in stored.itinerary.daily_routes:
+            raise ValueError(f"Day {body.day} is not part of this trip.")
+
+        with trace() as trace_id:
+            with span("monitor.tick", component="monitor", input={"itinerary_ids": [itinerary_id], "trigger": "delay"}):
+                state = run_check(monitor, itinerary_id, _now(monitor), delay=delay, dry_run=body.commit)
+
+        proposal = state.get("proposal")
+        warnings = state.get("warnings", [])
+
+        if proposal is None:
+            return DelayOut(status="unchanged", warnings=warnings, trace_id=trace_id)
+
+        if not body.commit:
+            return DelayOut(status="proposal", proposal=proposal_out(monitor, proposal), warnings=warnings, trace_id=trace_id)
+
+        applied = monitor.preview_of(proposal)
+        applied.version = stored.version
+        monitor.repository.save(applied, source="user_edit", summary=f"Running {body.minutes} min late on day {body.day}")
+    except Exception as e:
+        return _error(e)
+
+    return DelayOut(status="applied", version=applied.version, trace_id=trace_id, warnings=warnings,
+                    itinerary=itinerary_out(applied, not applied.violations, applied.violations, applied.warnings,
+                                            applied.version))
+
+
+# conditions
+
+@router.get("/api/itineraries/{itinerary_id}/conditions", response_model=ConditionsOut)
+def itinerary_conditions(itinerary_id: str, refresh: bool = Query(False), monitor: MonitorService = Depends(get_monitor)):
+    """Conditions for every stop of the head version. Manual closures count as closures here too.
+
+    `refresh` is accepted for the contract; nothing is cached yet, so every call fetches the forecast.
+    """
+
+    try:
+        with trace():
+            stored = monitor.repository.get(itinerary_id)
+            now = _now(monitor)
+            defaults, calendar, metas, closures = monitor.condition_inputs(stored)
+
+            for closure in closures:
+                if closure["poi_id"] in metas:
+                    metas[closure["poi_id"]]["closures"].append(closure)
+
+            first = stored.itinerary.trip_request.start_date
+            dates = [first + timedelta(days=d - 1) for d in sorted(stored.itinerary.daily_routes)]
+            forecast = monitor.forecast(stored, dates, now.date())
+            return build_itinerary_conditions(stored, forecast, calendar, defaults=defaults, metas=metas, now=now,
+                                              stage_hook=conditions_hook)
+    except Exception as e:
+        return _error(e)
+
+
+# dev: mocked weather for the demo
+
+@router.post("/api/monitor/mock-weather")
+def set_mock_weather(body: MockWeatherIn, monitor: MonitorService = Depends(get_monitor)):
+    if weather_mode() != "mock":
+        return _error_body(409, "conflict", "Mock weather can only be set when WEATHER_MODE=mock.")
+
+    try:
+        monitor.mock_rain = {
+            date.fromisoformat(day): [(time.fromisoformat(a), time.fromisoformat(b)) for a, b in windows]
+            for day, windows in body.rain.items()
+        }
+    except ValueError as e:
+        return _error_body(422, "validation", str(e))
+
+    return {"rain": {d.isoformat(): [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in w]
+                     for d, w in monitor.mock_rain.items()}}

@@ -185,6 +185,16 @@ class PostgresItineraryRepository:
     def head(self, itinerary_id: str) -> int:
         return self.head_info(itinerary_id)["version"]
 
+    def ids(self) -> list[str]:
+        """Itineraries the monitor should watch (status active)."""
+
+        with self._conn() as conn:
+            rows = conn.execute(
+                "select distinct itinerary_id from orbis_itineraries where status = 'active' order by itinerary_id"
+            ).fetchall()
+
+        return [r[0] for r in rows]
+
     def head_info(self, itinerary_id: str) -> dict:
         with self._conn() as conn:
             row = conn.execute(

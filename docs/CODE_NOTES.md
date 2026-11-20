@@ -3394,3 +3394,42 @@ so the reasoning behind the code isn't lost.
   policies); writes take `pg_advisory_xact_lock(hashtext(id))` so the head check and insert are atomic;
   `orbis_itinerary_stops` rows carry the region's UTC offset. `make_repository()` picks `ITINERARY_STORE` and falls
   back to memory with a warning. Never run against a real database yet.
+
+## v1 monitor (P6, 2026-11-20): impacts, consent-gated proposals, LangGraph, n8n
+
+Ported from Lakshmi Krishna V R's standalone prototype (origin/lakshmi-new, agentic_ai/); credited in the module
+docstrings. Fixed on the way: impacts match by poi_id and time, not location name; the hard-coded "Tea Garden Visit"
+replanner is gone (proposals are dry runs of the backend's own scheduler); the validate loop is capped.
+
+- `monitor/impact.py`: `analyse(itinerary, snapshot, now)` -> `Impact`s for stops that are not done and start within
+  `MONITOR_LOOKAHEAD_HOURS`. Rain: outdoor `rain: avoid` stop overlaps an hour with pop >= 60% or >= 1.0 mm/h
+  (medium; high from 5 mm/h or with 2+ stops that day). Fog: `fog_sensitive` and visibility < 1000 m (medium).
+  Closure: manual (`orbis_closures`), curated or seasonal (high; no weather advice for a closed stop). Delay: from a
+  report (medium). Peak: a `high` crowd window with a quieter hour the same day (low; proposed only with
+  `MONITOR_PROPOSE_PEAK`). `group_impacts` (day + kind; closures per place), `signature`, `to_disruptions`.
+- `monitor/service.py` (`app.state.monitor`): snapshot (forecast via `conditions.fetch_forecast`, metas, calendar,
+  manual closures), lifecycle (pending -> superseded when the head moved, expired once the first affected stop's
+  arrival passed), dedup (same signature pending/accepted within `PROPOSAL_DEDUP_HOURS`, or ever declined, is
+  skipped), propose, validate, accept, decline, closures.
+- **Propose strategies.** Attempt 1 for rain: remove the rained-on stops (normal request), re-time the day with the
+  forecast rain windows on the request (`optimise_day`, so outdoor stops move out of them), put the removed stops back
+  outside the rain if they fit, fill the gap from the stored validated ranking (`try_insert_in_day`); all P1 edit ops,
+  nothing invented. Other kinds, and attempt 2: `PlannerService.replan(consent=True)` in a sandbox repository
+  (`InMemoryItineraryRepository.seed`), one replan per impact group, next scheduler seed per attempt. Delay:
+  `shift_for_delay`. Protected stops (locked, completed, user-placed, mandatory) are never in the affected set. A stop
+  put back keeps its `added_by`; only new places are `monitor`.
+- **Validate**: the backend's itinerary check (violations) plus re-running `analyse` on the preview: no actionable
+  impact of a handled kind may remain on a stop the monitor could move. `MONITOR_MAX_RETRIES` is the total number of
+  propose attempts (default 2), then the graph ends with "no change" and a warning.
+- `monitor/graph.py`: LangGraph `ingest -> impact -> decide -> propose -> validate -> notify` (conditional edges
+  decide->notify when skipped, validate->propose on failure); one `monitor.*` span per node, plus `monitor.tick`
+  around a tick/check/delay and `monitor.accept` / `monitor.decline`.
+- `monitor/explain.py`: deterministic text from impacts, changes and delta; with `MONITOR_EXPLAIN=llm` Gemini rewords
+  it and the reply is rejected unless it is `{"explanation"}` JSON, <= 400 chars, names no region place outside the
+  proposal and has no number that is not in the facts.
+- Accept stores the previewed itinerary itself (what you saw is what you get) as a new version with
+  `source: monitor`, after the base_version and status checks. A delay with `commit: true` is stored as `user_edit`.
+- `monitor/store.py`: proposals (`payload` = the whole proposal incl. the preview payload) and closures, in memory or
+  in `orbis_proposals` / `orbis_closures` when `ITINERARY_STORE=postgres` (untested on a real database).
+- Hooks outside the lane: `replan()` accepts `disruption["affected_poi_ids"]` (the monitor decides which stops are
+  affected); `InMemoryItineraryRepository.seed()`; `ids()` on both repositories (tick with no ids).
