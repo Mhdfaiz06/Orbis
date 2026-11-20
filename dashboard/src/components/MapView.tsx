@@ -3,15 +3,33 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 
 import { dayColour, dayTextColour } from "../colours";
-import { duration, isEstimated } from "../format";
-import type { Day, Itinerary } from "../types";
+import { changedDays } from "../diff";
+import { categoryLabel, duration, isEstimated } from "../format";
+import type { Day, Itinerary, PoiSummary } from "../types";
+
+export interface Ghost {
+  lat: number;
+  lon: number;
+  name: string;
+  day: number;
+}
 
 interface Props {
   itinerary: Itinerary;
   days: Day[];
   focused: string | null;
   onFocus: (poiId: string) => void;
+  /** Diff: the version before the change; its routes for changed days are drawn dashed grey. */
+  previous?: Itinerary | null;
+  /** A suggestion being hovered: drawn as a hollow marker. */
+  ghost?: Ghost | null;
+  /** Edit mode: other verified places, each with "Add to day N" in its popup. */
+  places?: PoiSummary[];
+  onAddToDay?: (poi: PoiSummary, day: number) => void;
 }
+
+// --grey-500 (borders and icons only): the old route in a diff.
+const OLD_ROUTE = "#7B8587";
 
 function numberIcon(n: number, day: number, focused: boolean): L.DivIcon {
   return L.divIcon({
@@ -33,11 +51,27 @@ const START_ICON = L.divIcon({
   popupAnchor: [0, -14],
 });
 
-export function MapView({ itinerary, days, focused, onFocus }: Props) {
+const PLACE_ICON = L.divIcon({ className: "", html: '<span class="pin-place"></span>', iconSize: [12, 12], iconAnchor: [6, 6], popupAnchor: [0, -8] });
+const REMOVED_ICON = L.divIcon({ className: "", html: '<span class="pin-removed"></span>', iconSize: [14, 14], iconAnchor: [7, 7] });
+
+function ghostIcon(day: number): L.DivIcon {
+  return L.divIcon({
+    className: "",
+    html: `<span class="pin pin-ghost" style="border-color:${dayColour(day)}">+</span>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+}
+
+export function MapView({ itinerary, days, focused, onFocus, previous = null, ghost = null, places, onAddToDay }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
+  const placeLayer = useRef<L.LayerGroup | null>(null);
+  const ghostLayer = useRef<L.LayerGroup | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
+  const addToDay = useRef(onAddToDay);
+  addToDay.current = onAddToDay;
 
   useEffect(() => {
     if (!host.current) return;
@@ -50,7 +84,9 @@ export function MapView({ itinerary, days, focused, onFocus }: Props) {
     // Plain-text prefix (Leaflet's default adds a coloured flag icon).
     m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     map.current = m;
+    placeLayer.current = L.layerGroup().addTo(m);
     layer.current = L.layerGroup().addTo(m);
+    ghostLayer.current = L.layerGroup().addTo(m);
 
     return () => {
       m.remove();
@@ -74,6 +110,30 @@ export function MapView({ itinerary, days, focused, onFocus }: Props) {
         .bindPopup("<strong>Start</strong><br>Munnar town", POPUP)
         .addTo(group);
       bounds.extend(start.getLatLng());
+    }
+
+    // Diff: old routes of the changed days, under the new ones, plus removed stops.
+    if (previous) {
+      const changed = changedDays(previous, itinerary);
+      const now = new Set(itinerary.days.flatMap((d) => d.visits.map((v) => v.poi_id)));
+      for (const day of previous.days) {
+        if (!changed.has(day.day) || !days.some((d) => d.day === day.day)) continue;
+        if (day.route && day.route.geometry.coordinates.length > 1) {
+          const old = L.polyline(
+            day.route.geometry.coordinates.map(([lon, lat]) => [lat, lon] as [number, number]),
+            { color: OLD_ROUTE, weight: 3, opacity: 0.9, dashArray: "6 6", interactive: true },
+          )
+            .bindTooltip(`Day ${day.day}: route before the change`, { sticky: true })
+            .addTo(group);
+          bounds.extend(old.getBounds());
+        }
+        for (const visit of day.visits) {
+          if (now.has(visit.poi_id)) continue;
+          L.marker([visit.lat, visit.lon], { icon: REMOVED_ICON, title: `${visit.name} (removed)`, keyboard: false })
+            .bindTooltip(`Removed: ${escapeHtml(visit.name)}`)
+            .addTo(group);
+        }
+      }
     }
 
     for (const day of days) {
@@ -117,7 +177,51 @@ export function MapView({ itinerary, days, focused, onFocus }: Props) {
       m.fitBounds(bounds, { padding: [32, 32], animate: false });
     }
     // Redraw only when the days shown change; focus is handled below.
-  }, [itinerary, days]);
+  }, [itinerary, days, previous]);
+
+  // Edit mode: other places as small grey squares; the popup offers "Add to day N".
+  useEffect(() => {
+    const group = placeLayer.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!places) return;
+    const inTrip = new Set(itinerary.days.flatMap((d) => d.visits.map((v) => v.poi_id)));
+
+    for (const poi of places) {
+      if (inTrip.has(poi.poi_id) || poi.lat === undefined || poi.lon === undefined) continue;
+      const buttons = itinerary.days
+        .map((d) => `<button type="button" class="secondary small-btn" data-day="${d.day}">Add to day ${d.day}</button>`)
+        .join("");
+      const marker = L.marker([poi.lat, poi.lon], { icon: PLACE_ICON, title: poi.name, keyboard: true })
+        .bindPopup(
+          `<strong>${escapeHtml(poi.name)}</strong><br><span class="muted">${escapeHtml(categoryLabel(poi.category))}</span>` +
+            `<div class="popup-actions">${buttons}</div>`,
+          POPUP,
+        )
+        .addTo(group);
+      marker.on("popupopen", (e) => {
+        const element = (e as L.PopupEvent).popup.getElement();
+        element?.querySelectorAll<HTMLButtonElement>("button[data-day]").forEach((button) => {
+          button.onclick = () => {
+            marker.closePopup();
+            addToDay.current?.(poi, Number(button.dataset.day));
+          };
+        });
+      });
+    }
+  }, [places, itinerary]);
+
+  // Ghost marker for a hovered suggestion (no refit, so the map does not jump).
+  useEffect(() => {
+    const group = ghostLayer.current;
+    if (!group) return;
+    group.clearLayers();
+    if (ghost) {
+      L.marker([ghost.lat, ghost.lon], { icon: ghostIcon(ghost.day), title: ghost.name, keyboard: false, zIndexOffset: 2000 })
+        .bindTooltip(`${escapeHtml(ghost.name)} (suggestion)`, { permanent: true, direction: "top", offset: [0, -14] })
+        .addTo(group);
+    }
+  }, [ghost]);
 
   // Focus: restyle markers and open the focused one's popup.
   useEffect(() => {

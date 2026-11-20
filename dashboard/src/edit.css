@@ -1,0 +1,633 @@
+/* Orbis edit mode (P5). Same palette and rules as styles.css (docs/DESIGN.md). */
+
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--teal-dark);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-size: 13px;
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+.small-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.secondary.on {
+  background: var(--mist);
+  color: var(--ink);
+}
+
+.secondary:disabled,
+.secondary:disabled:hover {
+  border-color: var(--grey-200);
+  color: var(--grey-700);
+  background: transparent;
+}
+
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  resize: vertical;
+  min-width: 0;
+}
+
+.edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+/* ---------- stop cards ---------- */
+
+.stop-line {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.stop-line .card {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.handle {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--grey-500);
+  cursor: grab;
+  touch-action: none;
+}
+
+.handle:hover {
+  border-color: var(--grey-500);
+  color: var(--ink);
+}
+
+.handle.locked {
+  cursor: not-allowed;
+  color: var(--grey-700);
+  background: var(--grey-50);
+}
+
+.stop.dragging .card {
+  border-color: var(--teal-dark);
+  background: var(--mist);
+}
+
+.stop.drop-before::before,
+.drop-end {
+  content: "";
+  display: block;
+  height: 0;
+  border-top: 2px solid var(--day-colour, var(--teal-dark));
+  margin: 2px 0 4px;
+}
+
+.day.drop-target {
+  outline: 1px dashed var(--day-colour, var(--teal-dark));
+  outline-offset: 4px;
+}
+
+.stop.done .card {
+  background: var(--grey-50);
+}
+
+.tag-plain {
+  border-color: var(--grey-200);
+  color: var(--grey-700);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.card-note {
+  font-size: 12px;
+  color: var(--ink);
+  border-left: 2px solid var(--grey-200);
+  padding-left: 6px;
+}
+
+.stop-extra {
+  padding: 2px 0 0 2px;
+}
+
+.stop-extra .link,
+.gap-link {
+  font-size: 12px;
+}
+
+.gap-link {
+  margin-left: 10px;
+}
+
+.why,
+.stop-menu {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--grey-200);
+  border-left: 2px solid var(--day-colour, var(--teal-dark));
+  border-radius: var(--radius);
+  background: var(--white);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.stop-menu > * {
+  align-self: stretch;
+}
+
+.why p {
+  margin: 0;
+}
+
+.why-hours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.score-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--grey-700);
+  border: 1px solid var(--grey-200);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+.badge.warn {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.est {
+  font-size: 11px;
+  color: var(--grey-700);
+  border: 1px dashed var(--grey-500);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.menu-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.menu-item {
+  padding: 4px 8px;
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.menu-item:hover:not(:disabled) {
+  border-color: var(--teal-dark);
+  background: var(--mist);
+}
+
+.menu-item:disabled {
+  color: var(--grey-700);
+  background: var(--grey-50);
+}
+
+.menu-list p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.menu-title {
+  margin: 0;
+  font-weight: 500;
+}
+
+.menu-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.problem,
+.problem-text {
+  color: var(--brick);
+  margin: 0;
+}
+
+.problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.problem p {
+  margin: 0;
+}
+
+/* ---------- drawers ---------- */
+
+.drawer,
+.diffbar {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--grey-200);
+  border-top: 2px solid var(--teal-dark);
+  border-radius: var(--radius);
+  background: var(--white);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-margin-top: 12px;
+}
+
+.drawer p,
+.diffbar p {
+  margin: 0;
+}
+
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.diff-summary {
+  font-weight: 500;
+}
+
+.change-list,
+.suggestions,
+.versions,
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.change-list {
+  font-size: 13px;
+  color: var(--grey-700);
+  padding-left: 16px;
+  list-style: disc;
+}
+
+.suggestion,
+.search-results li {
+  padding: 8px 10px;
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.suggestion:hover,
+.suggestion:focus-within {
+  border-color: var(--teal-dark);
+}
+
+.estimates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.version {
+  padding: 6px 8px;
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.version.on {
+  background: var(--mist);
+  border-color: var(--teal-dark);
+}
+
+.simulate {
+  border-top: 1px solid var(--grey-200);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* ---------- toast and drag status ---------- */
+
+.toast,
+.drag-status {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 1000;
+  max-width: min(520px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.toast {
+  background: var(--ink);
+  color: var(--white);
+  border: 1px solid var(--ink);
+}
+
+.toast.error-toast {
+  background: var(--white);
+  color: var(--brick);
+  border-color: var(--brick);
+}
+
+.toast-btn {
+  background: none;
+  border: 1px solid var(--grey-500);
+  border-radius: var(--radius);
+  color: inherit;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.toast-btn:hover {
+  border-color: currentColor;
+}
+
+.drag-status {
+  z-index: 1001;
+  background: var(--white);
+  border: 1px solid var(--grey-200);
+  color: var(--grey-700);
+}
+
+.drag-status.ok {
+  border-color: var(--teal-dark);
+  color: var(--ink);
+}
+
+.drag-status.bad {
+  border-color: var(--brick);
+  border-left-width: 3px;
+  color: var(--brick);
+}
+
+.tick {
+  width: 6px;
+  height: 11px;
+  border: solid var(--teal-dark);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-1px, -2px);
+}
+
+/* ---------- map ---------- */
+
+.pin-ghost {
+  background: var(--white);
+  color: var(--ink);
+  border: 2px dashed var(--teal-dark);
+  line-height: 20px;
+}
+
+.pin-place {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--white);
+  border: 2px solid var(--grey-500);
+}
+
+.pin-removed {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 2px dashed var(--grey-500);
+}
+
+.popup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+  .toast,
+  .drag-status {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    max-width: none;
+  }
+}
+
+/* ---------- P6: conditions strip ---------- */
+
+.conditions {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--grey-200);
+  border-radius: var(--radius);
+  background: var(--white);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conditions p {
+  margin: 0;
+}
+
+.cond-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.cond-head h2 {
+  font-size: 14px;
+}
+
+.cond-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cond-name {
+  font-weight: 600;
+}
+
+.hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hour {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hour-bar {
+  position: relative;
+  height: 26px;
+  background: var(--grey-50);
+  border-bottom: 1px solid var(--grey-200);
+}
+
+.hour-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--grey-200);
+}
+
+.hour.wet .hour-fill {
+  background: var(--teal-dark);
+}
+
+.hour.fog .hour-bar {
+  background: var(--mist);
+}
+
+.hour-num {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--grey-700);
+  text-align: center;
+  height: 11px;
+}
+
+.cond-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  border: 1px solid var(--grey-200);
+}
+
+.key.wet {
+  background: var(--teal-dark);
+  border-color: var(--teal-dark);
+}
+
+.key.fog {
+  background: var(--mist);
+}
+
+/* ---------- P6: proposal banner ---------- */
+
+.proposal {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--grey-200);
+  border-top: 2px solid var(--teal-dark);
+  border-radius: var(--radius);
+  background: var(--white);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.proposal.high {
+  border-top-color: var(--ink);
+}
+
+.proposal p {
+  margin: 0;
+}
+
+.proposal-reason {
+  font-weight: 600;
+}
+
+.proposal .menu-actions p {
+  flex-basis: 100%;
+}
+
+.proposal .primary {
+  width: auto;
+}
