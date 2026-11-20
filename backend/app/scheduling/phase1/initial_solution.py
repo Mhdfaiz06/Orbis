@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Optional
 from datetime import timedelta
 
@@ -23,6 +24,20 @@ from .insertion import (
     insert_best_candidate,
     find_best_insertion,
 )
+
+
+# per-day request
+
+def _day_request(request: TripRequest, day: int, must_visit: list[str]) -> TripRequest:
+    return replace(
+        request,
+        start_date=request.start_date + timedelta(days=day - 1),
+        number_of_days=1,
+        interests=list(request.interests),
+        preferred_categories=list(request.preferred_categories),
+        must_visit=must_visit,
+        weather_windows=list(request.weather_windows),
+    )
 
 
 # initial route
@@ -309,36 +324,7 @@ def build_initial_itinerary(
             1,
             request.number_of_days + 1,
         ):
-            day_request = TripRequest(
-                destination=request.destination,
-                start_date=(
-                    request.start_date
-                    + timedelta(days=day - 1)
-                ),
-                number_of_days=1,
-                budget=request.budget,
-                currency=request.currency,
-                daily_start_time=request.daily_start_time,
-                daily_end_time=request.daily_end_time,
-                travel_mode=request.travel_mode,
-                interests=list(request.interests),
-                preferred_categories=list(
-                    request.preferred_categories
-                ),
-                must_visit=[
-                    mandatory_poi.id
-                ],
-                start_location_id=request.start_location_id,
-                lunch_start=request.lunch_start,
-                lunch_minutes=request.lunch_minutes,
-                end_location_id=request.end_location_id,
-                return_to_start=request.return_to_start,
-                group_size=request.group_size,
-                accessibility_required=(
-                    request.accessibility_required
-                ),
-                weather_condition=request.weather_condition,
-            )
+            day_request = _day_request(request, day, [mandatory_poi.id])
 
             current_route = (
                 itinerary.daily_routes[day]
@@ -411,34 +397,7 @@ def build_initial_itinerary(
         if not remaining_optional:
             break
 
-        day_request = TripRequest(
-            destination=request.destination,
-            start_date=(
-                request.start_date
-                + timedelta(days=day - 1)
-            ),
-            number_of_days=1,
-            budget=request.budget,
-            currency=request.currency,
-            daily_start_time=request.daily_start_time,
-            daily_end_time=request.daily_end_time,
-            travel_mode=request.travel_mode,
-            interests=list(request.interests),
-            preferred_categories=list(
-                request.preferred_categories
-            ),
-            must_visit=[],
-            start_location_id=request.start_location_id,
-            lunch_start=request.lunch_start,
-            lunch_minutes=request.lunch_minutes,
-            end_location_id=request.end_location_id,
-            return_to_start=request.return_to_start,
-            group_size=request.group_size,
-            accessibility_required=(
-                request.accessibility_required
-            ),
-            weather_condition=request.weather_condition,
-        )
+        day_request = _day_request(request, day, [])
 
         route = itinerary.daily_routes[day]
         left = {poi.id for poi in remaining_optional}
@@ -483,34 +442,7 @@ def build_initial_itinerary(
         1,
         request.number_of_days + 1,
     ):
-        day_request = TripRequest(
-            destination=request.destination,
-            start_date=(
-                request.start_date
-                + timedelta(days=day - 1)
-            ),
-            number_of_days=1,
-            budget=request.budget,
-            currency=request.currency,
-            daily_start_time=request.daily_start_time,
-            daily_end_time=request.daily_end_time,
-            travel_mode=request.travel_mode,
-            interests=list(request.interests),
-            preferred_categories=list(
-                request.preferred_categories
-            ),
-            must_visit=[],
-            start_location_id=request.start_location_id,
-            lunch_start=request.lunch_start,
-            lunch_minutes=request.lunch_minutes,
-            end_location_id=request.end_location_id,
-            return_to_start=request.return_to_start,
-            group_size=request.group_size,
-            accessibility_required=(
-                request.accessibility_required
-            ),
-            weather_condition=request.weather_condition,
-        )
+        day_request = _day_request(request, day, [])
 
         route = itinerary.daily_routes[day]
 

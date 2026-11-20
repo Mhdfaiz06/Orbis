@@ -1,34 +1,45 @@
-import { useEffect, useRef } from "react";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  pointerWithin,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { useEffect, useRef, useState } from "react";
 
 import { dayColour, dayTextColour } from "../colours";
-
-import {
-  categoryLabel,
-  dayVisitMinutes,
-  duration,
-
-  isEstimated,
-  km,
-  longDate,
-  rupees,
-  toMinutes,
-} from "../format";
-import type { Break, Day, Visit } from "../types";
+import type { Editor } from "../edit/useEditor";
+import { dayVisitMinutes, duration, isEstimated, km, longDate, rupees, toMinutes } from "../format";
+import type { Break, Day, Itinerary, Recommendation, Visit } from "../types";
+import { StopCard } from "./StopCard";
 
 interface Props {
+  itinerary: Itinerary;
   days: Day[];
   dayStart: string;
   dayEnd: string;
   focused: string | null;
   onFocus: (poiId: string) => void;
+  editMode?: boolean;
+  editor?: Editor | null;
+  recommended?: Recommendation[];
 }
 
 // A day ending this long before the requested end time gets a note.
 const EARLY_END_MINUTES = 90;
+// Wait this long after the pointer settles before asking the backend about a drop.
+const PREVIEW_DEBOUNCE_MS = 250;
 
 type Row =
   | { kind: "start"; time: string }
-  | { kind: "travel"; visit: Visit; estimated: boolean }
+  | { kind: "travel"; visit: Visit; index: number; estimated: boolean }
   | { kind: "lunch"; brk: Break }
   | { kind: "stop"; visit: Visit; index: number };
 
@@ -50,7 +61,7 @@ function rowsFor(day: Day, dayStart: string): Row[] {
       lunchShown = true;
     }
 
-    rows.push({ kind: "travel", visit, estimated });
+    rows.push({ kind: "travel", visit, index, estimated });
 
     if (!lunchShown && lunch && previousEnd <= toMinutes(lunch.start) && arrive >= toMinutes(lunch.end)) {
       rows.push({ kind: "lunch", brk: lunch });
@@ -68,25 +79,31 @@ function rowsFor(day: Day, dayStart: string): Row[] {
   return rows;
 }
 
-function entryText(visit: Visit): string {
-  if (!visit.entry_cost_known) return "Entry fee not available";
-  return visit.entry_cost > 0 ? `Entry ${rupees(visit.entry_cost)} per person` : "Free entry";
-}
-
-function shortReason(reason: string): string {
-  const clean = reason.replace(/^Offline rule-based ranking:\s*/i, "").trim();
-  return clean.length > 140 ? `${clean.slice(0, 137).trimEnd()}...` : clean;
-}
-
-function DayNote({ day, dayEnd }: { day: Day; dayEnd: string }) {
+function DayNote({ day, dayEnd, onSuggest }: { day: Day; dayEnd: string; onSuggest?: () => void }) {
   const last = day.visits[day.visits.length - 1];
 
   if (!last) {
-    return <p className="note">No stops fit this day.</p>;
+    return (
+      <p className="note">
+        No stops on this day.{" "}
+        {onSuggest && (
+          <button type="button" className="link" onClick={onSuggest}>
+            Suggested here
+          </button>
+        )}
+      </p>
+    );
   }
 
   if (toMinutes(last.departure) <= toMinutes(dayEnd) - EARLY_END_MINUTES) {
-    return (
+    return onSuggest ? (
+      <p className="note">
+        Day {day.day} ends at <span className="num">{last.departure}</span>. Add something?{" "}
+        <button type="button" className="link" onClick={onSuggest}>
+          Suggested here
+        </button>
+      </p>
+    ) : (
       <p className="note">
         Day {day.day} ends at <span className="num">{last.departure}</span>. The remaining places are too far from
         today&apos;s route.
@@ -101,46 +118,42 @@ function DayNote({ day, dayEnd }: { day: Day; dayEnd: string }) {
   return null;
 }
 
-function StopCard({ visit, index, focused, onFocus }: { visit: Visit; index: number; focused: boolean; onFocus: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (focused) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [focused]);
-
-  return (
-    <li className={focused ? "row stop focused" : "row stop"}>
-      <span className="node node-number" aria-hidden="true">
-        {index + 1}
-      </span>
-      <button ref={ref} type="button" className="card" onClick={onFocus} aria-pressed={focused}>
-        <span className="card-head">
-          <span className="card-name">{visit.name}</span>
-          <span className="card-time num">
-            {visit.arrival}–{visit.departure}
-          </span>
-        </span>
-        <span className="card-meta">
-          <span>{categoryLabel(visit.category)}</span>
-          {visit.mandatory && <span className="tag">Must visit</span>}
-          <span className="num">Stay {duration(visit.stay_minutes)}</span>
-          <span className={visit.entry_cost_known ? "num" : "muted"}>{entryText(visit)}</span>
-        </span>
-        {visit.waiting_minutes > 0 && (
-          <span className="card-wait num">Waits {duration(visit.waiting_minutes)} for opening</span>
-        )}
-        {visit.reason && <span className="card-reason">{shortReason(visit.reason)}</span>}
-      </button>
-    </li>
-  );
+interface DropTarget {
+  poiId: string;
+  fromDay: number;
+  toDay: number;
+  toIndex: number;
+  /** Card the dragged stop would land before (null: end of the day). */
+  beforeId: string | null;
 }
 
-function DayTimeline({ day, dayStart, dayEnd, focused, onFocus, heading }: Omit<Props, "days"> & { day: Day; heading: boolean }) {
+export interface DragFeedback {
+  state: "checking" | "ok" | "bad";
+  text: string;
+}
+
+function DayTimeline({
+  day,
+  heading,
+  dayStart,
+  dayEnd,
+  focused,
+  onFocus,
+  editMode,
+  editor,
+  itinerary,
+  recommended,
+  target,
+}: Omit<Props, "days"> & { day: Day; heading: boolean; target: DropTarget | null }) {
   const visitMinutes = dayVisitMinutes(day);
+  const droppable = useDroppable({ id: `day-${day.day}`, disabled: !editMode });
+  const isTarget = target !== null && target.toDay === day.day;
+  const suggest = editMode && editor ? (index: number, title: string) => editor.openGap(day.day, index, title) : undefined;
 
   return (
     <section
-      className="day"
+      ref={droppable.setNodeRef}
+      className={isTarget && target.fromDay !== day.day ? "day drop-target" : "day"}
       data-day={day.day}
       aria-label={`Day ${day.day}`}
       style={{ "--day-colour": dayColour(day.day), "--day-text": dayTextColour(day.day) } as React.CSSProperties}
@@ -150,53 +163,74 @@ function DayTimeline({ day, dayStart, dayEnd, focused, onFocus, heading }: Omit<
           Day {day.day} <span className="muted">{longDate(day.date)}</span>
         </h2>
       )}
-      <ol className="timeline">
-        {rowsFor(day, dayStart).map((row, i) => {
-          switch (row.kind) {
-            case "start":
-              return (
-                <li key="start" className="row start">
-                  <span className="node" aria-hidden="true" />
-                  <span>
-                    Start: Munnar town <span className="num muted">{row.time}</span>
-                  </span>
-                </li>
-              );
-            case "travel":
-              return (
-                <li key={`t-${row.visit.poi_id}`} className="row travel">
-                  <span className="num">
-                    {duration(row.visit.travel_minutes)} · {km(row.visit.travel_km)} by car
-                  </span>
-                  {row.estimated && <span className="muted"> (estimated)</span>}
-                </li>
-              );
-            case "lunch":
-              return (
-                <li key={`lunch-${i}`} className="row lunch">
-                  <span className="node node-break" aria-hidden="true" />
-                  <span>
-                    Lunch break{" "}
-                    <span className="num">
-                      {row.brk.start}–{row.brk.end}
+      <SortableContext items={day.visits.map((v) => v.poi_id)} strategy={verticalListSortingStrategy}>
+        <ol className="timeline">
+          {rowsFor(day, dayStart).map((row, i) => {
+            switch (row.kind) {
+              case "start":
+                return (
+                  <li key="start" className="row start">
+                    <span className="node" aria-hidden="true" />
+                    <span>
+                      Start: Munnar town <span className="num muted">{row.time}</span>
                     </span>
-                  </span>
-                </li>
-              );
-            case "stop":
-              return (
-                <StopCard
-                  key={row.visit.poi_id}
-                  visit={row.visit}
-                  index={row.index}
-                  focused={focused === row.visit.poi_id}
-                  onFocus={() => onFocus(row.visit.poi_id)}
-                />
-              );
-          }
-        })}
-      </ol>
-      <DayNote day={day} dayEnd={dayEnd} />
+                  </li>
+                );
+              case "travel": {
+                const prev = row.index === 0 ? "the start" : day.visits[row.index - 1].name;
+                return (
+                  <li key={`t-${row.visit.poi_id}`} className="row travel">
+                    <span className="num">
+                      {duration(row.visit.travel_minutes)} · {km(row.visit.travel_km)} by car
+                    </span>
+                    {row.estimated && <span className="muted"> (estimated)</span>}
+                    {suggest && (
+                      <button
+                        type="button"
+                        className="link gap-link"
+                        aria-label={`Suggested places between ${prev} and ${row.visit.name}`}
+                        onClick={() => suggest(row.index, `Between ${prev} and ${row.visit.name}`)}
+                      >
+                        Suggested here
+                      </button>
+                    )}
+                  </li>
+                );
+              }
+              case "lunch":
+                return (
+                  <li key={`lunch-${i}`} className="row lunch">
+                    <span className="node node-break" aria-hidden="true" />
+                    <span>
+                      Lunch break{" "}
+                      <span className="num">
+                        {row.brk.start}–{row.brk.end}
+                      </span>
+                    </span>
+                  </li>
+                );
+              case "stop":
+                return (
+                  <StopCard
+                    key={row.visit.poi_id}
+                    visit={row.visit}
+                    index={row.index}
+                    day={day.day}
+                    itinerary={itinerary}
+                    focused={focused === row.visit.poi_id}
+                    onFocus={() => onFocus(row.visit.poi_id)}
+                    editMode={Boolean(editMode)}
+                    editor={editor ?? null}
+                    why={recommended?.find((r) => r.poi_id === row.visit.poi_id)}
+                    dropBefore={target !== null && target.fromDay !== day.day && target.beforeId === row.visit.poi_id}
+                  />
+                );
+            }
+          })}
+          {isTarget && target.fromDay !== day.day && target.beforeId === null && <li className="row drop-end" aria-hidden="true" />}
+        </ol>
+      </SortableContext>
+      <DayNote day={day} dayEnd={dayEnd} onSuggest={suggest ? () => suggest(day.visits.length, `At the end of day ${day.day}`) : undefined} />
       <dl className="day-totals">
         <div>
           <dt>Visit time</dt>
@@ -215,12 +249,166 @@ function DayTimeline({ day, dayStart, dayEnd, focused, onFocus, heading }: Omit<
   );
 }
 
-export function Timeline({ days, ...rest }: Props) {
+/** Stops first; a day container only when the pointer is over no stop; nearest for the keyboard. */
+const collision: CollisionDetection = (args) => {
+  const within = pointerWithin(args);
+  const stops = within.filter((c) => !String(c.id).startsWith("day-"));
+  if (stops.length) return stops;
+  if (within.length) return within;
+  return closestCenter(args);
+};
+
+function signedMinutes(n: number): string {
+  if (n === 0) return "no change";
+  return `${n > 0 ? "+" : "−"}${duration(Math.abs(n))}`;
+}
+
+export function Timeline({ itinerary, days, editMode = false, editor = null, ...rest }: Props) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const [target, setTarget] = useState<DropTarget | null>(null);
+  const [feedback, setFeedback] = useState<DragFeedback | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const request = useRef(0);
+  const lastResult = useRef<{ key: string; ok: boolean; text: string } | null>(null);
+  const clearFeedback = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      window.clearTimeout(clearFeedback.current);
+    },
+    [],
+  );
+
+  const keyOf = (t: DropTarget) => `${t.poiId}>${t.toDay}:${t.toIndex}`;
+
+  function targetFor(event: DragOverEvent | DragEndEvent): DropTarget | null {
+    const { active, over } = event;
+    if (!over) return null;
+    const poiId = String(active.id);
+    const from = itinerary.days.find((d) => d.visits.some((v) => v.poi_id === poiId));
+    if (!from) return null;
+    const fromIndex = from.visits.findIndex((v) => v.poi_id === poiId);
+    const overId = String(over.id);
+
+    if (overId.startsWith("day-")) {
+      const toDay = Number(overId.slice(4));
+      const dayVisits = itinerary.days.find((d) => d.day === toDay)?.visits ?? [];
+      const toIndex = toDay === from.day ? dayVisits.length - 1 : dayVisits.length;
+      if (toDay === from.day && toIndex === fromIndex) return null;
+      return { poiId, fromDay: from.day, toDay, toIndex, beforeId: null };
+    }
+
+    const owner = itinerary.days.find((d) => d.visits.some((v) => v.poi_id === overId));
+    if (!owner) return null;
+    const toIndex = owner.visits.findIndex((v) => v.poi_id === overId);
+    if (owner.day === from.day && toIndex === fromIndex) return null;
+    return { poiId, fromDay: from.day, toDay: owner.day, toIndex, beforeId: overId };
+  }
+
+  function onDragOver(event: DragOverEvent) {
+    const next = targetFor(event);
+    setTarget(next);
+    window.clearTimeout(timer.current);
+    window.clearTimeout(clearFeedback.current);
+
+    if (!next || !editor) {
+      setFeedback(null);
+      return;
+    }
+
+    setFeedback({ state: "checking", text: "Checking this slot" });
+    const id = ++request.current;
+    timer.current = window.setTimeout(async () => {
+      const result = await editor.preview({ op: "move_stop", day: next.fromDay, poi_id: next.poiId, to_day: next.toDay, to_index: next.toIndex });
+      if (id !== request.current) return;
+      if (!result.ok) {
+        lastResult.current = { key: keyOf(next), ok: false, text: result.message };
+        setFeedback({ state: "bad", text: result.message });
+      } else if (result.response) {
+        const it = result.response.itinerary;
+        const text = `Fits. Driving ${duration(it.totals.travel_minutes)} in total (${signedMinutes(result.response.delta.travel_minutes)}).`;
+        lastResult.current = { key: keyOf(next), ok: true, text };
+        setFeedback({ state: "ok", text });
+      }
+    }, PREVIEW_DEBOUNCE_MS);
+  }
+
+  function finish(text: DragFeedback | null) {
+    setTarget(null);
+    setFeedback(text);
+    window.clearTimeout(clearFeedback.current);
+    if (text) clearFeedback.current = window.setTimeout(() => setFeedback(null), 6000);
+  }
+
+  async function onDragEnd(event: DragEndEvent) {
+    window.clearTimeout(timer.current);
+    request.current++;
+    const next = targetFor(event);
+
+    if (!next || !editor) {
+      finish(null);
+      return;
+    }
+
+    const known = lastResult.current?.key === keyOf(next) ? lastResult.current : null;
+    if (known && !known.ok) {
+      // Known to break something: revert (nothing was changed) and say why.
+      finish({ state: "bad", text: `Not moved. ${known.text}` });
+      return;
+    }
+
+    setTarget(null);
+    setFeedback({ state: "checking", text: "Moving" });
+    const result = await editor.commit({ op: "move_stop", day: next.fromDay, poi_id: next.poiId, to_day: next.toDay, to_index: next.toIndex });
+    finish(result.ok ? null : { state: "bad", text: `Not moved. ${result.message}` });
+    // (a conflict shows the refresh banner; the drag itself is simply undone)
+  }
+
   return (
-    <div className="timelines">
-      {days.map((day) => (
-        <DayTimeline key={day.day} day={day} heading={days.length > 1} {...rest} />
-      ))}
-    </div>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={collision}
+      onDragStart={() => {
+        lastResult.current = null;
+        setFeedback(null);
+      }}
+      onDragOver={onDragOver}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => {
+        window.clearTimeout(timer.current);
+        request.current++;
+        finish(null);
+      }}
+      accessibility={{
+        screenReaderInstructions: {
+          draggable: "To move a stop, press space or enter, use the arrow keys, then press space or enter again. Press escape to cancel.",
+        },
+      }}
+    >
+      <div className="timelines">
+        {days.map((day) => (
+          <DayTimeline
+            key={day.day}
+            day={day}
+            heading={days.length > 1}
+            itinerary={itinerary}
+            editMode={editMode}
+            editor={editor}
+            target={target}
+            {...rest}
+          />
+        ))}
+      </div>
+      {feedback && (
+        <div className={`drag-status ${feedback.state}`} role="status" aria-live="polite">
+          {feedback.state === "ok" && <span className="tick" aria-hidden="true" />}
+          {feedback.text}
+        </div>
+      )}
+    </DndContext>
   );
 }

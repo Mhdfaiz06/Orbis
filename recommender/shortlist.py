@@ -4,6 +4,7 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
+from typing import Optional
 from datetime import date, datetime, timedelta
 
 from .canned import _category_score, _interest_score, _interest_tokens
@@ -66,12 +67,15 @@ WORSHIP_CATEGORY = "religious"
 
 _RESERVE_CATEGORY_ORDER = {"museum": 0, "shopping": 1}
 
+MAX_RELEVANCE = 5
+
 
 @dataclass
 class Shortlist:
     pois: list[dict]
     reserve_ids: list[str]
     stats: dict = field(default_factory=dict)
+    relevance: dict[str, float] = field(default_factory=dict)
 
 
 def normalise_name(name: str) -> str:
@@ -111,12 +115,57 @@ def _trip_weekdays(user_preferences: dict) -> set[int]:
     return {(start + timedelta(days=i)).weekday() for i in range(user_preferences["number_of_days"])}
 
 
-def fits_trip_days(poi: dict, user_preferences: dict) -> bool:
-    """Open on at least one trip day, for at least the visit duration inside the daily window."""
+def _in_yearly_range(day: date, start: str, end: str) -> bool:
+    here = (day.month, day.day)
+    lo = tuple(int(x) for x in start.split("-"))
+    hi = tuple(int(x) for x in end.split("-"))
+    return lo <= here <= hi if lo <= hi else (here >= lo or here <= hi)
+
+
+def seasonal_closure_reason(poi: dict, user_preferences: dict) -> Optional[str]:
+    """Why a seasonal closure (MM-DD ranges, may cross New Year) rules the place out for the trip dates, or None."""
+
+    start = date.fromisoformat(user_preferences["start_date"])
+    days = [start + timedelta(days=i) for i in range(max(1, user_preferences["number_of_days"]))]
+
+    for closure in poi.get("seasonal_closures", []):
+        hit = [d for d in days if _in_yearly_range(d, closure["from"], closure["to"])]
+
+        if hit:
+            reason = f" ({closure['reason']})" if closure.get("reason") else ""
+            return f"Closed {closure['from']} to {closure['to']}{reason}, on {hit[0].isoformat()}"
+
+    return None
+
+
+def trip_day_fit(poi: dict, user_preferences: dict) -> tuple[bool, Optional[str]]:
+    """(fits, reason): fits_trip_days plus the reason when it does not, for search results."""
+
+    closure = seasonal_closure_reason(poi, user_preferences)
+
+    if closure:
+        return False, closure
 
     if _trip_weekdays(user_preferences) <= set(poi.get("closed_weekdays", [])):
-        return False
+        return False, "Closed on every day of the trip"
 
+    if not _fits_daily_window(poi, user_preferences):
+        return False, "Not open long enough inside your daily hours"
+
+    return True, None
+
+
+def fits_trip_days(poi: dict, user_preferences: dict) -> bool:
+    """Open on at least one trip day, for at least the visit duration inside the daily window.
+
+    A seasonal closure that touches any trip date rules the place out (conservative: the scheduler gets no
+    per-date closures from the shortlist).
+    """
+
+    return trip_day_fit(poi, user_preferences)[0]
+
+
+def _fits_daily_window(poi: dict, user_preferences: dict) -> bool:
     day_start = _minutes(user_preferences["daily_start_time"])
     day_end = _minutes(user_preferences["daily_end_time"])
 
@@ -300,7 +349,11 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
         "worship_cap": worship_cap,
     }
 
-    return Shortlist(pois=selected, reserve_ids=reserve_ids, stats=stats)
+    relevance = {item[1]: item[3] / MAX_RELEVANCE for item in kept}
+    relevance.update({poi["poi_id"]: 1.0 for poi in must})
+    chosen_relevance = {p["poi_id"]: relevance.get(p["poi_id"], 0.0) for p in selected}
+
+    return Shortlist(pois=selected, reserve_ids=reserve_ids, stats=stats, relevance=chosen_relevance)
 
 
 def _alternate_worship(pois: list[dict]) -> list[dict]:

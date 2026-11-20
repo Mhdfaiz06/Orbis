@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "source": "estimate",
+  "note": "Category defaults used when a place has no curated value. Every value here is an ESTIMATE from general knowledge, not checked against a source; the UI must label them as estimates. Categories use the recommender vocabulary (historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure).",
+  "todo": [
+    "Verify crowd windows per category against visitor data (e.g. Google popular times summaries noted by hand, tourism office counts) and replace 'estimate' with the source.",
+    "Add movable Kerala holidays for the trip year (Onam, Vishu, Deepavali, Eid, Easter, Christmas season) from the Kerala government holiday list, with its URL.",
+    "Confirm Kerala school vacation dates for the academic year from the General Education Department calendar."
+  ],
+  "categories": {
+    "viewpoint": {
+      "crowd": [
+        { "days": "weekend", "from": "10:00", "to": "16:00", "level": "high" },
+        { "days": "all", "from": "06:00", "to": "08:30", "level": "low" }
+      ],
+      "queue_minutes": { "low": 0, "medium": 5, "high": 15, "source": "estimate" },
+      "fog_sensitive": true,
+      "rain": "avoid"
+    },
+    "nature": {
+      "crowd": [ { "days": "weekend", "from": "10:00", "to": "16:00", "level": "high" } ],
+      "queue_minutes": { "low": 0, "medium": 10, "high": 25, "source": "estimate" },
+      "rain": "avoid"
+    },
+    "wildlife": {
+      "crowd": [ { "days": "weekend", "from": "09:00", "to": "13:00", "level": "high" } ],
+      "queue_minutes": { "low": 0, "medium": 15, "high": 40, "source": "estimate" },
+      "rain": "avoid"
+    },
+    "adventure": { "crowd": [], "rain": "avoid" },
+    "beach": { "crowd": [ { "days": "weekend", "from": "16:00", "to": "19:00", "level": "high" } ], "rain": "avoid" },
+    "museum": {
+      "crowd": [ { "days": "weekend", "from": "11:00", "to": "15:00", "level": "medium" } ],
+      "queue_minutes": { "low": 0, "medium": 5, "high": 15, "source": "estimate" },
+      "rain": "prefer"
+    },
+    "religious": { "crowd": [ { "days": "all", "from": "06:00", "to": "08:00", "level": "medium" } ], "rain": "ok" },
+    "historical": { "crowd": [], "rain": "ok" },
+    "shopping": { "crowd": [ { "days": "all", "from": "17:00", "to": "20:00", "level": "high" } ], "rain": "ok" },
+    "leisure": { "crowd": [ { "days": "weekend", "from": "15:00", "to": "19:00", "level": "high" } ], "rain": "ok" }
+  },
+  "calendar": {
+    "holidays": [
+      { "date": "2026-11-01", "name": "Kerala Piravi", "crowd_level": "medium", "source": "estimate" },
+      { "date": "2026-12-25", "name": "Christmas", "crowd_level": "high", "source": "estimate" },
+      { "date": "2027-01-01", "name": "New Year's Day", "crowd_level": "high", "source": "estimate" },
+      { "date": "2027-01-26", "name": "Republic Day", "crowd_level": "high", "source": "estimate" }
+    ],
+    "school_vacations": [
+      { "from": "12-24", "to": "01-01", "name": "Christmas holidays", "source": "estimate" },
+      { "from": "04-01", "to": "05-31", "name": "Summer vacation", "source": "estimate" }
+    ],
+    "season_notes": [
+      { "months": [6, 7, 8], "note": "South-west monsoon: heavy rain, landslide risk on hill roads", "source": "estimate" },
+      { "months": [12, 1, 2], "note": "Cool and misty mornings", "source": "estimate" }
+    ]
+  }
+}

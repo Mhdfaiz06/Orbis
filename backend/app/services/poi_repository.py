@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
 import json
 import logging
 import re
@@ -15,6 +17,11 @@ CONTRACT_FIELDS = tuple(RecommenderPOI.model_fields)
 _EXTRA_FIELDS = ("subcategory", "wikidata_id")
 
 _FIELD_OVERRIDES = ("entry_cost", "visit_duration_minutes", "indoor", "outdoor")
+
+_CONDITION_KEYS = (
+    "opening_hours", "seasonal_closures", "best_months", "avoid_months", "crowd_profile", "queue_minutes",
+    "rain", "fog_sensitive", "min_stay_minutes", "max_stay_minutes", "website", "booking_url",
+)
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -142,6 +149,10 @@ def apply_overrides(pois: list[dict], overrides: list[dict]) -> list[dict]:
 
             if "closed_weekdays" in entry:
                 poi["closed_weekdays"] = list(entry["closed_weekdays"])
+
+            for key in _CONDITION_KEYS:
+                if key in entry:
+                    poi[key] = deepcopy(entry[key])
 
             poi["override_source"] = entry["source"]
 

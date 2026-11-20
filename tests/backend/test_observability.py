@@ -21,6 +21,7 @@ PLAN_STAGES = [
     "routing.route",
     "routing.route",
     "validate.itinerary",
+    "store.save",
     "response",
 ]
 

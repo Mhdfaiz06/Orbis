@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 
 from ..config import get_settings
 from ..observability import get_trace_store, record_span
@@ -15,6 +16,9 @@ from ..schemas import (
     ChangeOut,
     DayOut,
     DayTotals,
+    EditRequest,
+    EditResponse,
+    HeadOut,
     ItineraryOut,
     PlanRequest,
     PlanResponse,
@@ -24,11 +28,17 @@ from ..schemas import (
     RecommendationOut,
     ReplanRequest,
     ReplanResponse,
+    RestoreRequest,
     SimulateRainRequest,
+    SuggestionsResponse,
     TraceIn,
+    UndoRequest,
+    VersionedItineraryResponse,
+    VersionOut,
     VisitOut,
 )
-from ..services.itinerary_store import ItineraryNotFound, StoredItinerary
+from ..services.editing import EditRequestError, EditService, NothingToUndo
+from ..services.itinerary_store import ItineraryNotFound, StoredItinerary, VersionConflict
 from ..services.pipeline import AdapterError, parse_hhmm, parse_weather
 from ..services.planner import (
     day_breaks,
@@ -49,9 +59,19 @@ def get_planner(request: Request) -> PlannerService:
     return request.app.state.planner
 
 
+def get_editor(request: Request) -> EditService:
+    return request.app.state.editor
+
+
 # serialisation
 
-def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str], warnings: list[str]) -> ItineraryOut:
+def itinerary_out(
+    stored: StoredItinerary,
+    feasible: bool,
+    violations: list[str],
+    warnings: list[str],
+    head_version: Optional[int] = None,
+) -> ItineraryOut:
     itinerary = stored.itinerary
     start = itinerary.trip_request.start_date
     scores = {p.id: p.preference_score for p in stored.pois}
@@ -81,6 +101,8 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
                 status=v.status.value,
                 recommendation_score=scores.get(v.poi.id, 0.0),
                 reason=stored.reasons.get(v.poi.id, ""),
+                added_by=v.added_by,
+                notes=stored.notes.get(v.poi.id),
             )
             for v in route.visits
         ]
@@ -103,7 +125,12 @@ def itinerary_out(stored: StoredItinerary, feasible: bool, violations: list[str]
     return ItineraryOut(
         itinerary_id=stored.itinerary_id,
         region=stored.region,
-        version=itinerary.version,
+        version=stored.version,
+        parent_version=stored.parent_version,
+        head_version=head_version if head_version is not None else stored.version,
+        trip_code=stored.trip_code,
+        source=stored.source,
+        summary=stored.summary or None,
         days=days,
         totals=DayTotals(
             cost=itinerary.total_cost,
@@ -160,13 +187,16 @@ def _http_error(e: Exception) -> HTTPException:
 # routes
 
 @router.get("/api/health")
-def api_health():
+def api_health(request: Request):
     settings = get_settings()
+    store = getattr(request.app.state, "store", {"kind": "memory", "warning": None})
 
     return {
         "status": "ok",
         "recommender_mode": settings.recommender_mode,
         "weather_mode": settings.weather_mode,
+        "itinerary_store": store["kind"],
+        "itinerary_store_warning": store["warning"],
     }
 
 
@@ -192,13 +222,129 @@ def list_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
 
 
 @router.get("/api/itineraries/{itinerary_id}", response_model=ItineraryOut)
-def get_itinerary(itinerary_id: str, planner: PlannerService = Depends(get_planner)):
+def get_itinerary(
+    itinerary_id: str,
+    version: Optional[int] = Query(None, ge=1),
+    planner: PlannerService = Depends(get_planner),
+):
     try:
-        stored = planner.repository.get(itinerary_id)
+        stored = planner.repository.get(itinerary_id, version)
+        head = planner.repository.head(itinerary_id)
     except ItineraryNotFound as e:
-        raise _http_error(e) from e
+        return _v1_error(e)
 
-    return itinerary_out(stored, not stored.violations, stored.violations, stored.warnings)
+    return itinerary_out(stored, not stored.violations, stored.violations, stored.warnings, head)
+
+
+# v1 editing and versions (V1_API_AND_DATA.md section 2)
+
+def _error_body(status: int, code: str, message: str, details: Optional[dict] = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "details": details or {}}})
+
+
+def _v1_error(e: Exception) -> JSONResponse:
+    if isinstance(e, VersionConflict):
+        return _error_body(
+            409, "conflict", f"The itinerary changed: it is now at version {e.head_version}. Reload and try again.",
+            {"head_version": e.head_version, "base_version": e.base_version},
+        )
+
+    if isinstance(e, ItineraryNotFound):
+        return _error_body(404, "not_found", f"Itinerary {e.args[0]} not found.")
+
+    if isinstance(e, (EditRequestError, NothingToUndo, ValueError)):
+        return _error_body(422, "validation", str(e))
+
+    if isinstance(e, GroundingError):
+        logger.error("Grounding check failed: %s", e)
+        return _error_body(500, "grounding", f"Grounding check failed: {e}")
+
+    if isinstance(e, RuntimeError):
+        return _error_body(502, "unavailable", str(e))
+
+    logger.exception("Unexpected error", exc_info=e)
+    return _error_body(500, "internal", "Unexpected internal error.")
+
+
+@router.post("/api/itineraries/{itinerary_id}/edit", response_model=EditResponse, response_model_by_alias=True)
+def edit_itinerary(itinerary_id: str, body: EditRequest, editor: EditService = Depends(get_editor)):
+    op = body.model_dump(exclude={"base_version", "commit"}, exclude_none=True)
+
+    try:
+        result = editor.edit(itinerary_id, op, body.base_version, body.commit)
+    except Exception as e:
+        return _v1_error(e)
+
+    stored = result.stored
+    return EditResponse(
+        status=result.status,
+        version=stored.version,
+        itinerary=itinerary_out(stored, not stored.violations, stored.violations, stored.warnings, result.head_version),
+        changes=result.changes,
+        delta=result.delta,
+        violations=result.violations,
+        warnings=result.warnings,
+        suggestions=result.suggestions,
+        trace_id=result.trace_id,
+    )
+
+
+@router.get("/api/itineraries/{itinerary_id}/suggestions", response_model=SuggestionsResponse)
+def itinerary_suggestions(
+    itinerary_id: str,
+    day: int = Query(..., ge=1),
+    index: int = Query(..., ge=0),
+    limit: int = Query(5, ge=1, le=8),
+    reason: Optional[str] = Query(None),
+    editor: EditService = Depends(get_editor),
+):
+    try:
+        suggestions, version, trace_id = editor.suggestions(itinerary_id, day, index, limit, reason or None)
+    except Exception as e:
+        return _v1_error(e)
+
+    return SuggestionsResponse(version=version, suggestions=suggestions, trace_id=trace_id)
+
+
+@router.get("/api/itineraries/{itinerary_id}/versions", response_model=list[VersionOut])
+def itinerary_versions(itinerary_id: str, planner: PlannerService = Depends(get_planner)):
+    try:
+        return planner.repository.versions(itinerary_id)
+    except Exception as e:
+        return _v1_error(e)
+
+
+@router.get("/api/itineraries/{itinerary_id}/head", response_model=HeadOut)
+def itinerary_head(itinerary_id: str, planner: PlannerService = Depends(get_planner)):
+    try:
+        return planner.repository.head_info(itinerary_id)
+    except Exception as e:
+        return _v1_error(e)
+
+
+def _versioned(result) -> VersionedItineraryResponse:
+    stored = result.stored
+    return VersionedItineraryResponse(
+        version=stored.version,
+        itinerary=itinerary_out(stored, not stored.violations, stored.violations, stored.warnings),
+        trace_id=result.trace_id,
+    )
+
+
+@router.post("/api/itineraries/{itinerary_id}/restore", response_model=VersionedItineraryResponse)
+def restore_itinerary(itinerary_id: str, body: RestoreRequest, editor: EditService = Depends(get_editor)):
+    try:
+        return _versioned(editor.restore(itinerary_id, body.version, body.base_version))
+    except Exception as e:
+        return _v1_error(e)
+
+
+@router.post("/api/itineraries/{itinerary_id}/undo", response_model=VersionedItineraryResponse)
+def undo_itinerary(itinerary_id: str, body: UndoRequest, editor: EditService = Depends(get_editor)):
+    try:
+        return _versioned(editor.undo(itinerary_id, body.base_version))
+    except Exception as e:
+        return _v1_error(e)
 
 
 @router.post("/api/plan", response_model=PlanResponse)
