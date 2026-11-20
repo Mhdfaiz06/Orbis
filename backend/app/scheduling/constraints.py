@@ -40,6 +40,63 @@ def minutes_between(
     )
 
 
+# group cost
+
+def party_cost(poi: POI, request: Optional[TripRequest]) -> float:
+    """Entry cost for the whole party (entry_cost is per person)."""
+
+    group = getattr(request, "group_size", 1) or 1
+    return poi.entry_cost * max(1, group)
+
+
+# time-windowed weather
+
+def unsuitable_weather_windows(
+    poi: POI,
+    request: Optional[TripRequest],
+    day: date,
+) -> list[tuple[datetime, datetime, WeatherCondition]]:
+    windows = getattr(request, "weather_windows", None) or []
+
+    return [
+        (combine_date_time(day, start), combine_date_time(day, end), condition)
+        for start, end, condition in windows
+        if condition != WeatherCondition.UNKNOWN and not poi.is_weather_suitable(condition)
+    ]
+
+
+def clear_of_weather(
+    arrival: datetime,
+    poi: POI,
+    request: Optional[TripRequest],
+) -> datetime:
+    """Earliest arrival >= `arrival` whose visit does not overlap a window of unsuitable weather."""
+
+    blocked = unsuitable_weather_windows(poi, request, arrival.date())
+    duration = timedelta(minutes=poi.visit_duration_minutes)
+
+    for _ in range(len(blocked) + 1):
+        hit = [end for start, end, _ in blocked if arrival < end and arrival + duration > start]
+
+        if not hit:
+            return arrival
+
+        arrival = max(hit)
+
+    return arrival
+
+
+def weather_window_conflict(visit: Visit, request: Optional[TripRequest]) -> Optional[str]:
+    for start, end, condition in unsuitable_weather_windows(visit.poi, request, visit.arrival_time.date()):
+        if visit.arrival_time < end and visit.departure_time > start:
+            return (
+                f"{visit.poi.name} overlaps {condition.value} "
+                f"{start:%H:%M}-{end:%H:%M}."
+            )
+
+    return None
+
+
 # opening hours
 
 def find_feasible_arrival_time(
@@ -120,6 +177,14 @@ def check_visit_time_feasibility(
 
         if shifted != feasible_arrival:
             feasible_arrival = find_feasible_arrival_time(shifted, poi)
+
+    if feasible_arrival is not None and getattr(request, "weather_windows", None):
+        shifted = clear_of_weather(feasible_arrival, poi, request)
+
+        if shifted != feasible_arrival:
+            feasible_arrival = find_feasible_arrival_time(
+                after_lunch(shifted, 0, poi.visit_duration_minutes, request), poi
+            )
 
     if feasible_arrival is None:
         return (
@@ -271,11 +336,11 @@ def check_budget_constraint(
         return True, ""
 
     current_cost = sum(
-        visit.poi.entry_cost
+        party_cost(visit.poi, request)
         for visit in route.visits
     )
 
-    new_cost = current_cost + candidate.entry_cost
+    new_cost = current_cost + party_cost(candidate, request)
 
     if new_cost > request.budget:
         return (
@@ -490,7 +555,7 @@ def validate_route(
 
     if request.budget is not None:
         total_cost = sum(
-            visit.poi.entry_cost
+            party_cost(visit.poi, request)
             for visit in route.visits
         )
 
@@ -532,6 +597,11 @@ def validate_route(
             )
 
         previous_departure = visit.departure_time
+
+        conflict = weather_window_conflict(visit, request)
+
+        if conflict:
+            violations.append(conflict)
 
     # mandatory pois
 

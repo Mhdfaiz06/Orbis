@@ -628,7 +628,7 @@ class PlannerService:
         for visit in suffix_route.visits:
             visit.locked = visit.poi.id not in affected_ids
 
-        update_route_totals(suffix_route)
+        update_route_totals(suffix_route, request.group_size)
 
         working = Itinerary(trip_request=suffix_request, daily_routes={1: suffix_route})
 
@@ -661,7 +661,7 @@ class PlannerService:
         retimed = self._retime_after_prefix(prefix, list(repaired), request, day_date, travel_matrix, warnings)
 
         new_route = Route(visits=list(prefix) + retimed)
-        update_route_totals(new_route)
+        update_route_totals(new_route, request.group_size)
         new_route.score = calculate_route_score(new_route)
 
         return new_route

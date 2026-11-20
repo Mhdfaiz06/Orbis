@@ -1,0 +1,22 @@
+{
+  "region": "munnar",
+  "source": "estimate",
+  "note": "PLACEHOLDER monthly climatology for Munnar, rough figures from general knowledge, used only beyond the forecast horizon and always shown as 'typical for this month'. Not a cited dataset.",
+  "todo": [
+    "Replace with values from a cited source (IMD climatological normals or Open-Meteo historical/climate API for 10.09N 77.06E) and put its URL in 'source'."
+  ],
+  "months": {
+    "1":  { "rain_days": 2,  "rain_mm": 20,  "fog_days": 16, "tmin": 11, "tmax": 22 },
+    "2":  { "rain_days": 2,  "rain_mm": 25,  "fog_days": 12, "tmin": 12, "tmax": 24 },
+    "3":  { "rain_days": 4,  "rain_mm": 50,  "fog_days": 6,  "tmin": 14, "tmax": 25 },
+    "4":  { "rain_days": 9,  "rain_mm": 130, "fog_days": 6,  "tmin": 15, "tmax": 25 },
+    "5":  { "rain_days": 11, "rain_mm": 170, "fog_days": 8,  "tmin": 15, "tmax": 24 },
+    "6":  { "rain_days": 22, "rain_mm": 480, "fog_days": 18, "tmin": 15, "tmax": 21 },
+    "7":  { "rain_days": 25, "rain_mm": 620, "fog_days": 20, "tmin": 14, "tmax": 20 },
+    "8":  { "rain_days": 21, "rain_mm": 420, "fog_days": 18, "tmin": 14, "tmax": 20 },
+    "9":  { "rain_days": 14, "rain_mm": 230, "fog_days": 12, "tmin": 14, "tmax": 21 },
+    "10": { "rain_days": 15, "rain_mm": 290, "fog_days": 10, "tmin": 14, "tmax": 22 },
+    "11": { "rain_days": 9,  "rain_mm": 150, "fog_days": 14, "tmin": 13, "tmax": 21 },
+    "12": { "rain_days": 4,  "rain_mm": 50,  "fog_days": 17, "tmin": 12, "tmax": 21 }
+  }
+}

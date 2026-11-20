@@ -563,18 +563,15 @@ so the reasoning behind the code isn't lost.
 
 - First stop: travel from the start location when the matrix has it.  
   ↳ `travel_time, travel_distance = start_leg(request, poi.id, travel_matrix)`
-- The check_candidate function calculates from the current route's last visit. For rebuilding, we need to explicitly construct the timing here.  
-  ↳ `if not poi.is_open_on(current_time.date()):`
-- Therefore opening-window handling is performed below.  
-  ↳ `if not poi.is_open_on(current_time.date()):`
-- Waiting for the window may push the visit into lunch.  
-  ↳ `candidate_arrival = after_lunch(candidate_arrival, 0, poi.visit_duration_minutes, request)`
-- Make sure the visit finishes before daily end.  
-  ↳ `daily_end = datetime.combine(`
+- (v1, 2026-11-02) The per-visit timing now lives in `place_visit` (same rules: start leg, lunch, opening
+  windows, daily end, plus `closed_dates` and `TripRequest.weather_windows`); `rebuild_route` loops over it.
+  `rebuild_route_detailed` also returns *why* a visit failed (`closes_before_arrival`, `day_window_exceeded`, ...),
+  which the edit ops turn into violations. The unused `check_candidate` call inside the loop was removed.
+- Waiting for the window may push the visit into lunch (and, with weather windows, past a rain window).
 
 ### [`update_route_totals`](../backend/app/scheduling/phase1/insertion.py#L169) — `backend/app/scheduling/phase1/insertion.py:169`
 
-> Recalculate cached route totals.
+> Recalculate cached route totals. `total_cost` = entry cost x `group_size` (KNOWN_ISSUES #17, v1).
 
 ### [`generate_insertion_positions`](../backend/app/scheduling/phase1/insertion.py#L193) — `backend/app/scheduling/phase1/insertion.py:193`
 
@@ -1310,8 +1307,10 @@ so the reasoning behind the code isn't lost.
 >     - Only the affected chunk or remaining unvisited portions are destroyed.
 >     - Rebuilt using ALNS / repair with updated weather and time bounds.
 
-- Repair against the replanned day's own date, not the trip start.  
+- Repair against the replanned day's own date, not the trip start.
   ↳ `day_req = replace(`
+- (v1) A new weather condition goes into a copy of the request; the caller's `TripRequest` is no longer
+  mutated (KNOWN_ISSUES #21). `Disruption.delay_minutes` takes the `shift_for_delay` path instead of ALNS.
 - Use ALNS on the destroyed route for targeted repair  
   ↳ `alns_res = run_alns(`
 
@@ -3278,3 +3277,87 @@ so the reasoning behind the code isn't lost.
 
 - Test dynamic replanning on sudden rain  
   ↳ `rain_disruption = Disruption(`
+
+---
+
+## v1 scheduler (P1, 2026-11-02): `timeline.py`, `reorder.py`, `edit_ops.py`, route quality
+
+- **Anchors.** `timeline.is_time_pinned`: completed visits keep their exact times, locked visits keep their
+  arrival (a stop before them must reach them in time, else `anchor_conflict`). `timeline.is_anchor` adds
+  user-placed visits (`Visit.added_by == "user"`): they keep their *position* during re-optimisation but are
+  re-timed. `retime_day` re-times a day in a given order with these rules; everything else uses `place_visit`.
+- **`reorder_exact`** (Held-Karp). Positions of anchors are fixed; the movable stops fill the other positions.
+  State = (set of placed stops, last stop); each state keeps Pareto labels (departure time, drive minutes), which
+  is exact because a later departure never helps (waiting is allowed). Feasibility first (an infeasible input
+  order can come back feasible), then total drive minutes (start leg included, return leg not, matching
+  `Route.total_travel_time_minutes`). The input order's drive time is the pruning bound, and a tie keeps the
+  input order, so the result is never worse. Above `EXACT_LIMIT` (9) movable stops it falls back to
+  `local_search` with user-placed anchors held as locked. Measured: 9 movable stops, worst of 5 random days 213 ms.
+- **Route quality** (`scheduler.improve_route_quality`, after local search in `schedule_trip`): exact reorder,
+  then, if a leg is still over `MAX_LEG_MINUTES` (45) or driving is over `DAILY_TRAVEL_SHARE_CAP` (0.35) of
+  driving + visit minutes, try replacing (or dropping) one movable, non-mandatory stop with a closer pool place
+  when that lowers the penalty. What is left becomes a warning ("The drive to X is 64 min (over 45)..."), never a
+  failure. The same two terms are penalties in `calculate_route_score` (weights `long_leg`, `travel_share`, both 1.0).
+- **Why the score scales were not changed:** with the replayed Gemini scores (all 8) a stop is worth ~9 score
+  units against 1 per hour of driving, so preference dominates. Dividing preference by 10 cut driving
+  (757 -> 580 min over 9 profile-days) but left profile C day 2 **empty**; penalty weights 5/10 changed nothing
+  measurable. The cap and the reorder do the job without that risk (PROGRESS.md section 4, v1 table).
+- **`edit_ops.apply_edit`.** Works on a deep copy; each op returns the touched day routes or raises `_Infeasible`
+  with machine-readable violations; then `_validate` checks the trip budget (per-day budget x days, because the
+  adapter splits the trip budget per day), duplicates across days, and weather windows on pinned stops (warning).
+  An infeasible edit returns the *original* itinerary object and stores nothing. `try_insert_in_day` is the
+  feasibility function the suggestion engine (P3) injects; it never changes the itinerary.
+- **`shift_for_delay`** (KNOWN_ISSUES #19): visits that ended by `since` keep their times, a visit in progress
+  ends `minutes` later, the next visit starts no earlier than its old arrival + `minutes`, and later ones follow
+  (absorbing waiting time). If the day no longer fits, the movable stop with the lowest preference is dropped
+  (preferring a drop that makes the day fit), one at a time, each with a warning.
+- **Hooks.** `POI.closed_dates` (per-date closures, code `seasonal_closure`); `TripRequest.weather_windows`
+  (`(start, end, WeatherCondition)`; a visit is pushed past a window its POI is unsuitable for);
+  `ScoringConfig.time_multiplier(poi, arrival)` multiplies each visit's preference and visit reward (default
+  `None` = 1.0, identical scores).
+
+---
+
+## v1 suggestion engine (P3, 2026-11-02): `recommender/suggest.py`
+
+- **No scheduler import, no LLM.** `suggest_replacements(ctx, slot, reason, limit)` scores candidates with data
+  only; feasibility (`ctx.feasibility(slot, poi) -> {arrival, departure, extra_minutes, extra_km, extra_cost}` or
+  None) and conditions (`ctx.conditions(poi, start, end) -> StopConditions`) are injected. P2 wires
+  `edit_ops.try_insert_in_day` and `conditions.evaluate_stop` in.
+- **Pool.** `ctx.candidates` minus `in_itinerary`, `rejected` and the removed stop. A candidate is `recommender`
+  when it is in `ctx.ranking`, `shortlist` when in `ctx.shortlist_ids` (or when that is None), else `region`. Region
+  places are only scored when fewer than 3 shortlist candidates survive every filter.
+- **Score** = 0.40 rank + 0.20 detour fit + 0.20 condition fit + 0.10 interest + 0.10 variety, times the session
+  category weight. Rank: recommender score / 10; shortlist relevance x 0.8 (`Shortlist.relevance`, interest +
+  category over 5); region x 0.6. Variety is 0 for a category already at `service.category_cap`.
+- **Hard filters:** infeasible, closed / seasonal closure at the slot time, outdoor inside a rain window
+  (`ctx.rain_windows`) or with a high `rain_risk` flag, excluded subcategories, and the reason filters below.
+- **Removal reasons persist in `ctx.session_prefs`** (store it with the itinerary lineage): `not_interested`
+  excludes the subcategory and halves that category's weight; `been_there` (and `not_interested`) add the place to
+  `rejected`; `too_far` halves `SUGGEST_MAX_EXTRA_MINUTES` and makes it a hard limit; `too_crowded` sets
+  `prefer_quiet` (quiet +0.15, peak condition x 0.25); `too_expensive` keeps entry cost <= the removed stop's (this
+  call only); `other` changes nothing.
+- **Text** is a template over data fields ("Open until 17:00 · +6 min drive · indoor, fits the rain window").
+  `estimates` lists `entry_cost`, `duration`, `opening_hours` unless an override with a real (URL) source backs them.
+  Ties break on `poi_id`.
+- **Timing:** engine alone under 5 ms for 60 candidates; with the real `try_insert_in_day` as feasibility 40-50 ms.
+
+## v1 conditions engine (P4, 2026-11-02): `backend/app/conditions/`
+
+- `weather.py`: Open-Meteo hourly (pop, mm, code, visibility, wind, temperature) with a timeout and one retry.
+  `get_forecast` labels every date `open-meteo`, `mock` or `climatology`; dates past `FORECAST_HORIZON_DAYS`, and all
+  dates when the fetch fails, use the monthly climatology (with a note) unless `WEATHER_FALLBACK=none`.
+- `data.py`: loaders for `data/conditions/defaults.json` (category defaults keyed by the recommender vocabulary,
+  calendar), `data/climate/<region>.json`, `data/regions/<id>.json` (if present). `poi_meta(poi, defaults)` is the
+  condition view of a verified POI dict; `sources` says where each value came from (the override's source, or
+  `estimate` for defaults). `poi_repository.apply_overrides` now copies the new override keys onto POI dicts.
+- `evaluate.py`: `evaluate_stop` (status open / closes_soon (end within 30 min of closing) / closed / seasonal_closure;
+  flags peak, quiet, queue, holiday_crowd, off_season, rain_risk (outdoor only, pop >= 60% medium, mm >= 1.0 high),
+  fog_risk (fog-sensitive, visibility < 1000 m), each with `source`), `time_multiplier` (crowd x0.75 / x1.0 / x1.1,
+  off-season x0.8; 1.0 without data), `scoring_multiplier(metas, calendar)` (the `ScoringConfig.time_multiplier`
+  adapter), `weather_windows` (contiguous rain / heavy rain / storm hours; fog is a flag only, there is no
+  WeatherCondition for it). Holidays and school vacations count as weekend days for crowd windows.
+- `itinerary.py`: `fetch_forecast` (span `conditions.fetch`) and `build_itinerary_conditions` (span
+  `conditions.evaluate`), returning the 2.5 payload validated by `schemas.ConditionsOut`.
+- `recommender/shortlist.py`: `trip_day_fit` returns why a place does not fit; a seasonal closure touching any trip
+  date drops it (conservative, the scheduler gets no per-date closures from the shortlist yet).

@@ -7,6 +7,9 @@
       "opening_windows": [["07:30", "16:00"]],
       "entry_cost": 200,
       "visit_duration_minutes": 150,
+      "seasonal_closures": [],
+      "seasonal_closures_todo": "The park closes every year for the Nilgiri tahr calving season (usually around February-March); the exact dates are announced by the Kerala Forest Department each year. Add them here with source 'curated' and source_url only from that official notice.",
+      "rain": "avoid",
       "source": "estimate"
     },
     {
