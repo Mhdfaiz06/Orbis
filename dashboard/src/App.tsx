@@ -1,12 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { listPois, planTrip, PlannerError } from "./api";
-import { MapView } from "./components/MapView";
+import { httpBackend, listPois, planTrip, PlannerError, type EditBackend } from "./api";
+import { ConditionsStrip, ProposalBanner } from "./components/Conditions";
+import { AddPlace, DiffBar, HistoryDrawer, ToastView } from "./components/EditPanels";
+import { MapView, type Ghost } from "./components/MapView";
 import { PlanForm } from "./components/PlanForm";
+import { SuggestionDrawer } from "./components/SuggestionDrawer";
 import { Timeline } from "./components/Timeline";
+import { useEditor, type Editor } from "./edit/useEditor";
 import { dayVisitMinutes, duration, routingLabel, rupees } from "./format";
-import { MOCK_PLAN, MOCK_POIS, mockRequested } from "./mock";
-import type { PlanRequest, PlanResponse, PoiSummary } from "./types";
+import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
+import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "./types";
+
+/** Pending proposals can also come from the scheduled monitor (n8n), so they are polled. */
+const PROPOSAL_POLL_MS = 30_000;
+
+/** Put the conditions route's per-stop answers on the visits, so the stop cards show them. */
+function withConditions(itinerary: Itinerary, report: ConditionsReport | null): Itinerary {
+  if (!report) return itinerary;
+  const byStop = new Map(report.stops.map((s) => [`${s.day}:${s.poi_id}`, s]));
+  return {
+    ...itinerary,
+    days: itinerary.days.map((d) => ({
+      ...d,
+      visits: d.visits.map((v) => {
+        const found = byStop.get(`${d.day}:${v.poi_id}`);
+        if (!found) return v;
+        const { poi_id: _id, day: _day, ...conditions } = found;
+        return { ...v, conditions: { ...v.conditions, ...conditions } };
+      }),
+    })),
+  };
+}
+
+const newestFirst = (ps: Proposal[]) => [...ps].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
 
 // Shown while the planner works; the backend gives no progress, so these are
 // time-based hints, not measured steps.
@@ -19,6 +46,7 @@ const STAGES: [number, string][] = [
 
 type View = "plan" | "pipeline";
 type DayTab = number | "all";
+type Drawer = "none" | "history" | "add";
 
 function rankingLabel(mode: PlanResponse["recommender_mode"]): string {
   return mode === "live" ? "Live" : mode === "canned_fallback" ? "Canned fallback" : "Canned";
@@ -36,9 +64,70 @@ export default function App() {
   const [request, setRequest] = useState<PlanRequest | null>(null);
   const [tab, setTab] = useState<DayTab>("all");
   const [focused, setFocused] = useState<string | null>(null);
+  // The form is shown (before a plan, or via "Trip settings").
   const [editing, setEditing] = useState(true);
+  const [backend, setBackend] = useState<EditBackend | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [drawer, setDrawer] = useState<Drawer>("none");
+  const [preview, setPreview] = useState<Itinerary | null>(null);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const [places, setPlaces] = useState<PoiSummary[] | undefined>(undefined);
+  const [report, setReport] = useState<ConditionsReport | null>(null);
+  const [reportProblem, setReportProblem] = useState<string | null>(null);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [seeing, setSeeing] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [raining, setRaining] = useState(false);
+  const [weatherTick, setWeatherTick] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLElement>(null);
+  const editor = useEditor(backend, plan?.itinerary ?? null);
+  const head = editor.itinerary ?? plan?.itinerary ?? null;
+  const itinerary = useMemo(() => (head ? withConditions(head, report) : null), [head, report]);
+  const proposal = proposals[0] ?? null;
+  const seen = proposal && seeing === proposal.id ? proposal : null;
+  // A version from the history, or a proposal's plan, replaces the head on screen (read-only).
+  const shown = preview ?? seen?.preview_itinerary ?? itinerary;
+  const itineraryId = head?.itinerary_id;
+  const headVersion = head?.version;
+
+  // Conditions for the head version (section 2.5).
+  useEffect(() => {
+    if (!backend || !itineraryId) return;
+    let live = true;
+    backend
+      .conditions(itineraryId)
+      .then((r) => {
+        if (!live) return;
+        setReport(r);
+        setReportProblem(null);
+      })
+      .catch(() => {
+        if (!live) return;
+        setReport(null);
+        setReportProblem("Weather and conditions are not available for this plan right now.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [backend, itineraryId, headVersion, weatherTick]);
+
+  // Pending proposals: on every new version and every 30 s.
+  useEffect(() => {
+    if (!backend || !itineraryId) return;
+    let live = true;
+    const load = () =>
+      backend
+        .proposals(itineraryId)
+        .then((ps) => live && setProposals(newestFirst(ps)))
+        .catch(() => undefined);
+    load();
+    const poll = window.setInterval(load, PROPOSAL_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(poll);
+    };
+  }, [backend, itineraryId, headVersion]);
 
   useEffect(() => {
     if (mock) return;
@@ -62,25 +151,95 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }, [plan, editing]);
 
+  // Other verified places for the map in edit mode (loaded once per plan).
+  useEffect(() => {
+    if (!editMode || !backend || !itinerary || places) return;
+    backend
+      .regionPois(itinerary.region)
+      .then(setPlaces)
+      .catch(() => setPlaces([]));
+  }, [editMode, backend, itinerary, places]);
+
+  const showGhost = useCallback((s: Suggestion | null) => {
+    setGhost(s ? { lat: s.lat, lon: s.lon, name: s.name, day: s.slot.day } : null);
+  }, []);
+
   function showExample() {
     setMock(true);
     setPois(MOCK_POIS);
     setUnreachable(false);
     setError(null);
-    showPlan(MOCK_PLAN, null);
+    showPlan(MOCK_PLAN, null, true);
   }
 
-  function showPlan(response: PlanResponse, used: PlanRequest | null) {
-    setPlan(response);
+  function showPlan(response: PlanResponse, used: PlanRequest | null, offline = mock) {
+    // A fresh itinerary object, so the editor resets even when the same example is shown again.
+    const offlineBackend = offline ? new MockBackend(response.itinerary) : null;
+    const fresh = { ...response, itinerary: offlineBackend ? offlineBackend.current() : { ...response.itinerary } };
+    setPlan(fresh);
     setRequest(used);
+    setBackend(offlineBackend ?? httpBackend);
     setTab(response.itinerary.days.length > 1 ? "all" : 1);
     setFocused(null);
     setEditing(false);
+    setEditMode(false);
+    setDrawer("none");
+    setPreview(null);
+    setPlaces(undefined);
+    setReport(null);
+    setReportProblem(null);
+    setProposals([]);
+    setSeeing(null);
+    setRaining(false);
+  }
+
+  async function checkNow() {
+    if (!backend || !itineraryId) return;
+    setChecking(true);
+    try {
+      const found = await backend.check(itineraryId);
+      if (found) setProposals((ps) => [found, ...ps.filter((p) => p.id !== found.id)]);
+      else editor.say("Checked: nothing in the plan needs to change.");
+    } catch (e) {
+      editor.say(e instanceof PlannerError ? e.message : "The check did not finish.", "error");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function toggleRain() {
+    if (!(backend instanceof MockBackend)) return;
+    const next = !raining;
+    backend.simulateWeather(next ? "rain" : "usual");
+    setRaining(next);
+    setWeatherTick((t) => t + 1);
+    if (next) await checkNow();
+  }
+
+  async function acceptProposal(p: Proposal) {
+    setSeeing(null);
+    const result = await editor.acceptProposal(p.id);
+    if (result.ok) {
+      setProposals((ps) => ps.filter((x) => x.id !== p.id));
+      editor.say(`Applied the change for: ${p.reason}.`);
+    }
+  }
+
+  async function declineProposal(p: Proposal, quiet = false) {
+    if (!backend) return;
+    setSeeing(null);
+    setProposals((ps) => ps.filter((x) => x.id !== p.id));
+    try {
+      await backend.declineProposal(p.id);
+      if (!quiet) editor.say("Kept the plan as it is. This will not be suggested again.");
+    } catch {
+      editor.say("Could not save the decline. It may be suggested again.", "error");
+    }
   }
 
   async function submit(next: PlanRequest) {
     if (mock) {
-      showPlan(MOCK_PLAN, null);
+      showPlan(MOCK_PLAN, null, true);
       return;
     }
 
@@ -91,7 +250,7 @@ export default function App() {
     timer.current = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
 
     try {
-      showPlan(await planTrip(next), next);
+      showPlan(await planTrip(next), next, false);
     } catch (e) {
       const failure = e instanceof PlannerError ? e : new PlannerError("Something went wrong in the page.", "server", String(e));
       setError(failure);
@@ -102,15 +261,33 @@ export default function App() {
     }
   }
 
+  async function previewVersion(version: number | null) {
+    if (version === null || !backend || !itinerary) {
+      setPreview(null);
+      return;
+    }
+    try {
+      setPreview(await backend.itinerary(itinerary.itinerary_id, version));
+    } catch {
+      editor.say("Could not load that version.", "error");
+    }
+  }
+
+  async function addFromMap(poi: PoiSummary, day: number) {
+    const result = await editor.commit({ op: "insert_stop", day, poi_id: poi.poi_id, position: "best" });
+    if (result.ok) editor.say(`Added ${poi.name} to day ${day}.`);
+    else editor.say(`${poi.name} was not added. ${result.message}`, "error");
+  }
+
   const days = useMemo(() => {
-    if (!plan) return [];
-    return tab === "all" ? plan.itinerary.days : plan.itinerary.days.filter((d) => d.day === tab);
-  }, [plan, tab]);
+    if (!shown) return [];
+    return tab === "all" ? shown.days : shown.days.filter((d) => d.day === tab);
+  }, [shown, tab]);
 
   // Clicking a marker of another day switches to that day's tab.
   function focusFromMap(poiId: string) {
-    if (plan && tab !== "all") {
-      const owner = plan.itinerary.days.find((d) => d.visits.some((v) => v.poi_id === poiId));
+    if (shown && tab !== "all") {
+      const owner = shown.days.find((d) => d.visits.some((v) => v.poi_id === poiId));
       if (owner && owner.day !== tab) setTab(owner.day);
     }
     setFocused(poiId);
@@ -119,6 +296,7 @@ export default function App() {
   const stage = [...STAGES].reverse().find(([at]) => elapsed >= at)?.[1] ?? STAGES[0][1];
   const dayStart = request?.preferences.daily_start_time ?? "09:00";
   const dayEnd = request?.preferences.daily_end_time ?? "18:00";
+  const live = !preview && !seen;
 
   return (
     <div className="app">
@@ -144,7 +322,7 @@ export default function App() {
           <section ref={panel} className="panel" aria-label="Trip">
             {mock && (
               <p className="banner">
-                Showing the saved example plan from <code>docs/examples</code>. The backend is not used.
+                Showing the saved example plan from <code>docs/examples</code>. The backend is not used; edits are simulated in the page.
               </p>
             )}
             {unreachable && !mock && (
@@ -156,7 +334,7 @@ export default function App() {
               </div>
             )}
 
-            {editing || !plan ? (
+            {editing || !plan || !shown || !itinerary ? (
               <>
                 <div className="panel-head">
                   <h1>Plan a trip</h1>
@@ -188,15 +366,94 @@ export default function App() {
             ) : (
               <>
                 <div className="panel-head">
-                  <h1>
-                    {plan.itinerary.days.length}-day trip, Munnar
-                  </h1>
+                  <h1>{shown.days.length}-day trip, Munnar</h1>
                   <button type="button" className="secondary" onClick={() => setEditing(true)}>
-                    Edit trip
+                    Trip settings
                   </button>
                 </div>
+
+                {editor.conflict && (
+                  <div className="banner warn" role="alert">
+                    <p>Someone changed this plan. Refresh to load the latest version.</p>
+                    <button type="button" className="secondary" onClick={() => editor.refresh()}>
+                      Refresh
+                    </button>
+                  </div>
+                )}
+
+                {proposal && !preview && (
+                  <ProposalBanner
+                    proposal={proposal}
+                    itinerary={itinerary}
+                    seeing={seen !== null}
+                    busy={editor.busy || checking}
+                    onSee={() => {
+                      setSeeing(seen ? null : proposal.id);
+                      setDrawer("none");
+                    }}
+                    onAccept={() => acceptProposal(proposal)}
+                    onDecline={() => declineProposal(proposal)}
+                    onCheckAgain={async () => {
+                      setProposals((ps) => ps.filter((x) => x.id !== proposal.id));
+                      await checkNow();
+                    }}
+                  />
+                )}
+
+                <EditBar
+                  editMode={editMode}
+                  drawer={drawer}
+                  editor={editor}
+                  canUndo={itinerary.parent_version != null}
+                  onToggle={() => {
+                    setEditMode(!editMode);
+                    setDrawer("none");
+                    setPreview(null);
+                  }}
+                  onDrawer={(next) => {
+                    setDrawer(drawer === next ? "none" : next);
+                    setPreview(null);
+                  }}
+                />
+
+                {preview && (
+                  <div className="banner" role="status">
+                    Viewing v{preview.version}. This is read-only.{" "}
+                    <button type="button" className="link" onClick={() => setPreview(null)}>
+                      Back to current
+                    </button>
+                  </div>
+                )}
+
+                {editMode && drawer === "history" && backend && (
+                  <HistoryDrawer
+                    backend={backend}
+                    itinerary={itinerary}
+                    editor={editor}
+                    previewing={preview?.version ?? null}
+                    onPreview={previewVersion}
+                    onClose={() => {
+                      setDrawer("none");
+                      setPreview(null);
+                    }}
+                    simulate={
+                      backend instanceof MockBackend
+                        ? () => {
+                            backend.simulateRemoteEdit();
+                            editor.checkConflict();
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+                {editMode && drawer === "add" && backend && (
+                  <AddPlace backend={backend} itinerary={itinerary} editor={editor} onClose={() => setDrawer("none")} />
+                )}
+                {live && editor.diff && <DiffBar diff={editor.diff} itinerary={itinerary} editor={editor} />}
+                {live && editMode && editor.drawer && <SuggestionDrawer drawer={editor.drawer} editor={editor} onGhost={showGhost} />}
+
                 <div className="tabs" role="tablist" aria-label="Days">
-                  {plan.itinerary.days.map((d) => (
+                  {shown.days.map((d) => (
                     <button
                       key={d.day}
                       type="button"
@@ -211,7 +468,7 @@ export default function App() {
                       Day {d.day}
                     </button>
                   ))}
-                  {plan.itinerary.days.length > 1 && (
+                  {shown.days.length > 1 && (
                     <button
                       type="button"
                       role="tab"
@@ -226,14 +483,41 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                <Timeline days={days} dayStart={dayStart} dayEnd={dayEnd} focused={focused} onFocus={setFocused} />
-                <TripSummary plan={plan} />
+                <ConditionsStrip
+                  report={report}
+                  days={days}
+                  problem={reportProblem}
+                  checking={checking}
+                  onCheck={checkNow}
+                  simulate={backend instanceof MockBackend ? { raining, toggle: toggleRain } : undefined}
+                />
+                <Timeline
+                  itinerary={shown}
+                  days={days}
+                  dayStart={dayStart}
+                  dayEnd={dayEnd}
+                  focused={focused}
+                  onFocus={setFocused}
+                  editMode={editMode && live}
+                  editor={editMode && live ? editor : null}
+                  recommended={plan.recommended}
+                />
+                <TripSummary plan={plan} itinerary={shown} />
               </>
             )}
           </section>
           <section className="map-pane" aria-label="Map">
-            {plan ? (
-              <MapView itinerary={plan.itinerary} days={days} focused={focused} onFocus={focusFromMap} />
+            {plan && shown ? (
+              <MapView
+                itinerary={shown}
+                days={days}
+                focused={focused}
+                onFocus={focusFromMap}
+                previous={preview || seen ? itinerary : (editor.diff?.before ?? null)}
+                ghost={editMode && live ? ghost : null}
+                places={editMode && live ? places : undefined}
+                onAddToDay={addFromMap}
+              />
             ) : (
               <div className="map-empty">
                 <p>The route appears here after you plan a trip.</p>
@@ -242,12 +526,57 @@ export default function App() {
           </section>
         </main>
       )}
+      {editor.toast && <ToastView key={editor.toast.id} toast={editor.toast} onUndo={() => editor.undo()} onClose={editor.dismissToast} />}
     </div>
   );
 }
 
-function TripSummary({ plan }: { plan: PlanResponse }) {
-  const it = plan.itinerary;
+function EditBar({
+  editMode,
+  drawer,
+  editor,
+  canUndo,
+  onToggle,
+  onDrawer,
+}: {
+  editMode: boolean;
+  drawer: Drawer;
+  editor: Editor;
+  canUndo: boolean;
+  onToggle: () => void;
+  onDrawer: (d: Exclude<Drawer, "none">) => void;
+}) {
+  return (
+    <div className="edit-bar" role="toolbar" aria-label="Editing">
+      <button type="button" className={editMode ? "toggle on" : "toggle"} aria-pressed={editMode} onClick={onToggle}>
+        Edit stops
+      </button>
+      {editMode && (
+        <>
+          <button type="button" className="secondary" disabled={editor.busy || !canUndo} onClick={() => editor.undo()}>
+            Undo
+          </button>
+          <button type="button" className="secondary" disabled={editor.busy || !editor.canRedo} onClick={() => editor.redo()}>
+            Redo
+          </button>
+          <button type="button" className={drawer === "history" ? "secondary on" : "secondary"} aria-expanded={drawer === "history"} onClick={() => onDrawer("history")}>
+            History
+          </button>
+          <button type="button" className={drawer === "add" ? "secondary on" : "secondary"} aria-expanded={drawer === "add"} onClick={() => onDrawer("add")}>
+            Add place
+          </button>
+          {editor.busy && (
+            <span className="small muted" role="status">
+              Saving
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TripSummary({ plan, itinerary: it }: { plan: PlanResponse; itinerary: Itinerary }) {
   const visits = it.days.reduce((n, d) => n + d.visits.length, 0);
   const visitMinutes = it.days.reduce((n, d) => n + dayVisitMinutes(d), 0);
 
@@ -296,6 +625,7 @@ function TripSummary({ plan }: { plan: PlanResponse }) {
         </ul>
       )}
       <p className="labels">
+        <span>Version: v{it.version}</span>
         <span>Routing: {routingLabel(it.routing?.source)}</span>
         <span>Ranking: {rankingLabel(plan.recommender_mode)}</span>
         <span>Cached ranking: {plan.cache_hit ? "yes" : "no"}</span>
