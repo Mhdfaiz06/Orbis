@@ -280,6 +280,35 @@ await test("backend: rain proposal, decline is not repeated", async (page) => {
   }
 });
 
+// 7. Pipeline page, live: the plan's request and flow, providers, a new request streamed in, pause/resume.
+await test("backend: pipeline shows live requests", async (page) => {
+  await openPlan(page);
+  await page.getByRole("button", { name: "Pipeline" }).click();
+  await page.getByRole("status").filter({ hasText: /^Live/ }).waitFor({ timeout: 10000 });
+  await page.getByRole("list", { name: "Providers in pipeline order" }).getByRole("button", { name: /^Place ranking: / }).waitFor();
+
+  await page.getByLabel("Search").fill("/api/plan");
+  await page.locator(".request", { hasText: "/api/plan" }).first().click();
+  const flow = page.getByRole("list", { name: "Request flow" });
+  await flow.getByRole("button", { name: /^Rank places/ }).click();
+  await page.getByRole("region", { name: "Step details" }).getByRole("heading", { name: "Rank places" }).waitFor();
+  await page.getByLabel("Search").fill("");
+
+  // A request made elsewhere arrives over the WebSocket.
+  await fetch(`${API}/api/pois?region=munnar&probe=live`);
+  await page.locator(".request", { hasText: "/api/pois" }).first().waitFor({ timeout: 5000 });
+
+  // Paused: new steps wait; Resume shows them.
+  await page.getByRole("button", { name: "Pause" }).click();
+  const probe = `missing-probe-${Date.now()}`;
+  await fetch(`${API}/api/itineraries/${probe}`);
+  await page.getByText(/new steps waiting/).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator(".request", { hasText: probe }).count(), 0);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.locator(".request", { hasText: probe }).waitFor();
+  await page.screenshot({ path: `${OUT}backend-pipeline-1280.png` });
+});
+
 // 4. Screenshots at three widths against real data, each checked for horizontal overflow.
 for (const width of [390, 900, 1280]) {
   await test(`backend: screenshots at ${width} px, no horizontal overflow`, async (page) => {

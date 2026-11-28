@@ -32,7 +32,7 @@ creates proposals and never changes an itinerary until the traveller accepts.
    from @BotFather) and select it in the "Notify traveller" node of both workflows. To use email instead, replace
    that node with a "Send Email" node; the message text is the same.
 5. Activate "Orbis monitor (every 15 min)". For the demo, plan a trip starting tomorrow in the dashboard, then
-   open "Orbis monitor demo" and click **Test workflow**: the dashboard shows the rain banner within 30 s (it polls
+   open "Orbis monitor demo" and click **Test workflow**: the dashboard shows the rain banner within 10 s (it polls
    proposals), and Telegram gets the message.
 
 ## Status

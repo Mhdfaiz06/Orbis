@@ -177,9 +177,13 @@ class _SpanHandle:
 
 @contextmanager
 def trace(trace_id: Optional[str] = None) -> Iterator[str]:
-    """Bind a trace id for all spans opened in this block."""
+    """Bind a trace id for all spans opened in this block.
 
-    tid = trace_id or new_id()
+    Inside a trace that is already bound (e.g. the HTTP request's, see TraceMiddleware), the block joins it, so the
+    work a request causes is one trace under its `http.request` span.
+    """
+
+    tid = trace_id or _current_trace_id.get() or new_id()
     token = _current_trace_id.set(tid)
 
     try:
@@ -240,3 +244,50 @@ def stage_hook(name: str) -> Iterator[dict]:
     with span(name, component="scheduler") as s:
         s.output = info
         yield info
+
+
+# HTTP requests
+
+UNTRACED_PATHS = ("/api/traces", "/trace", "/ws/", "/docs", "/openapi.json", "/redoc", "/favicon.ico")
+
+
+class TraceMiddleware:
+    """One `http.request` span per API call (method, path, query, status), as the root of that call's trace.
+
+    Plain ASGI so the bound trace and span ids reach the endpoint (sync endpoints run in a thread with a copy of the
+    context). The trace id is returned in the `X-Trace-Id` header. Trace endpoints themselves are not traced, so
+    reading traces does not fill the buffer.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+
+        if scope["type"] != "http" or scope.get("method") == "OPTIONS" or path.startswith(UNTRACED_PATHS):
+            await self.app(scope, receive, send)
+            return
+
+        query = scope.get("query_string", b"").decode("latin-1")
+        info = {"method": scope.get("method"), "path": path, "query": query}
+        status = {"code": 500}
+
+        with trace() as trace_id:
+            with span("http.request", component="http", input=info) as handle:
+                async def send_with_trace(message):
+                    if message["type"] == "http.response.start":
+                        status["code"] = message["status"]
+                        message.setdefault("headers", [])
+                        message["headers"] = list(message["headers"]) + [(b"x-trace-id", trace_id.encode())]
+
+                    await send(message)
+
+                try:
+                    await self.app(scope, receive, send_with_trace)
+                finally:
+                    handle.output = {"status": status["code"]}
+
+                    if status["code"] >= 500:
+                        handle._record.status = "error"
+                        handle.meta["error"] = f"HTTP {status['code']}"
