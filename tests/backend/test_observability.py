@@ -5,7 +5,7 @@ import pytest
 from backend.app import observability
 from backend.app.observability import get_trace_store, span, trace, truncate
 
-from .conftest import plan
+from .conftest import make_preferences, plan
 
 PLAN_STAGES = [
     "request.received",
@@ -23,6 +23,7 @@ PLAN_STAGES = [
     "validate.itinerary",
     "store.save",
     "response",
+    "http.request",  # the request's root span (TraceMiddleware), recorded when the response is done
 ]
 
 
@@ -45,7 +46,8 @@ def test_replan_emits_replan_stages(client):
     ).json()
     stages = [s["stage"] for s in client.get("/api/traces", params={"trace_id": result["trace_id"]}).json()]
 
-    assert stages == ["request.received", "agent.impact", "replan.alns", "validate.itinerary", "routing.route", "notify"]
+    assert stages == ["request.received", "agent.impact", "replan.alns", "validate.itinerary", "routing.route", "notify",
+                      "http.request"]
 
 
 def test_span_records_errors_and_reraises():
@@ -123,3 +125,81 @@ def test_post_trace_validates_status(client):
     response = client.post("/trace", json={"trace_id": "x", "span_id": "y", "stage": "s", "component": "c",
                                            "status": "maybe", "started_at": "now", "duration_ms": 1})
     assert response.status_code == 422
+
+
+# HTTP request spans (TraceMiddleware) and the providers list
+
+def test_every_api_call_is_one_trace_rooted_at_its_request(client):
+    response = client.post("/api/plan", json={"preferences": make_preferences(), "region": "munnar"})
+    trace_id = response.headers["x-trace-id"]
+    spans = client.get("/api/traces", params={"trace_id": trace_id}).json()
+    root = next(s for s in spans if s["stage"] == "http.request")
+
+    assert response.json()["trace_id"] == trace_id
+    assert root["parent_id"] is None and root["component"] == "http"
+    assert root["input"] == {"method": "POST", "path": "/api/plan", "query": ""}
+    assert root["output"] == {"status": 200}
+    top = [s for s in spans if s["parent_id"] == root["span_id"]]
+    assert "request.received" in [s["stage"] for s in top]
+    assert all(s["trace_id"] == trace_id for s in spans)
+
+
+def test_reads_are_traced_but_trace_endpoints_are_not(client):
+    get_trace_store().clear()
+    pois = client.get("/api/pois", params={"region": "munnar"})
+    client.get("/api/traces")
+    client.get("/api/traces")
+
+    spans = client.get("/api/traces").json()
+
+    assert [(s["stage"], s["input"]["path"], s["input"]["query"]) for s in spans] == [
+        ("http.request", "/api/pois", "region=munnar")]
+    assert pois.headers["x-trace-id"] == spans[0]["trace_id"]
+
+
+def test_failed_requests_are_marked(client):
+    get_trace_store().clear()
+    client.get("/api/itineraries/missing")
+    client.get("/api/pois", params={"region": "nowhere"})
+
+    rows = {s["input"]["path"]: s for s in client.get("/api/traces").json()}
+
+    assert rows["/api/itineraries/missing"]["output"] == {"status": 404}
+    assert rows["/api/itineraries/missing"]["status"] == "ok"  # a 4xx is the client's problem, not a broken span
+    assert rows["/api/pois"]["output"] == {"status": 503} and rows["/api/pois"]["status"] == "error"
+
+
+def test_trace_joins_an_outer_trace():
+    with trace() as outer:
+        with trace() as inner:
+            assert inner == outer
+
+    with trace("given") as given:
+        assert given == "given"
+
+
+def test_providers_describe_the_pipeline_without_secrets(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-very-secret-value")
+    monkeypatch.setenv("MONITOR_TOKEN", "tok-very-secret-value")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:pw-very-secret@db/x")
+
+    body = client.get("/api/providers").json()
+    text = str(body)
+
+    assert body["switching"] == "restart"
+    ids = [p["id"] for p in body["providers"]]
+    assert ids == ["ranking", "routing", "weather", "store", "monitor", "places", "scheduler"]
+    ranking = body["providers"][0]
+    assert ranking["mode"] == {"env": "RECOMMENDER_MODE", "current": "canned", "options": ["live", "canned"]}
+    assert ranking["details"]["api_key"] == "configured" and "recommend.llm" in ranking["stages"]
+    assert next(p for p in body["providers"] if p["id"] == "places")["details"]["places"] > 0
+    assert "very-secret" not in text and "pw-very" not in text
+
+
+def test_live_ranking_without_a_key_is_a_warning(client, monkeypatch):
+    monkeypatch.setenv("RECOMMENDER_MODE", "live")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    ranking = client.get("/api/providers").json()["providers"][0]
+
+    assert ranking["status"] == "warning" and "GEMINI_API_KEY is not set" in ranking["note"]

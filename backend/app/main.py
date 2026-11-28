@@ -4,12 +4,13 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .api.providers import router as providers_router
 from .api.routes import router
 from .monitor.routes import router as monitor_router
 from .monitor.service import MonitorService
 from .monitor.store import make_monitor_store
 from .config import get_settings
-from .observability import configure_trace_store
+from .observability import TraceMiddleware, configure_trace_store
 from .services.editing import EditService
 from .services.pg_store import make_repository
 from .services.planner import PlannerService
@@ -31,9 +32,12 @@ def create_app() -> FastAPI:
     app.state.editor = EditService(app.state.planner)
     app.state.monitor = MonitorService(app.state.planner, make_monitor_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"],
+                       expose_headers=["X-Trace-Id"])
+    app.add_middleware(TraceMiddleware)
     app.include_router(router)
     app.include_router(monitor_router)
+    app.include_router(providers_router)
 
     @app.get("/")
     def root():

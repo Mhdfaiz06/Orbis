@@ -10,10 +10,11 @@ import { Timeline } from "./components/Timeline";
 import { useEditor, type Editor } from "./edit/useEditor";
 import { dayVisitMinutes, duration, routingLabel, rupees } from "./format";
 import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
+import { PipelineView } from "./pipeline/PipelineView";
 import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "./types";
 
 /** Pending proposals can also come from the scheduled monitor (n8n), so they are polled. */
-const PROPOSAL_POLL_MS = 30_000;
+const PROPOSAL_POLL_MS = 10_000;
 
 /** Put the conditions route's per-stop answers on the visits, so the stop cards show them. */
 function withConditions(itinerary: Itinerary, report: ConditionsReport | null): Itinerary {
@@ -112,17 +113,24 @@ export default function App() {
     };
   }, [backend, itineraryId, headVersion, weatherTick]);
 
-  // Pending proposals: on every new version and every 30 s.
+  // Pending proposals: on every new version and every 10 s (a cheap local read; the banner must not lag a tick).
   useEffect(() => {
     if (!backend || !itineraryId) return;
     let live = true;
+    let poll: number | undefined;
     const load = () =>
       backend
         .proposals(itineraryId)
         .then((ps) => live && setProposals(newestFirst(ps)))
-        .catch(() => undefined);
+        .catch((e: unknown) => {
+          // The backend no longer has this plan (e.g. it restarted with the in-memory store): stop asking, say so once.
+          if (live && e instanceof PlannerError && e.kind === "data") {
+            window.clearInterval(poll);
+            editor.say("This plan is no longer on the server (the backend restarted). Plan the trip again.", "error");
+          }
+        });
     load();
-    const poll = window.setInterval(load, PROPOSAL_POLL_MS);
+    poll = window.setInterval(load, PROPOSAL_POLL_MS);
     return () => {
       live = false;
       window.clearInterval(poll);
@@ -315,9 +323,7 @@ export default function App() {
       </header>
 
       {view === "pipeline" ? (
-        <main className="empty-view">
-          <p>The pipeline view is not built yet.</p>
-        </main>
+        <PipelineView example={mock} />
       ) : (
         <main className={plan && !editing ? "workspace has-plan" : "workspace"}>
           <section ref={panel} className="panel" aria-label="Trip">

@@ -3433,3 +3433,37 @@ replanner is gone (proposals are dry runs of the backend's own scheduler); the v
   in `orbis_proposals` / `orbis_closures` when `ITINERARY_STORE=postgres` (untested on a real database).
 - Hooks outside the lane: `replan()` accepts `disruption["affected_poi_ids"]` (the monitor decides which stops are
   affected); `InMemoryItineraryRepository.seed()`; `ids()` on both repositories (tick with no ids).
+
+## v1 hardening (P8, 2026-11-20)
+
+- `dashboard/scripts/e2e-demo.mjs` (`npm run test:e2e:demo`): the V1_PLAN section 10 demo as one Playwright run
+  against a running backend. Targets come from the plan the backend returns; the infeasible cross-day move, the
+  place to add and the stay change are found by asking the backend for previews first, so the run does not depend on
+  one dataset. Waits for a new version poll the API from Node (Playwright's `waitForFunction` treats an async
+  predicate's Promise as truthy, so it would not wait).
+- The dashboard polls pending proposals every 10 s (`PROPOSAL_POLL_MS`): a tick from n8n shows up quickly enough
+  for a live demo; the call is a cheap local read.
+
+## Pipeline page (2026-11-20)
+
+- **Every API call is a trace.** `observability.TraceMiddleware` (plain ASGI, registered in `main.py`) opens one
+  `http.request` span per request (input `{method, path, query}`, output `{status}`; 5xx -> status `error`) and
+  returns the trace id in `X-Trace-Id` (exposed to the browser through CORS). `trace()` now joins a trace that is
+  already bound, so the planner, editor and monitor spans of a request nest under its `http.request` span (and the
+  monitor's sandbox replans nest under `monitor.propose`). `/api/traces`, `/trace`, `/ws/*` and the docs pages are
+  not traced, so reading traces does not fill the ring buffer.
+- `GET /api/providers` (`api/providers.py`): one entry per provider (ranking, routing, weather, store, monitor,
+  places, scheduler) with `mode {env, current, options}`, `fallback`, `status` (`ok | warning | error`), a note,
+  non-secret details (keys only as configured / not set) and the trace `stages` it powers. `switching: "restart"`:
+  today a provider is switched by its env var and a restart; a later switch endpoint can take the same shape.
+- Dashboard `src/pipeline/`: `model.ts` (group spans into requests, tree, flow steps with repeats merged, provider
+  and fallback detection from span meta, stage stats), `useTraces.ts` (GET /api/traces then WS /ws/traces, polling
+  every 5 s if the socket fails; pause holds new spans; `?mock=1` uses `exampleTraces.json`, a recorded real session),
+  `ProviderMap` (cards in pipeline order with usage from the spans; detail with options, env var and stages),
+  `TraceView` (flow graph: flat steps left to right, a step that called others is a full-width group; waterfall on
+  one time axis), `SpanInspector` (what the stage does, provider used, ids, parent/children links, collapsible
+  input/output/meta JSON with copy), `RequestList` (search, hide polling, problems only, stage filter) and stage stats.
+- Pipeline CSS classes for state use an `is-` prefix (`is-error`, `is-fallback`, `is-warning`): `styles.css` has a
+  global `.error` banner style that would otherwise apply.
+- The dashboard stops polling proposals when the backend answers 404 for the plan (e.g. after a restart with the
+  in-memory store) and says so once.

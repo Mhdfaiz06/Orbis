@@ -404,6 +404,92 @@ for (const width of [390, 900, 1280]) {
   });
 }
 
+// 13. Pipeline page (recorded real session): requests -> flow -> step details; providers; filters.
+async function openPipeline(page, viewport) {
+  if (viewport) await page.setViewportSize(viewport);
+  await page.goto(BASE);
+  await page.getByRole("button", { name: "Pipeline" }).click();
+  await page.getByText("Recorded example session (no backend)").waitFor();
+}
+
+await test("pipeline: request flow and step details", async (page) => {
+  await openPipeline(page);
+  const requests = page.getByRole("region", { name: "Requests" });
+  const listed = await requests.locator(".request .path").allTextContents();
+  assert.ok(!listed.includes("/api/proposals") && !listed.some((p) => p.endsWith("/head")), "polling hidden by default");
+  await requests.getByLabel("Hide polling").uncheck();
+  assert.ok((await requests.locator(".request .path").allTextContents()).includes("/api/proposals"), "polling shown on request");
+  await requests.getByLabel("Hide polling").check();
+
+  await requests.locator(".request", { hasText: "/api/plan" }).click();
+  const flow = page.getByRole("list", { name: "Request flow" });
+  await flow.getByRole("button", { name: /^POST \/api\/plan/ }).waitFor();
+  for (const step of ["Load places", "Rank places", "Validate ranking", "Travel times", "Improve plan", "Road shape", "Save version"]) {
+    await flow.getByRole("button", { name: new RegExp(`^${step}`) }).waitFor();
+  }
+  await flow.getByRole("button", { name: /^Road shape ×2/ }).waitFor();
+
+  await flow.getByRole("button", { name: /^Rank places/ }).click();
+  const inspector = page.getByRole("region", { name: "Step details" });
+  await inspector.getByRole("heading", { name: "Rank places" }).waitFor();
+  await inspector.getByRole("button", { name: "Place ranking: canned" }).waitFor();
+  await inspector.getByText("candidates:").first().waitFor();
+
+  await page.getByRole("button", { name: /^Travel times/ }).first().click();
+  await inspector.getByText("routing_source:").waitFor();
+  await inspector.getByText('"cache"').waitFor();
+
+  // The waterfall selects too, and the provider link opens the provider.
+  await page.locator(".waterfall .wf-row", { hasText: "Save version" }).click();
+  await inspector.getByRole("heading", { name: "Save version" }).waitFor();
+  await page.locator(".waterfall .wf-row", { hasText: "Travel times" }).click();
+  await inspector.getByRole("button", { name: "Road routing: osrm" }).click();
+  await page.getByRole("region", { name: "Road routing provider" }).getByText("ROUTING_MODE", { exact: true }).waitFor();
+});
+
+await test("pipeline: nested monitor flow", async (page) => {
+  await openPipeline(page);
+  await page.locator(".request", { hasText: "/check" }).click();
+  const inner = page.getByLabel("Inside Monitor run");
+  await inner.getByRole("button", { name: /^Build proposal/ }).waitFor();
+  await page.getByLabel("Inside Build proposal").getByRole("button", { name: /^Apply edit/ }).first().waitFor();
+});
+
+await test("pipeline: providers and filters", async (page) => {
+  await openPipeline(page);
+  const map = page.getByRole("list", { name: "Providers in pipeline order" });
+  assert.equal(await map.getByRole("listitem").count(), 7);
+  await map.getByRole("button", { name: "Weather: mock" }).click();
+  const detail = page.getByRole("region", { name: "Weather provider" });
+  await detail.getByText("WEATHER_MODE", { exact: true }).waitFor();
+  assert.equal(await detail.locator(".option.on").first().textContent(), "mock");
+  await detail.getByText(/To switch: set WEATHER_MODE to one of live, mock/).waitFor();
+  await detail.getByRole("button", { name: /^Fetch weather/ }).click();
+  await page.getByText("Requests that ran").waitFor();
+  const paths = await page.locator(".request .path").allTextContents();
+  assert.ok(paths.length >= 2 && paths.every((p) => /conditions|check|tick/.test(p)), paths.join(", "));
+
+  await page.getByRole("button", { name: "Show all" }).click();
+  await page.getByLabel("Problems only").check();
+  const codes = await page.locator(".request .code").allTextContents();
+  assert.ok(codes.length >= 2 && codes.every((c) => Number(c) >= 400), codes.join(", "));
+  await page.getByLabel("Problems only").uncheck();
+  await page.getByLabel("Search").fill("monitor/tick");
+  assert.deepEqual(await page.locator(".request .path").allTextContents(), ["/api/monitor/tick"]);
+});
+
+for (const width of [390, 900, 1280]) {
+  await test(`pipeline screenshots at ${width} px, no horizontal overflow`, async (page) => {
+    await openPipeline(page);
+    await page.locator(".request", { hasText: "/check" }).click();
+    await page.getByRole("list", { name: "Request flow" }).getByRole("button", { name: /^Build proposal/ }).first().click();
+    await page.getByRole("list", { name: "Providers in pipeline order" }).getByRole("button", { name: "Place ranking: canned" }).click();
+    const o = await overflow(page);
+    assert.ok(!o.scroll && o.offenders.length === 0, `overflow on the pipeline page: ${o.offenders.join(", ")}`);
+    await page.screenshot({ path: `${OUT}pipeline-${width}.png`, fullPage: true });
+  }, { width, height: 900 });
+}
+
 await browser.close();
 await server.close();
 
