@@ -26,6 +26,7 @@ class MonitorState(TypedDict, total=False):
     now: datetime
     delay: Optional[dict]
     dry_run: bool              # build the proposal but do not store it (delay with commit:true)
+    lookahead_hours: Optional[int]  # None: MONITOR_LOOKAHEAD_HOURS (the agent passes the whole trip)
     stored: Any
     snapshot: Any
     impacts: list
@@ -45,7 +46,7 @@ def build_graph(service):
         with span("monitor.ingest", component=COMPONENT, input={"itinerary_id": state["itinerary_id"]}) as s:
             stored = service.repository.get(state["itinerary_id"])
             pending = service.refresh(state["itinerary_id"], state["now"])
-            snapshot = service.snapshot(stored, state["now"], state.get("delay"))
+            snapshot = service.snapshot(stored, state["now"], state.get("delay"), state.get("lookahead_hours"))
             s.output = {"version": stored.version, "weather": snapshot.forecast.label(),
                         "closures": len(snapshot.closures), "pending": len(pending), "delay": state.get("delay")}
 
@@ -146,10 +147,11 @@ def build_graph(service):
 
 
 def run_check(service, itinerary_id: str, now: datetime, delay: Optional[dict] = None,
-              dry_run: bool = False) -> MonitorState:
+              dry_run: bool = False, lookahead_hours: Optional[int] = None) -> MonitorState:
     graph = getattr(service, "_graph", None)
 
     if graph is None:
         graph = service._graph = build_graph(service)
 
-    return graph.invoke({"itinerary_id": itinerary_id, "now": now, "delay": delay, "dry_run": dry_run})
+    return graph.invoke({"itinerary_id": itinerary_id, "now": now, "delay": delay, "dry_run": dry_run,
+                         "lookahead_hours": lookahead_hours})

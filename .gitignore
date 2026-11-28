@@ -14,3 +14,17 @@ data/*_pois.json
 *.md
 !README.md
 !docs/CODE_NOTES.md
+
+# From the agentic_ai prototype (origin/lakshmi-new): virtualenvs anywhere, env files, coverage, logs, OS files
+**/venv/
+**/.venv/
+**/env/
+.env.*
+!.env.example
+.coverage
+htmlcov/
+*.log
+.DS_Store
+Thumbs.db
+# OAuth client files must never be committed
+client_secret*.json

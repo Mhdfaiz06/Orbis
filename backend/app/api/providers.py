@@ -99,10 +99,11 @@ def providers_payload(store: dict, region: str = "munnar") -> dict:
     providers.append(_provider(
         "monitor", "Monitor", "Checks conditions and proposes changes; nothing is applied without Accept.",
         ["monitor.tick", "monitor.ingest", "monitor.impact", "monitor.decide", "monitor.propose", "monitor.validate",
-         "monitor.notify", "monitor.accept", "monitor.decline"],
+         "monitor.notify", "monitor.accept", "monitor.decline", "agent.update", "agent.impact", "agent.constraints",
+         "agent.apply", "agent.replan", "agent.validate", "agent.notify"],
         _choice("MONITOR_EXPLAIN", monitor_config.explain_mode(), ["deterministic", "llm"]),
         status="ok" if token else "warning",
-        note="Scheduled by n8n (POST /api/monitor/tick)." + ("" if token else " MONITOR_TOKEN is not set: tick is off."),
+        note="Scheduled by n8n (POST /api/monitor/tick); outside reports go to POST /api/agent/environmental-update." + ("" if token else " MONITOR_TOKEN is not set: tick is off."),
         details={"tick_token": "configured" if token else "not set", "lookahead_hours": monitor_config.lookahead_hours(),
                  "dedup_hours": monitor_config.dedup_hours(), "max_attempts": monitor_config.max_retries(),
                  "orchestration": "LangGraph"},

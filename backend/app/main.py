@@ -4,6 +4,8 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from agentic_ai.app.routes import router as agent_router
+
 from .api.providers import router as providers_router
 from .api.routes import router
 from .monitor.routes import router as monitor_router
@@ -38,6 +40,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(monitor_router)
     app.include_router(providers_router)
+    app.include_router(agent_router)
 
     @app.get("/")
     def root():

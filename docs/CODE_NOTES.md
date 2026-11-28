@@ -3467,3 +3467,24 @@ replanner is gone (proposals are dry runs of the backend's own scheduler); the v
   global `.error` banner style that would otherwise apply.
 - The dashboard stops polling proposals when the backend answers 404 for the plan (e.g. after a restart with the
   in-memory store) and says so once.
+
+## Agent: environmental updates (v1-complete)
+
+- `agentic_ai/` is Lakshmi Krishna V R's LangGraph prototype (origin/lakshmi-new), rebuilt on the real services. It
+  keeps the node names, the state keys and `/environmental-update`. Routes are mounted in `backend/app/main.py`:
+  `POST /api/agent/environmental-update` (alias `/environmental-update`) and `GET /api/agent/graph`.
+- Graph: impact_analyzer -> constraint_generator -> apply_constraints -> replanner -> validator -> notify.
+  - The replanner is `backend.app.monitor.graph.run_check(..., dry_run=True, lookahead_hours=<rest of trip>)`.
+  - The agent's validator checks the result before `notify` stores it as a pending proposal.
+  - An invalid plan becomes `rejected` and is not stored.
+  - Every node is an `agent.*` span inside the request's trace.
+- Places are resolved by poi_id or exact (case-insensitive) name against the region's verified list. An unknown or
+  ambiguous name is a 422. Agent closures are stored with `source: "agent"`; a repeat with the same window is not
+  added again; `status: "open"` deletes the agent's closures for that place. Reported rain sets the monitor's mock
+  forecast, so it is accepted only with `WEATHER_MODE=mock`.
+- Monitor change: `ConditionSnapshot.lookahead_hours`, `MonitorService.snapshot(..., lookahead_hours)` and
+  `run_check(..., lookahead_hours)` override `MONITOR_LOOKAHEAD_HOURS` for one check. Without them, nothing changes.
+- Dashboard: "Report a closure" in the conditions panel (live backend only, `EditBackend.reportClosure`), stage
+  labels for `agent.*` on the Pipeline page, and `agent.*` stages on the monitor provider.
+- Tests: `tests/agentic_ai/test_agent.py` (16, offline); Playwright "backend: agent closure report, accept".
+  Demo: `python -m agentic_ai.demo`.

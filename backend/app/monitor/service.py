@@ -146,13 +146,16 @@ class MonitorService:
         metas = {row["poi_id"]: poi_meta(row, defaults) for row in self.planner._load_pois(stored.region)}
         return defaults, calendar, metas, self.store.list_closures(stored.region)
 
-    def snapshot(self, stored: StoredItinerary, now: datetime, delay: Optional[dict] = None) -> ConditionSnapshot:
+    def snapshot(self, stored: StoredItinerary, now: datetime, delay: Optional[dict] = None,
+                 lookahead_hours: Optional[int] = None) -> ConditionSnapshot:
+        """`lookahead_hours` overrides MONITOR_LOOKAHEAD_HOURS for this check (the agent looks at the whole trip)."""
+
         defaults, calendar, metas, closures = self.condition_inputs(stored)
-        horizon = now + timedelta(hours=config.lookahead_hours())
+        horizon = now + timedelta(hours=config.lookahead_hours() if lookahead_hours is None else lookahead_hours)
         dates = [d for d in trip_dates(stored.itinerary) if now.date() <= d <= horizon.date()]
         forecast = self.forecast(stored, dates, now.date()) if dates else Forecast()
         return ConditionSnapshot(forecast=forecast, calendar=calendar, metas=metas, defaults=defaults,
-                                 closures=closures, delay=delay)
+                                 closures=closures, delay=delay, lookahead_hours=lookahead_hours)
 
     # lifecycle
 

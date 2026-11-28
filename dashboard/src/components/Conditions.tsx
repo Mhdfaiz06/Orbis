@@ -1,5 +1,6 @@
 // P6: the conditions strip (hourly weather per day) and the monitor's proposal banner
 // (V1_FEATURES.md F2 and F3; V1_API_AND_DATA.md 2.5 and 3).
+import { useState } from "react";
 import { changeLine, changeSummary } from "../diff";
 import { Est } from "../edit/Badges";
 import type {
@@ -97,6 +98,7 @@ export function ConditionsStrip({
   checking,
   onCheck,
   simulate,
+  closure,
 }: {
   report: ConditionsReport | null;
   days: Day[];
@@ -105,6 +107,8 @@ export function ConditionsStrip({
   onCheck: () => void;
   /** Mock mode only: switch the made-up weather to the demo storm and back. */
   simulate?: { raining: boolean; toggle: () => void };
+  /** Live backend only: report a stop closed; the agent answers with a proposal or a reason. */
+  closure?: { stops: { poi_id: string; name: string }[]; onReport: (poiId: string, reason: string) => void };
 }) {
   const wanted = new Set(days.map((d) => d.day));
   const shown = report?.days.filter((d) => wanted.has(d.day)) ?? [];
@@ -137,6 +141,7 @@ export function ConditionsStrip({
         </div>
       </div>
       {problem && <p className="small muted">{problem}</p>}
+      {closure && closure.stops.length > 0 && <ClosureForm {...closure} busy={checking} />}
       {!report && !problem && <p className="small muted">Loading conditions</p>}
       {shown.map((d) => (
         <DayStrip key={d.day} day={d} />
@@ -154,6 +159,49 @@ export function ConditionsStrip({
         </p>
       ))}
     </section>
+  );
+}
+
+function ClosureForm({
+  stops,
+  onReport,
+  busy,
+}: {
+  stops: { poi_id: string; name: string }[];
+  onReport: (poiId: string, reason: string) => void;
+  busy: boolean;
+}) {
+  const [poiId, setPoiId] = useState(stops[0].poi_id);
+  const [reason, setReason] = useState("");
+  const chosen = stops.some((s) => s.poi_id === poiId) ? poiId : stops[0].poi_id;
+
+  return (
+    <form
+      className="closure-form"
+      aria-label="Report a closure"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onReport(chosen, reason.trim() || "Reported closed");
+      }}
+    >
+      <label className="field">
+        <span>Report a closure</span>
+        <select value={chosen} onChange={(e) => setPoiId(e.target.value)}>
+          {stops.map((s) => (
+            <option key={s.poi_id} value={s.poi_id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>Reason</span>
+        <input type="text" value={reason} maxLength={120} placeholder="Landslide, closed for the day" onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button type="submit" className="secondary small-btn" disabled={busy}>
+        {busy ? "Asking the agent" : "Report closed"}
+      </button>
+    </form>
   );
 }
 

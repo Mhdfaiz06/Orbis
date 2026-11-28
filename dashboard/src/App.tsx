@@ -216,6 +216,24 @@ export default function App() {
     }
   }
 
+  /** The agent: report a stop closed; its proposal joins the banner like the monitor's. */
+  async function reportClosure(poiId: string, reason: string) {
+    const agent = backend && "reportClosure" in backend ? backend.reportClosure : undefined;
+    if (!agent || !itineraryId) return;
+    setChecking(true);
+    try {
+      const result = await agent(itineraryId, poiId, reason);
+      const found = result.proposal;
+      if (found) setProposals((ps) => [found, ...ps.filter((p) => p.id !== found.id)]);
+      else editor.say(result.reason ?? "The agent found nothing to change.", result.status === "rejected" ? "error" : undefined);
+    } catch (e) {
+      editor.say(e instanceof PlannerError ? e.message : "The agent did not answer.", "error");
+    } finally {
+      setChecking(false);
+      setWeatherTick((t) => t + 1); // the closure shows in the conditions panel
+    }
+  }
+
   async function toggleRain() {
     if (!(backend instanceof MockBackend)) return;
     const next = !raining;
@@ -497,6 +515,14 @@ export default function App() {
                   checking={checking}
                   onCheck={checkNow}
                   simulate={backend instanceof MockBackend ? { raining, toggle: toggleRain } : undefined}
+                  closure={
+                    backend && "reportClosure" in backend && live
+                      ? {
+                          stops: days.flatMap((d) => d.visits.map((v) => ({ poi_id: v.poi_id, name: v.name }))),
+                          onReport: reportClosure,
+                        }
+                      : undefined
+                  }
                 />
                 <Timeline
                   itinerary={shown}

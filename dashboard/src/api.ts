@@ -112,6 +112,16 @@ export interface EditBackend {
   check(itineraryId: string): Promise<Proposal | null>;
   acceptProposal(proposalId: string, baseVersion: number): Promise<Itinerary>;
   declineProposal(proposalId: string, note?: string): Promise<void>;
+  /** The agent (POST /api/agent/environmental-update): report a stop closed. Live backend only. */
+  reportClosure?(itineraryId: string, poiId: string, reason: string): Promise<AgentResult>;
+}
+
+/** What the agent did with a report: a proposal waiting for Accept, or why there is none. */
+export interface AgentResult {
+  status: "no_impact" | "proposed" | "already_proposed" | "rejected" | "no_change";
+  reason: string | null;
+  proposal: Proposal | null;
+  warnings: string[];
 }
 
 /** /api/pois rows: the recommender view plus extras (latitude/longitude, not lat/lon). */
@@ -216,4 +226,10 @@ export const httpBackend: EditBackend = {
   declineProposal: async (pid, note = "") => {
     await editCall<unknown>(`/api/proposals/${enc(pid)}/decline`, post({ note }));
   },
+
+  reportClosure: (id, poiId, reason) =>
+    editCall<AgentResult>(
+      "/api/agent/environmental-update",
+      post({ trip_id: id, environmental_data: { closures: [{ poi_id: poiId, status: "closed", reason }] } }),
+    ),
 };

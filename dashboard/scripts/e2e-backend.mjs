@@ -280,6 +280,34 @@ await test("backend: rain proposal, decline is not repeated", async (page) => {
   }
 });
 
+// 6b. Agent: report a stop closed from the conditions panel -> agent proposal -> accept -> the stop is gone.
+await test("backend: agent closure report, accept", async (page) => {
+  const itinerary = await openPlan(page);
+  const id = itinerary.itinerary_id;
+  const stop = itinerary.days[0].visits[1];
+  try {
+    const form = page.getByRole("form", { name: "Report a closure" });
+    await form.getByLabel("Report a closure").selectOption(stop.poi_id);
+    await form.getByLabel("Reason").fill("Landslide on the road");
+    await form.getByRole("button", { name: "Report closed" }).click();
+    const banner = page.getByRole("region", { name: "Suggested change" });
+    await banner.waitFor({ timeout: 30000 });
+    await banner.getByText("Nothing changes unless you accept.").waitFor();
+    const [proposal] = await (await fetch(`${API}/api/proposals?itinerary_id=${id}&status=pending`)).json();
+    assert.equal(proposal.source, "monitor_closure");
+    console.log(`      ${proposal.reason}: ${proposal.explanation}`);
+
+    await banner.getByRole("button", { name: "Accept" }).click();
+    await page.getByText("Version: v2").waitFor();
+    assert.ok(!(await dayStops(page, 1)).includes(stop.name), "the closed stop is gone");
+    const traces = await (await fetch(`${API}/api/traces?limit=2000`)).json();
+    assert.ok(traces.some((s) => s.stage === "agent.validate"), "the agent run is traced");
+  } finally {
+    const closures = await (await fetch(`${API}/api/conditions/closures?region=munnar`)).json();
+    for (const c of closures) await fetch(`${API}/api/conditions/closures/${c.id}`, { method: "DELETE" });
+  }
+});
+
 // 7. Pipeline page, live: the plan's request and flow, providers, a new request streamed in, pause/resume.
 await test("backend: pipeline shows live requests", async (page) => {
   await openPlan(page);
