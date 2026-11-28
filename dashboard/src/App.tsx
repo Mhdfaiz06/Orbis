@@ -10,6 +10,8 @@ import { Timeline } from "./components/Timeline";
 import { useEditor, type Editor } from "./edit/useEditor";
 import { dayVisitMinutes, duration, routingLabel, rupees } from "./format";
 import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
+import { groupApi, savedMembership } from "./groups/api";
+import { FitsContext, GroupStart, MembersPanel, fitsByName, type Membership, type TripView } from "./groups/GroupPanel";
 import { PipelineView } from "./pipeline/PipelineView";
 import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "./types";
 
@@ -80,6 +82,19 @@ export default function App() {
   const [checking, setChecking] = useState(false);
   const [raining, setRaining] = useState(false);
   const [weatherTick, setWeatherTick] = useState(0);
+  // Group trips (F4): ?trip=CODE opens the join form, or the trip when this browser is already a member.
+  const [joinCode] = useState(() => {
+    try {
+      return (new URLSearchParams(window.location.search).get("trip") ?? "").trim().toUpperCase();
+    } catch {
+      return "";
+    }
+  });
+  const [planMode, setPlanMode] = useState<"solo" | "group">(joinCode ? "group" : "solo");
+  const [membership, setMembership] = useState<Membership | null>(() => (joinCode ? savedMembership(joinCode) : null));
+  const [tripView, setTripView] = useState<TripView | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupTick, setGroupTick] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLElement>(null);
   const editor = useEditor(backend, plan?.itinerary ?? null);
@@ -151,6 +166,29 @@ export default function App() {
   }, [mock]);
 
   useEffect(() => () => window.clearInterval(timer.current), []);
+
+  // The group trip: members, satisfaction of the head plan, who it fits. Polled every 10 s (F4: no websockets).
+  useEffect(() => {
+    if (!membership || mock) return;
+    let live = true;
+    const load = () =>
+      groupApi
+        .view(membership.code)
+        .then((v) => live && setTripView(v))
+        .catch((e: unknown) => {
+          if (live && e instanceof PlannerError && e.kind === "data") {
+            setMembership(null);
+            setTripView(null);
+            setError(new PlannerError(`Trip ${membership.code} is not on the server any more (the backend restarted?). Create it again.`, "data"));
+          }
+        });
+    load();
+    const poll = window.setInterval(load, PROPOSAL_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(poll);
+    };
+  }, [membership, mock, groupTick, headVersion]);
 
   // A new plan or switching between form and result starts at the top
   // (the panel scrolls on laptops, the page on phones).
@@ -288,6 +326,35 @@ export default function App() {
     }
   }
 
+  async function planGroup() {
+    if (!membership) return;
+    setGroupBusy(true);
+    setError(null);
+    try {
+      const response = await groupApi.plan(membership);
+      const merged = response.group.merged_preferences;
+      showPlan(response, {
+        region: response.itinerary.region,
+        include_lunch: true,
+        preferences: { ...(merged as unknown as PlanRequest["preferences"]) },
+      }, false);
+      setGroupTick((t) => t + 1);
+    } catch (e) {
+      setError(e instanceof PlannerError ? e : new PlannerError("Something went wrong in the page.", "server", String(e)));
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  async function loadGroupHead(id: string) {
+    try {
+      const it = await httpBackend.itinerary(id);
+      if (plan) showPlan({ ...plan, itinerary: it }, request, false);
+    } catch {
+      editor.say("Could not load the group's plan.", "error");
+    }
+  }
+
   async function previewVersion(version: number | null) {
     if (version === null || !backend || !itinerary) {
       setPreview(null);
@@ -324,6 +391,9 @@ export default function App() {
   const dayStart = request?.preferences.daily_start_time ?? "09:00";
   const dayEnd = request?.preferences.daily_end_time ?? "18:00";
   const live = !preview && !seen;
+  const groupTrip = Boolean(membership && itinerary?.trip_code && itinerary.trip_code === membership.code);
+  const newGroupPlan = groupTrip && tripView?.head_itinerary_id && tripView.head_itinerary_id !== itinerary?.itinerary_id;
+  const groupChanged = groupTrip && !newGroupPlan && tripView?.head_version != null && head != null && tripView.head_version > head.version;
 
   return (
     <div className="app">
@@ -343,6 +413,7 @@ export default function App() {
       {view === "pipeline" ? (
         <PipelineView example={mock} />
       ) : (
+        <FitsContext.Provider value={groupTrip ? fitsByName(tripView) : null}>
         <main className={plan && !editing ? "workspace has-plan" : "workspace"}>
           <section ref={panel} className="panel" aria-label="Trip">
             {mock && (
@@ -362,14 +433,47 @@ export default function App() {
             {editing || !plan || !shown || !itinerary ? (
               <>
                 <div className="panel-head">
-                  <h1>Plan a trip</h1>
+                  <h1>{planMode === "group" ? "Plan with friends" : "Plan a trip"}</h1>
                   {plan && (
                     <button type="button" className="secondary" onClick={() => setEditing(false)}>
                       Back to plan
                     </button>
                   )}
                 </div>
-                <PlanForm pois={pois} busy={busy} onSubmit={submit} />
+                {!mock && (
+                  <div className="segmented plan-mode" role="radiogroup" aria-label="Who is going">
+                    <button type="button" role="radio" aria-checked={planMode === "solo"} className={planMode === "solo" ? "toggle on" : "toggle"} onClick={() => setPlanMode("solo")}>
+                      Just me
+                    </button>
+                    <button type="button" role="radio" aria-checked={planMode === "group"} className={planMode === "group" ? "toggle on" : "toggle"} onClick={() => setPlanMode("group")}>
+                      With friends
+                    </button>
+                  </div>
+                )}
+                {planMode === "solo" || mock ? (
+                  <PlanForm pois={pois} busy={busy} onSubmit={submit} />
+                ) : membership ? (
+                  <MembersPanel
+                    membership={membership}
+                    view={tripView}
+                    pois={pois}
+                    planning={groupBusy}
+                    onPlan={planGroup}
+                    onSaved={() => setGroupTick((t) => t + 1)}
+                    onLeave={() => {
+                      setMembership(null);
+                      setTripView(null);
+                    }}
+                  />
+                ) : (
+                  <GroupStart pois={pois} joinCode={joinCode} onMember={setMembership} />
+                )}
+                {groupBusy && (
+                  <p className="loading" role="status" aria-live="polite">
+                    <span className="dot" aria-hidden="true" />
+                    Merging everyone's preferences and planning
+                  </p>
+                )}
                 {busy && (
                   <p className="loading" role="status" aria-live="polite">
                     <span className="dot" aria-hidden="true" />
@@ -396,6 +500,28 @@ export default function App() {
                     Trip settings
                   </button>
                 </div>
+
+                {groupTrip && membership && (
+                  <>
+                    {newGroupPlan && tripView?.head_itinerary_id && (
+                      <div className="banner warn" role="status">
+                        <p>Someone in the group made a new plan.</p>
+                        <button type="button" className="secondary" onClick={() => loadGroupHead(tripView.head_itinerary_id as string)}>
+                          Load it
+                        </button>
+                      </div>
+                    )}
+                    {groupChanged && !editor.conflict && (
+                      <div className="banner warn" role="status">
+                        <p>Someone in the group changed the plan (now v{tripView?.head_version}).</p>
+                        <button type="button" className="secondary" onClick={() => editor.refresh()}>
+                          Refresh
+                        </button>
+                      </div>
+                    )}
+                    <MembersPanel membership={membership} view={tripView} pois={pois} planning={groupBusy} onPlan={planGroup} onSaved={() => setGroupTick((t) => t + 1)} />
+                  </>
+                )}
 
                 {editor.conflict && (
                   <div className="banner warn" role="alert">
@@ -558,6 +684,7 @@ export default function App() {
             )}
           </section>
         </main>
+        </FitsContext.Provider>
       )}
       {editor.toast && <ToastView key={editor.toast.id} toast={editor.toast} onUndo={() => editor.undo()} onClose={editor.dismissToast} />}
     </div>

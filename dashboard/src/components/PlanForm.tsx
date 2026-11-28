@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import type { PlanRequest, PoiSummary } from "../types";
 
 // Interest toggle -> recommender interest word and (optional) preferred category.
-const INTERESTS: { key: string; label: string; category?: string }[] = [
+export const INTERESTS: { key: string; label: string; category?: string }[] = [
   { key: "nature", label: "Nature", category: "nature" },
   { key: "tea", label: "Tea" },
   { key: "heritage", label: "Heritage", category: "historical" },

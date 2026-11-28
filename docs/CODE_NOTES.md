@@ -3488,3 +3488,26 @@ replanner is gone (proposals are dry runs of the backend's own scheduler); the v
   labels for `agent.*` on the Pipeline page, and `agent.*` stages on the monitor provider.
 - Tests: `tests/agentic_ai/test_agent.py` (16, offline); Playwright "backend: agent closure report, accept".
   Demo: `python -m agentic_ai.demo`.
+
+## Groups (P7, v1-complete)
+
+- `recommender/group.py` (pure):
+  - `check_member_prefs` (≤5 interests, ≤2 starred, pace relaxed|balanced|packed, budget > 0)
+  - `merge_preferences`: weights where a star counts 2, normalised; the slowest pace sets the day hours; the minimum budget per person × party size; must-visits as a union with warnings; avoid as a union and a hard exclusion
+  - `fits` (category or interest word), `member_satisfaction` (per day, `served` = ≥1 match every day), `fairness_boosts` (+0.3)
+- `backend/app/groups/`:
+  - `store.py`: InMemory and Postgres `orbis_trips`/`orbis_members` (Postgres not run live)
+  - `service.py`:
+    - codes from an unambiguous alphabet; tokens stored only as SHA-256 hashes
+    - a merged plan with up to 2 fairness re-plans (shortlist boosts first, region capped at 10); keeps the best plan and stores only that one
+  - `routes.py`: section 4 routes; 404 for an unknown code, 401 for a bad token, 422 for bad preferences
+- `PlannerService.plan` takes `exclude_ids`, `boosts` (0–1 scale, ×10 on the 0–10 scores; an unranked boosted place is added as a candidate), `trip_code` and `save`. `VisitOut` is unchanged; group responses add `fits` per visit and a `group` block.
+- Dashboard `src/groups/`:
+  - "Just me / With friends" switch; create or join (`?trip=CODE` fills the code)
+  - membership kept in localStorage
+  - Members panel with invite link, preferences and satisfaction bars
+  - trip polled every 10 s, with "new plan / plan changed" banners
+  - "Fits Anna, Ravi" chips through `FitsContext`
+  - live backend only (no mock)
+- Known gap: suggestions and edits do not yet respect a group's "avoid" list (only the plan does).
+- Tests: `tests/recommender/test_group.py`, `tests/backend/test_groups_api.py` (23); Playwright "backend: group trip …" and "wrong trip code".

@@ -292,19 +292,30 @@ class PlannerService:
         region: str,
         start: Optional[tuple[float, float]] = None,
         include_lunch: bool = True,
+        exclude_ids: Optional[set[str]] = None,
+        boosts: Optional[dict[str, float]] = None,
+        trip_code: Optional[str] = None,
+        save: bool = True,
     ) -> PlanOutcome:
+        """`exclude_ids`: places nobody may visit (a group's "avoid"). `boosts`: poi_id -> preference boost on a 0-1
+        scale (a group's fairness re-plan); a boosted place the recommender did not rank is added as a candidate.
+        `save=False` builds the plan without storing it (the group planner stores only the plan it keeps)."""
+
         mode = get_mode(self.settings.recommender_mode)
         user = preferences.model_dump()
+        exclude_ids = set(exclude_ids or ())
+        boosts = {k: v for k, v in (boosts or {}).items() if k not in exclude_ids}
 
         with trace() as trace_id:
             with span("request.received", input={"region": region, "preferences": user}) as s:
                 s.output = {"recommender_mode": mode}
 
             with span("fetch.pois", component="data", input={"region": region}) as s:
-                poi_data = self._load_pois(region)
+                poi_data = [p for p in self._load_pois(region) if p["poi_id"] not in exclude_ids]
                 s.output = {
                     "count": len(poi_data),
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
+                    "excluded": sorted(exclude_ids),
                 }
 
             def recommender_span(name, input):
@@ -337,6 +348,16 @@ class PlannerService:
                 request = to_trip_request(preferences)
 
                 lookup = {p["poi_id"]: p for p in poi_data}
+                ranked_ids = {p.id for p in pois}
+
+                for poi_id in boosts:
+                    if poi_id not in ranked_ids and poi_id in lookup:
+                        pois.append(to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget)))
+
+                for p in pois:
+                    if p.id in boosts:
+                        p.preference_score += boosts[p.id] * 10  # recommendation scores are 0-10
+
                 recommended_ids = {p.id for p in pois}
                 reserve = [
                     to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget))
@@ -359,6 +380,7 @@ class PlannerService:
                     "reserve_only": [p.id for p in reserve],
                     "category_capped": selection.capped_ids,
                     "per_day_budget": request.budget,
+                    "boosted": boosts,
                 }
 
             origin = Point(START_ID, *(start or self.settings.start_location))
@@ -408,12 +430,14 @@ class PlannerService:
 
             stored = StoredItinerary(
                 itinerary_id=new_id(),
+                trip_code=trip_code,
                 region=region,
                 preferences=user,
                 itinerary=result.itinerary,
                 pois=pois + reserve,
                 reasons={
                     **{p.id: reserve_recommendation(lookup[p.id], preferences.budget).reason for p in reserve},
+                    **{pid: "Added so every member of the group has a stop they like." for pid in boosts},
                     **{r.poi_id: r.reason for r in recommendations.recommended_places},
                 },
                 trip_budget=preferences.budget,
@@ -434,11 +458,12 @@ class PlannerService:
                 points=points,
             )
 
-            with span("store.save", input={"source": "plan"}) as s:
-                s.output = {"version": self.repository.save(
-                    stored, source="plan",
-                    summary=f"Planned {len(result.itinerary.daily_routes)} day(s) in {region}",
-                )}
+            if save:
+                with span("store.save", input={"source": "plan"}) as s:
+                    s.output = {"version": self.repository.save(
+                        stored, source="plan",
+                        summary=f"Planned {len(result.itinerary.daily_routes)} day(s) in {region}",
+                    )}
 
             with span("response") as s:
                 s.output = {
