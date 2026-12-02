@@ -160,6 +160,22 @@ await check("server with groups and mode: Group shown, chip says Live", PHONE, a
   },
 });
 
+await check("manifest and icons are served and linked", PHONE, async (page) => {
+  await page.goto(`${BASE}?mock=1`);
+  assert.equal(await page.locator('link[rel="manifest"]').getAttribute("href"), "/manifest.webmanifest");
+  assert.equal(await page.locator('meta[name="viewport"]').getAttribute("content"), "width=device-width, initial-scale=1.0, viewport-fit=cover");
+  const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
+  assert.equal(manifest.name, "Orbis");
+  assert.equal(manifest.start_url, "/");
+  assert.equal(manifest.scope, "/");
+  assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.icons.some((i) => i.purpose === "maskable"), "maskable icon");
+  for (const src of [...manifest.icons.map((i) => i.src), "/icons/apple-touch-icon.png", "/icons/icon.svg"]) {
+    const response = await page.request.get(`${BASE}${src.slice(1)}`);
+    assert.equal(response.status(), 200, src);
+  }
+});
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SCREENS}`);
