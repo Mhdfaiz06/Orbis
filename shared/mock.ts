@@ -15,6 +15,7 @@ import type {
   Day,
   HourWeather,
   Impact,
+  ImpactKind,
   EditRequest,
   EditResponse,
   Itinerary,
@@ -22,6 +23,7 @@ import type {
   PlanResponse,
   PoiSummary,
   Proposal,
+  ProposalStatus,
   RemoveReason,
   StopConditions,
   StopConditionsOut,
@@ -845,6 +847,54 @@ export class MockBackend implements EditBackend {
     if (!p || p.status !== "pending") return;
     p.status = "declined";
     this.declined.add(p.signature);
+  }
+
+  /** Mock simulator (mockRuntime.ts): a pending proposal that takes `poiIds` out of the head plan, for the closure,
+   * delay and traffic scenarios. It joins the same list as monitor proposals, so Apply, Decline and Undo work
+   * unchanged. Null when the same change was declined before or nothing would change. */
+  proposeRemoval(source: Proposal["source"], kind: ImpactKind, poiIds: string[], reason: string, explanation: string): Proposal | null {
+    this.expireStale();
+    const head = this.headStored;
+    const signature = `${source}:${[...poiIds].sort().join(",")}`;
+    if (this.declined.has(signature)) return null;
+
+    const pending = this.proposalStore.find((p) => p.status === "pending" && p.signature === signature);
+    if (pending) return clone(pending);
+
+    let preview = head.itinerary;
+    for (const poiId of poiIds) {
+      preview = this.apply(preview, { op: "remove_stop", poi_id: poiId, base_version: head.version, commit: true }).itinerary;
+    }
+
+    const changes = diffItineraries(head.itinerary, preview);
+    if (changes.length === 0) return null;
+
+    const impacts = poiIds.map((poiId) => ({ poi_id: poiId, day: findVisit(head.itinerary, poiId).day.day, kind, detail: reason }));
+    const proposal: Proposal = {
+      id: `p_${this.proposalStore.length + 1}`,
+      itinerary_id: head.itinerary.itinerary_id,
+      base_version: head.version,
+      status: "pending",
+      source,
+      severity: poiIds.length >= 2 ? "high" : "medium",
+      created_at: new Date().toISOString(),
+      expires_at: null,
+      signature,
+      reason,
+      impacts,
+      changes,
+      delta: deltaOf(head.itinerary, preview),
+      preview_itinerary: preview,
+      explanation,
+      explanation_source: "deterministic",
+    };
+    this.proposalStore.push(proposal);
+    return clone(proposal);
+  }
+
+  /** Mock simulator: where a proposal stands (for the run's accepted and declined counts). */
+  proposalStatus(proposalId: string): ProposalStatus | null {
+    return this.proposalStore.find((p) => p.id === proposalId)?.status ?? null;
   }
 
   /** Dev only (mock): switch the made-up weather, e.g. to the demo storm. */
