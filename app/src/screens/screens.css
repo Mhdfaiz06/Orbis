@@ -658,3 +658,83 @@
 .fit-bar > span.is-warning {
   background: var(--color-warn);
 }
+
+/* ---------- More ---------- */
+.my-trip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.my-trip:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.my-trip p {
+  margin: 0;
+}
+
+.my-trip-title {
+  font-weight: var(--weight-medium);
+}
+
+.steps {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.permission {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.permission:last-of-type {
+  border-bottom: 0;
+}
+
+.permission p {
+  margin: 0 0 2px;
+}
+
+.permission-name {
+  font-weight: var(--weight-medium);
+}
+
+.metrics {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.metrics caption {
+  padding-bottom: var(--space-1);
+  font-weight: var(--weight-bold);
+  text-align: left;
+  text-transform: capitalize;
+}
+
+.metrics th,
+.metrics td {
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
+  font-weight: var(--weight-regular);
+}
+
+.metrics td {
+  text-align: right;
+}
+
+.console-link {
+  margin-top: var(--space-3);
+}

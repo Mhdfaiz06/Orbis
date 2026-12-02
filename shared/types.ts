@@ -502,3 +502,12 @@ export interface DelayResult {
   version?: number | null;
   warnings: string[];
 }
+
+/** GET /api/health (existing endpoint). Only `status` is guaranteed; v1 servers add the fields below. */
+export interface Health {
+  status: string;
+  recommender_mode?: string;
+  weather_mode?: string;
+  itinerary_store?: string;
+  itinerary_store_warning?: string | null;
+}

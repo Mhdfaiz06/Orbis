@@ -315,6 +315,69 @@ await check("group: a wrong code is a plain message", async (page) => {
   await page.getByTestId("group-error").filter({ hasText: "No trip has the code ZZZZZZ" }).waitFor();
 });
 
+// ---------- 5.5 More and 5.6 My trips ----------
+
+await check("my trips: the trip reopens after a reload; Remove asks first and keeps the server copy", async (page) => {
+  await planTrip(page);
+  await page.reload();
+  await page.getByTestId("itinerary").waitFor();
+  await tab(page, "more");
+  assert.equal(await page.getByTestId("my-trip").count(), 1);
+  assert.match(await page.getByTestId("my-trip").textContent(), /open now/);
+  await page.getByTestId("remove-trip").click();
+  await page.getByTestId("remove-trip-dialog").getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await page.getByTestId("my-trip").count(), 1, "Cancel keeps it");
+  await page.getByTestId("remove-trip").click();
+  await page.getByTestId("remove-trip-dialog").getByRole("button", { name: "Remove" }).click();
+  await page.getByTestId("my-trip").waitFor({ state: "detached" });
+  await tab(page, "itinerary");
+  await page.getByTestId("empty-state").waitFor();
+});
+
+await check("my trips: a trip the server no longer has offers removal", async (page) => {
+  await page.goto(BASE);
+  await page.evaluate(() => {
+    localStorage.setItem("orbis.trips.v1", JSON.stringify([{ itinerary_id: "gone123", title: "Munnar · old", created_at: "2026-11-01T10:00:00Z", kind: "solo" }]));
+    localStorage.setItem("orbis.trips.last", "gone123");
+  });
+  await page.reload();
+  await tab(page, "itinerary");
+  await page.getByTestId("trip-missing").filter({ hasText: "no longer on the server" }).waitFor();
+  await page.getByTestId("forget-missing").click();
+  await page.getByTestId("empty-state").waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1")).length), 0);
+});
+
+await check("more: mode switch asks first; Live shows the location toggle and sends a position", async (page, context) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 10.0889, longitude: 77.0595 });
+  await planTrip(page);
+  await tab(page, "more");
+  assert.equal(await page.getByTestId("mode-now").textContent(), "Simulation");
+  await page.getByTestId("mode-switch").click();
+  await page.getByTestId("mode-dialog").getByRole("button", { name: "Switch to Live" }).click();
+  await page.getByTestId("mode-now").filter({ hasText: "Live" }).waitFor();
+  await page.getByTestId("mode-chip").filter({ hasText: "Live · demo" }).waitFor();
+  await tab(page, "trip");
+  await page.getByTestId("share-toggle").check();
+  await page.getByTestId("share-location").filter({ hasText: "Position sent 1 time" }).waitFor({ timeout: 10000 });
+  assert.equal(await page.getByTestId("simulator").count(), 0, "no simulator in Live");
+});
+
+await check("more: install, permissions, push not set up, insights placeholder, server facts", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "more");
+  await page.getByTestId("install").waitFor();
+  await page.getByTestId("permission-location").waitFor();
+  await page.getByTestId("push-note").filter({ hasText: "not set up on this server" }).waitFor();
+  await page.getByTestId("insights").filter({ hasText: "Example values" }).waitFor();
+  assert.ok(await page.getByTestId("insights").locator("table").count() >= 2, "two result sections");
+  await page.getByTestId("health").filter({ hasText: "Working" }).waitFor();
+  assert.equal(await page.getByTestId("console-link").count(), 0, "no console link in demo mode");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}more-390.png`, fullPage: true });
+});
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);

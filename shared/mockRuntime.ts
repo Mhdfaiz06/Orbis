@@ -12,6 +12,7 @@ import type {
   CheckupItem,
   Day,
   FeatureName,
+  Health,
   Itinerary,
   LiveState,
   ModeRequest,
@@ -575,6 +576,11 @@ export class MockRuntime implements RuntimeApi {
     await this.wait();
     if (!text || !text.trim()) throw new ApiError("validation", "Write a sentence about your trip first.", 422);
     return parseTripText(text, this.today());
+  }
+
+  async getHealth(): Promise<Health> {
+    await this.wait();
+    return { status: "ok", recommender_mode: "canned", weather_mode: "mock", itinerary_store: "memory (this device)", itinerary_store_warning: null };
   }
 
   async getResults(): Promise<Results> {

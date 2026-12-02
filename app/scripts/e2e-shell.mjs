@@ -137,7 +137,14 @@ await check("capabilities all false: Group hidden, no mode chip, nothing throws"
   await page.goto(`${BASE}#/group`);
   await page.getByTestId("tab-plan").waitFor();
   assert.equal(await activeTab(page), "tab-plan", "hidden tab route shows Plan");
-}, { routes: (route) => route.request().url().endsWith("/api/capabilities") ? route.fulfill({ json: ALL_OFF }) : route.abort() });
+}, {
+  routes: (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/api/capabilities")) return route.fulfill({ json: ALL_OFF });
+    if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
+    return route.abort();
+  },
+});
 
 await check("old backend (capabilities 404): v1 fallback, Group hidden", PHONE, async (page) => {
   await page.goto(BASE);
@@ -156,6 +163,7 @@ await check("server with groups and mode: Group shown, chip says Live", PHONE, a
     const url = route.request().url();
     if (url.endsWith("/api/capabilities")) return route.fulfill({ json: { version: 2, features: { ...ALL_OFF.features, groups: true, mode: true } } });
     if (url.endsWith("/api/mode")) return route.fulfill({ json: { mode: "live", clock: "2026-12-19T09:00:00", weather: "live", traffic: "osrm", ai: "gemini", ai_wanted: "gemini", gps: "device" } });
+    if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
     return route.abort();
   },
 });

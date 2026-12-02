@@ -5,6 +5,7 @@ import type {
   AppNotification,
   Capabilities,
   CheckupItem,
+  Health,
   LiveState,
   ModeRequest,
   ModeState,
@@ -108,6 +109,8 @@ export interface RuntimeApi {
   subscribePush(subscription: PushSubscriptionBody): Promise<OkResult>;
   nlParse(text: string): Promise<NlParseResult>;
   getResults(): Promise<Results>;
+  /** GET /api/health (existing): status and, on v1 servers, which store and modes are in use. */
+  getHealth(): Promise<Health>;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -160,6 +163,7 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     subscribePush: (subscription) => post<OkResult>("/api/push/subscribe", subscription),
     nlParse: (text) => post<NlParseResult>("/api/nl/parse", { text }),
     getResults: () => request<Results>("/api/results"),
+    getHealth: () => request<Health>("/api/health"),
   };
 }
 

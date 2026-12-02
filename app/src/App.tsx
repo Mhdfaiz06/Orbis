@@ -4,7 +4,7 @@ import PlanScreen from "./screens/plan/PlanScreen";
 import ItineraryScreen from "./screens/itinerary/ItineraryScreen";
 import GroupScreen from "./screens/group/GroupScreen";
 import { tripCodeFromUrl } from "./screens/group/groupLogic";
-import { MoreScreen } from "./screens/Placeholders";
+import MoreScreen from "./screens/more/MoreScreen";
 import TripScreen from "./screens/trip/TripScreen";
 import { IS_MOCK, runtime } from "./services";
 import AppShell from "./shell/AppShell";
@@ -28,7 +28,7 @@ function Screens() {
   const tabs = visibleTabs(features);
   const [tab, navigate] = useHashRoute(tabs);
   const online = useOnline();
-  const mode = useMode(runtime, features.mode);
+  const { mode, reload: reloadMode } = useMode(runtime, features.mode);
   const { editor } = useTrip();
   const invited = useRef(tripCodeFromUrl(window.location.search));
 
@@ -46,7 +46,9 @@ function Screens() {
       {tab === "itinerary" && <ItineraryScreen />}
       {tab === "trip" && <TripScreen features={features} />}
       {tab === "group" && <GroupScreen onPlanned={() => navigate("itinerary")} />}
-      {tab === "more" && <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} />}
+      {tab === "more" && (
+        <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} mode={mode} onModeChanged={reloadMode} onOpenTrip={() => navigate("itinerary")} />
+      )}
       <Snackbar editor={editor} />
       <ConflictDialog editor={editor} />
     </AppShell>

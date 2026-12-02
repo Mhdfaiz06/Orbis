@@ -38,9 +38,11 @@ export function useOnline(): boolean {
   return online;
 }
 
-/** GET /api/mode once when the server has the mode feature; null until known, or when it fails (logged). */
-export function useMode(api: Pick<RuntimeApi, "getMode">, enabled: boolean): ModeState["mode"] | null {
+/** GET /api/mode when the server has the mode feature; null until known, or when it fails (logged).
+ * reload() asks again (after the More screen switches the mode). */
+export function useMode(api: Pick<RuntimeApi, "getMode">, enabled: boolean): { mode: ModeState["mode"] | null; reload: () => void } {
   const [mode, setMode] = useState<ModeState["mode"] | null>(null);
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
     if (!enabled) {
@@ -57,7 +59,8 @@ export function useMode(api: Pick<RuntimeApi, "getMode">, enabled: boolean): Mod
     return () => {
       alive = false;
     };
-  }, [api, enabled]);
+  }, [api, enabled, asked]);
 
-  return mode;
+  const reload = useCallback(() => setAsked((n) => n + 1), []);
+  return { mode, reload };
 }
