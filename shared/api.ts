@@ -1,5 +1,7 @@
 import type {
   ConditionsReport,
+  DelayReport,
+  DelayResult,
   EditRequest,
   EditResponse,
   HeadInfo,
@@ -40,16 +42,20 @@ async function detailOf(response: Response): Promise<string> {
 async function call(path: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(`${API_URL}${path}`, init);
-  } catch {
+  } catch (e) {
+    // A cancelled request (AbortController) is not a network failure: let the caller see the AbortError.
+    if ((e as { name?: unknown } | null)?.name === "AbortError") throw e;
     throw new PlannerError("Could not reach the planner. Check that the backend is running.", "network");
   }
 }
 
-export async function planTrip(request: PlanRequest): Promise<PlanResponse> {
+/** POST /api/plan. Can take up to a minute; pass an AbortSignal to let the person cancel (rejects with AbortError). */
+export async function planTrip(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
   const response = await call("/api/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
+    signal,
   });
 
   if (response.ok) {
@@ -112,6 +118,8 @@ export interface EditBackend {
   check(itineraryId: string): Promise<Proposal | null>;
   acceptProposal(proposalId: string, baseVersion: number): Promise<Itinerary>;
   declineProposal(proposalId: string, note?: string): Promise<void>;
+  /** "I'm running late" (POST /api/itineraries/{id}/delay): a user_delay proposal when the rest of the day no longer fits. */
+  reportDelay?(itineraryId: string, delay: DelayReport): Promise<DelayResult>;
   /** The agent (POST /api/agent/environmental-update): report a stop closed. Live backend only. */
   reportClosure?(itineraryId: string, poiId: string, reason: string): Promise<AgentResult>;
 }
@@ -226,6 +234,8 @@ export const httpBackend: EditBackend = {
   declineProposal: async (pid, note = "") => {
     await editCall<unknown>(`/api/proposals/${enc(pid)}/decline`, post({ note }));
   },
+
+  reportDelay: (id, delay) => editCall<DelayResult>(`/api/itineraries/${enc(id)}/delay`, post(delay)),
 
   reportClosure: (id, poiId, reason) =>
     editCall<AgentResult>(

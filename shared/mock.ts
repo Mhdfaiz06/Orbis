@@ -13,6 +13,8 @@ import type {
   ConditionFlag,
   ConditionsReport,
   Day,
+  DelayReport,
+  DelayResult,
   HourWeather,
   Impact,
   ImpactKind,
@@ -890,6 +892,35 @@ export class MockBackend implements EditBackend {
     };
     this.proposalStore.push(proposal);
     return clone(proposal);
+  }
+
+  /** "I'm running late": the stops after `from_time` that no longer fit before the day ends are proposed for removal
+   * (last stop first), as a user_delay proposal; "unchanged" when everything still fits. */
+  async reportDelay(_id: string, delay: DelayReport): Promise<DelayResult> {
+    await sleep(LATENCY_MS);
+    const head = this.headStored.itinerary;
+    const day = head.days.find((d) => d.day === delay.day);
+    if (!day) throw new PlannerError(`Day ${delay.day} is not in this trip.`, "input");
+
+    const later = day.visits.filter((v) => toMinutes(v.departure) > toMinutes(delay.from_time) && !v.locked);
+    const lastEnd = toMinutes(lastOf(day.visits)?.departure ?? DAY_END) + delay.minutes;
+    const over = lastEnd - toMinutes(DAY_END);
+    if (over <= 0 || later.length === 0) return { status: "unchanged", proposal: null, warnings: [] };
+
+    // Drop stops from the end of the day until the lateness is absorbed.
+    const drop: Visit[] = [];
+    let saved = 0;
+    for (const v of [...later].reverse()) {
+      if (saved >= over) break;
+      drop.push(v);
+      saved += v.stay_minutes + v.travel_minutes;
+    }
+    const proposal = this.proposeRemoval(
+      "user_delay", "delay", drop.map((v) => v.poi_id),
+      `You are running ${delay.minutes} minutes late on day ${delay.day}`,
+      `Starting ${delay.minutes} minutes late from ${delay.from_time} pushes the day past ${DAY_END}. This drops ${listText(drop.map((v) => v.name))} so the rest still fits.`,
+    );
+    return { status: proposal ? "proposal" : "unchanged", proposal, warnings: [] };
   }
 
   /** Mock simulator: where a proposal stands (for the run's accepted and declined counts). */

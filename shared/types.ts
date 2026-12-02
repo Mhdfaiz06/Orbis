@@ -487,3 +487,18 @@ export interface Results {
   generated_at?: string;
   [section: string]: ResultsSection | string | number | boolean | undefined;
 }
+
+/** POST /api/itineraries/{id}/delay body (existing v1 endpoint, docs/API_V2.md section 8). */
+export interface DelayReport {
+  day: number;
+  minutes: number;
+  from_time: string;
+}
+
+/** POST /api/itineraries/{id}/delay answer: a proposal to review, or nothing to change. */
+export interface DelayResult {
+  status: "proposal" | "applied" | "unchanged";
+  proposal: Proposal | null;
+  version?: number | null;
+  warnings: string[];
+}
