@@ -52,3 +52,42 @@ Decisions (Phase 2):
 - pipeline/ stays in the dashboard (console only).
 - Imports were rewritten by a script (resolve each specifier, map moved files, emit @shared/ or relative paths) and
   each move was committed separately with git mv so history follows.
+
+## Phase 3: runtime API client and mocks for every v2 endpoint (done, pushed)
+
+- 3.2 8448e92 Add v2 runtime types (added at the end of shared/types.ts; nothing existing changed)
+- 3.1 8a26415 Add runtime API client (shared/runtimeApi.ts: one function per endpoint in API_V2.md sections 2-7,
+  ApiError, parseApiError, navigateUrl)
+- 3.3 21c391a Add runtime mocks and simulator (shared/mockRuntime.ts, shared/nlParse.ts; MockBackend gains
+  proposeRemoval and proposalStatus)
+- 3.4 80151e3 Add capabilities hook with v1 fallback (shared/capabilities.ts, shared/useCapabilities.ts)
+- 3.5 ef95d1a Add shared unit tests (32 tests; npm run test:unit in dashboard/)
+- 3.x 087ddd9 Document v2 runtime files in shared README
+- checks: dashboard tsc clean (tests included); npm run test:unit 32/32 (a deliberately failing test was added once
+  to confirm the runner exits 1, then removed); dashboard build ok; npm run test:e2e 24/24.
+
+Not verified: the HTTP client against real v2 endpoints (none exist yet; only fake fetch in unit tests); the hook
+useCapabilities in a browser (used from Phase 4).
+
+Decisions (Phase 3):
+- Test runner: no vitest/tsx added. A 60-line harness (shared/tests/harness.ts) plus dashboard/scripts/unit.mjs that
+  bundles the tests with esbuild (already installed as Vite's dependency, not declared directly) and runs them in
+  Node 26. Tests are type-checked by the dashboard's strict tsc.
+- RuntimeApi also has dispatchReminders(token) because the contract lists the endpoint; the app will not call it.
+- Mock scenario runs have no timers: each getRun advances one step (30 virtual minutes at speed 10). The event fires
+  on step 2, the run finishes on step 6, so with 2 s polling a proposal appears after about 4 s. Reproducible.
+- rain_at_noon goes through MockBackend's real weather + check() path. Closure, lingerer and traffic scenarios use
+  the new MockBackend.proposeRemoval (drops one stop), sources monitor_closure and user_delay (traffic counts as a
+  delay: the contract has no traffic source).
+- Mock getPushKey answers 503 "Push notifications are not set up in demo mode." even though push is on in mock
+  capabilities, because a fake VAPID key would make a real browser subscription fail. Phase 6 treats 503 as "not set
+  up", per FAIZ_V2_BUILD 6.3.
+- Mock getResults returns the contract's placeholder values plus placeholder: true and a note string.
+- nlParse required fields (reported in missing): destination, start_date, number_of_days, budget, group_size; this
+  matches the contract example (only group_size missing). Interests are free words in order of appearance (tea,
+  waterfalls, ...), as in the contract. currency is set only when the text shows it (₹, Rs, INR, rupees); otherwise
+  the assumption "Budget taken as rupees" is listed and currency is left out, as in the contract example.
+- Capability fallback: on any failure every flag is false (the build doc's "only the v1 features" wording), and the
+  reason is logged with console.warn (not swallowed).
+- AppNotification.poi_id is typed string | null (the contract example has a string; reminders without a place need
+  null).
