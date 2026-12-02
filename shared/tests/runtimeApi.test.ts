@@ -1,0 +1,101 @@
+import { ApiError, NETWORK_MESSAGE, createHttpRuntime, navigateUrl, parseApiError } from "../runtimeApi";
+import { equal, ok, rejects, test } from "./harness";
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+test("error envelope: code, message, details and status come from the server", async () => {
+  const error = await parseApiError(
+    json(409, { error: { code: "conflict", message: "This only works in Simulation mode.", details: { head_version: 3 } } }),
+  );
+  ok(error instanceof ApiError, "is an ApiError");
+  equal(error.code, "conflict", "code");
+  equal(error.message, "This only works in Simulation mode.", "message shown as is");
+  equal(error.status, 409, "status");
+  equal(error.details, { head_version: 3 }, "details");
+});
+
+test("error envelope without a message falls back to a plain sentence for the code", async () => {
+  const error = await parseApiError(json(404, { error: { code: "not_found" } }));
+  equal(error.code, "not_found", "code");
+  ok(error.message.length > 0 && !error.message.includes("{"), "a sentence, not JSON");
+});
+
+test("FastAPI {detail} string is used as the message, code from the status", async () => {
+  const error = await parseApiError(json(422, { detail: "Pick at least one interest." }));
+  equal(error.code, "validation", "422 -> validation");
+  equal(error.message, "Pick at least one interest.", "detail text");
+});
+
+test("non-JSON error body (HTML page) still gives a readable ApiError", async () => {
+  const error = await parseApiError(new Response("<html>Bad gateway</html>", { status: 503 }));
+  equal(error.code, "unavailable", "503 -> unavailable");
+  ok(!error.message.includes("<html>"), "no HTML in the message");
+});
+
+test("unknown status maps to internal", async () => {
+  const error = await parseApiError(new Response("", { status: 500 }));
+  equal(error.code, "internal", "500 -> internal");
+});
+
+test("client: unreachable server becomes a network ApiError", async () => {
+  const api = createHttpRuntime(async () => {
+    throw new TypeError("Failed to fetch");
+  }, "http://test");
+  await rejects(api.getMode(), (e) => {
+    ok(e instanceof ApiError, "ApiError");
+    equal((e as ApiError).code, "network", "code network");
+    equal((e as ApiError).status, 0, "status 0");
+    equal((e as ApiError).message, NETWORK_MESSAGE, "message");
+  }, "getMode");
+});
+
+test("client: failed response rejects with the parsed envelope", async () => {
+  const api = createHttpRuntime(async () => json(409, { error: { code: "conflict", message: "This only works in Simulation mode.", details: {} } }), "http://test");
+  await rejects(api.postSimEvent({ type: "clear" }), (e) => {
+    equal((e as ApiError).code, "conflict", "code");
+    equal((e as ApiError).message, "This only works in Simulation mode.", "message");
+  }, "postSimEvent");
+});
+
+test("client: paths, methods, bodies and headers follow the contract", async () => {
+  const seen: { url: string; method: string; body: string | null; headers: Record<string, string> }[] = [];
+  const api = createHttpRuntime(async (url, init) => {
+    seen.push({ url, method: init?.method ?? "GET", body: (init?.body as string | undefined) ?? null, headers: (init?.headers ?? {}) as Record<string, string> });
+    return json(200, {});
+  }, "http://test");
+
+  await api.getCapabilities();
+  await api.setMode({ mode: "sim" });
+  await api.startScenario("rain_at_noon", { itinerary_id: "abc", speed: 10 });
+  await api.pauseRun("r1");
+  await api.postPosition("abc", { lat: 10.0889, lon: 77.0595 });
+  await api.getLive("a b");
+  await api.getNotifications("abc", 12);
+  await api.dispatchReminders("dev");
+  await api.nlParse("3 days in Munnar");
+
+  equal(seen.map((s) => `${s.method} ${s.url.replace("http://test", "")}`), [
+    "GET /api/capabilities",
+    "POST /api/mode",
+    "POST /api/sim/scenarios/rain_at_noon/start",
+    "POST /api/sim/runs/r1/pause",
+    "POST /api/itineraries/abc/position",
+    "GET /api/itineraries/a%20b/live",
+    "GET /api/notifications?itinerary_id=abc&since=12",
+    "POST /api/reminders/dispatch",
+    "POST /api/nl/parse",
+  ], "requests");
+  equal(seen[1].body, JSON.stringify({ mode: "sim" }), "mode body");
+  equal(seen[1].headers["Content-Type"], "application/json", "JSON content type");
+  equal(seen[7].headers["X-Monitor-Token"], "dev", "monitor token header");
+  equal(seen[8].body, JSON.stringify({ text: "3 days in Munnar" }), "parse body");
+});
+
+test("navigateUrl opens Google Maps driving directions to the stop", () => {
+  equal(
+    navigateUrl(10.0889, 77.0595),
+    "https://www.google.com/maps/dir/?api=1&destination=10.0889,77.0595&travelmode=driving",
+    "url",
+  );
+});
