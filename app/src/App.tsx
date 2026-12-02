@@ -1,7 +1,8 @@
 import { useCapabilities } from "@shared/useCapabilities";
 import PlanScreen from "./screens/plan/PlanScreen";
 import ItineraryScreen from "./screens/itinerary/ItineraryScreen";
-import { GroupScreen, MoreScreen, TripScreen } from "./screens/Placeholders";
+import { GroupScreen, MoreScreen } from "./screens/Placeholders";
+import TripScreen from "./screens/trip/TripScreen";
 import { IS_MOCK, runtime } from "./services";
 import AppShell from "./shell/AppShell";
 import { useHashRoute, useMode, useOnline } from "./shell/hooks";
@@ -31,7 +32,7 @@ function Screens() {
     <AppShell tabs={tabs} active={tab} modeLabel={modeLabel(mode, features.mode, IS_MOCK)} online={online}>
       {tab === "plan" && <PlanScreen features={features} onPlanned={() => navigate("itinerary")} />}
       {tab === "itinerary" && <ItineraryScreen />}
-      {tab === "trip" && <TripScreen />}
+      {tab === "trip" && <TripScreen features={features} />}
       {tab === "group" && <GroupScreen />}
       {tab === "more" && <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} />}
       <Snackbar editor={editor} />

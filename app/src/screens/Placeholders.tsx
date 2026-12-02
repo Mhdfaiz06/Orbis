@@ -3,18 +3,6 @@ import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
 import EmptyState from "../shell/EmptyState";
-import { hrefFor } from "../shell/routes";
-
-const PLAN_ACTION = { label: "Plan a trip", href: hrefFor("plan") };
-
-export function TripScreen() {
-  return (
-    <>
-      <h1 className="screen-title">Trip</h1>
-      <EmptyState title="No trip yet." body="Plan one to get started. Your next stop and live updates show here." action={PLAN_ACTION} />
-    </>
-  );
-}
 
 export function GroupScreen() {
   return (

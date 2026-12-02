@@ -204,6 +204,69 @@ await check("itinerary: a change made elsewhere shows the reload dialog (409)", 
   await page.getByTestId("conflict-dialog").waitFor({ state: "detached" });
 });
 
+// ---------- 5.3 Trip ----------
+
+async function startScenario(page, name) {
+  await tab(page, "trip");
+  await page.getByTestId("simulator").locator("summary").click();
+  await page.getByTestId("sim-scenario").selectOption(name);
+  await page.getByTestId("sim-start").click();
+  await page.getByTestId("sim-run").waitFor();
+}
+
+await check("trip: next stop, live lateness and the Navigate link", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("next-stop-name").waitFor();
+  await page.getByTestId("minutes-behind").waitFor();
+  const href = await page.getByTestId("navigate").getAttribute("href");
+  assert.match(href, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=[\d.]+,[\d.]+&travelmode=driving$/);
+  assert.equal(await page.getByTestId("navigate").getAttribute("target"), "_blank");
+  assert.equal(await page.getByTestId("share-location").count(), 0, "no location toggle while the simulator supplies position");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}trip-390.png` });
+});
+
+await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "rain_at_noon");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  assert.match(await page.getByTestId("proposal").first().textContent(), /Rain expected/);
+  await page.getByTestId("proposal").first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}proposal-390.png` });
+  await page.getByTestId("proposal-apply").first().click();
+  await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor();
+  await page.getByTestId("sim-run").filter({ hasText: "1 applied" }).waitFor({ timeout: 10000 });
+  await page.getByTestId("undo").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor({ state: "detached" });
+  await page.getByTestId("sim-summary").waitFor({ timeout: 15000 });
+});
+
+await check("trip: decline a closure proposal with a note", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "landslide_closure");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  assert.match(await page.getByTestId("proposal").first().textContent(), /A place is closed/);
+  await page.getByTestId("proposal-decline").first().click();
+  await page.getByTestId("decline-sheet").locator("textarea").fill("We will go anyway");
+  await page.getByTestId("decline-confirm").click();
+  await page.getByTestId("no-proposals").waitFor();
+  await page.getByTestId("snackbar").filter({ hasText: "Declined" }).waitFor();
+});
+
+await check("trip: running late, notifications and check-up", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("running-late").click();
+  await page.getByTestId("late-30").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Everything still fits" }).waitFor();
+
+  await startScenario(page, "rain_at_noon");
+  await page.getByTestId("notification").filter({ hasText: "Rain expected around noon" }).waitFor({ timeout: 15000 });
+  await page.getByTestId("checkup").filter({ hasText: "Rain expected on day 1" }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: `${SHOTS}simulator-390.png`, fullPage: true });
+});
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);
