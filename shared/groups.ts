@@ -1,6 +1,6 @@
 // Group trips (F4): POST /api/trips, join, preferences, GET trip, POST plan. Live backend only.
-import { API_URL, PlannerError } from "@shared/api";
-import type { PlanResponse } from "@shared/types";
+import { API_URL, PlannerError } from "./api";
+import type { PlanResponse } from "./types";
 
 export type Pace = "relaxed" | "balanced" | "packed";
 

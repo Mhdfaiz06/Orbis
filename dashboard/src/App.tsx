@@ -10,7 +10,7 @@ import { Timeline } from "./components/Timeline";
 import { useEditor, type Editor } from "@shared/editor/useEditor";
 import { dayVisitMinutes, duration, routingLabel, rupees } from "@shared/format";
 import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
-import { groupApi, savedMembership } from "./groups/api";
+import { groupApi, savedMembership } from "@shared/groups";
 import { FitsContext, GroupStart, MembersPanel, fitsByName, type Membership, type TripView } from "./groups/GroupPanel";
 import { PipelineView } from "./pipeline/PipelineView";
 import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "@shared/types";

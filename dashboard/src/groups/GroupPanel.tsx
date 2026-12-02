@@ -13,7 +13,7 @@ import {
   type Membership,
   type Pace,
   type TripView,
-} from "./api";
+} from "@shared/groups";
 
 const PACES: { key: Pace; label: string }[] = [
   { key: "relaxed", label: "Relaxed" },
