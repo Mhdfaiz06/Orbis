@@ -182,3 +182,57 @@ Decisions (Phase 5 so far):
 
 Not verified yet: drag with a real finger on a phone (Playwright exercised Move up/down and the edit path; dnd-kit
 drag itself was not driven); the read-only banner for a past trip (no past trip can be planned through the form).
+
+## Phase 5: screens (done, pushed)
+
+Commits after the 5.2 log entry:
+- 5.3 3d75d8a Add trip screen with next stop, proposals, check-up, notifications and simulator
+- 5.4 f769515 Add group screen: create, join by code or link, preferences, plan together
+- 5.5/5.6 4920055 Add More screen with My trips, install, permissions, mode switch and insights (My trips storage
+  itself came with 5.1 in app/src/state/myTrips.ts; adds getHealth to the runtime client for the server facts)
+- 85e30ec Add wide-screen check to the app flow tests
+- d499316 Update app shell screenshots for the real screens
+
+Checks at the end of the phase (all run, all green):
+- app: typecheck clean; build ok; test:e2e:shell 8/8; test:e2e:flow 21/21 (the whole acceptance flow at 390 px in
+  ?mock=1: plan with the plain-language fill -> progress -> itinerary -> replace with a suggestion -> Undo -> history
+  and restore -> trip: rain_at_noon -> proposal -> Apply -> Undo; decline with a note; running late; notifications
+  and check-up -> group create and plan together, join by ?trip=CODE, wrong code -> More: My trips survives a
+  reload, remove asks first, missing trip offers removal, mode switch with confirm, location sent in Live, push "not
+  set up", insights placeholder; plus every screen at 1280 px). No console errors in any check.
+- dashboard: tsc clean, build ok, test:unit 35/35, test:e2e 24/24.
+- Backend: no file changed in Phase 5, so pytest was not rerun (556 at the end of Phase 1).
+
+Decisions (5.3 to 5.6):
+- Trip: the next stop comes from GET .../live when the server has live tracking, else from the plan and the clock
+  (the simulator clock in sim mode, the device clock otherwise). Navigate opens Google Maps in a new tab.
+- Trip: "Share my location" shows only when live is on and gps is not "simulator"; positions go at most once per
+  8 s (app/src/pwa/geolocation.ts), foreground only, and stop when the screen closes.
+- Polling (app/src/shell/usePoll.ts) runs only while the page is visible: proposals 10 s, notifications 5 s,
+  simulator run 2 s, live state 15 s (the contract gives no live poll rate; 15 s is my choice), group view 10 s.
+- "Check now" (POST .../check) is on the Trip screen too, as in the console.
+- Proposal labels per source with a generic "Suggested change" for unknown sources.
+- Running late uses the existing delay endpoint through the new EditBackend.reportDelay; minutes 15 to 120.
+- Group: the share link keeps ?mock=1 in demo mode (shared inviteLink would drop it); Web Share API when the browser
+  has it, else Copy. Only the organiser sees "Plan together"; other members get "Open the group plan" once it exists.
+  The current group code is kept under localStorage orbis.group.current; memberships use shared saveMembership.
+- Group mock: each page has its own in-memory mock, so ?mock=1 seeds a demo trip organised by "Anna" with a fixed
+  code, shown on the join form, so the invite-link flow works in a fresh page.
+- More: Install uses beforeinstallprompt captured at start (app/src/pwa/install.ts); iOS gets Share -> Add to Home
+  Screen steps. Permissions are read without prompting and requested only on a button press. A 503 from
+  GET /api/push/key reads "Push notifications are not set up on this server." (not an error). Subscribing to push
+  needs the service worker and is Phase 6.
+- More: the mode switch asks in an in-app dialog, then reloads the mode chip. The console link shows only when the
+  app is served by the backend (VITE_API_URL empty) and not in demo mode.
+- My trips: entries keep the documented shape; the last opened trip id is under orbis.trips.last. Removing only
+  forgets it on this device (the dialog says so).
+
+Known limitations / not verified:
+- Mock weather: the existing MockBackend storm is on day 3, so rain_at_noon's proposal is about day 3 even though
+  its notification says noon on day 1. Real behaviour depends on Lakshmi's simulator.
+- Drag-to-reorder with a finger on a real phone; Playwright drove Move up/down, not the dnd-kit drag.
+- The past-trip read-only banner (a past trip cannot be planned through the form).
+- Everything ran against ?mock=1; none of the v2 endpoints exist on the backend yet, so the real-backend paths of
+  Trip, Group (real /api/trips was tested by the dashboard in Phase 2), More and the plain-language box are untested
+  in this app. The app was not run against the demo backend in this phase.
+- Real phone, iOS, real install prompt, real push permission, location on a device.
