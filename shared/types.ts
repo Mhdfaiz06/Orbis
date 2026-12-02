@@ -341,3 +341,149 @@ export interface Proposal {
   explanation: string;
   explanation_source: "deterministic" | "llm";
 }
+
+// ---------- v2 runtime (docs/API_V2.md sections 2-7). Added only; nothing above changes. ----------
+
+export type FeatureName =
+  | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
+  | "traffic_google" | "groups" | "agent";
+
+/** GET /api/capabilities (section 2). */
+export interface Capabilities {
+  version: number;
+  features: Record<FeatureName, boolean>;
+}
+
+/** GET/POST /api/mode (section 3). */
+export interface ModeState {
+  mode: "live" | "sim";
+  clock: string;
+  weather: "live" | "mock";
+  traffic: "osrm" | "google" | "sim";
+  ai: "gemini" | "offline";
+  ai_wanted: "gemini" | "offline";
+  gps: "device" | "simulator";
+}
+
+export interface ModeRequest {
+  mode: "live" | "sim";
+  ai?: "gemini" | "offline";
+}
+
+/** GET/POST /api/sim/clock (section 4). */
+export interface SimClock {
+  now: string;
+}
+
+/** POST /api/sim/events: one object per call; `type` decides the rest (section 4). */
+export type SimEvent =
+  | { type: "rain"; date: string; from: string; to: string }
+  | { type: "closure"; poi_id: string; from: string; to: string; reason: string }
+  | { type: "traffic"; factor: number; from: string; to: string }
+  | { type: "crowd"; poi_id: string; level: "low" | "medium" | "high"; from: string; to: string }
+  | { type: "clear" };
+
+export interface SimEventResult {
+  ok: boolean;
+  active: number;
+}
+
+export type ScenarioName = "landslide_closure" | "lingerer_delay" | "rain_at_noon" | "traffic_jam";
+
+export interface ScenarioStart {
+  itinerary_id: string;
+  speed?: number;
+}
+
+export interface ScenarioSummary {
+  stops_visited: number;
+  stops_left_that_day: number;
+  day_complete: boolean;
+  [extra: string]: unknown;
+}
+
+/** A scripted scenario on the virtual clock (section 4). */
+export interface ScenarioRun {
+  run_id: string;
+  now: string;
+  finished: boolean;
+  events: number;
+  proposals: number;
+  accepted: number;
+  declined: number;
+  summary: ScenarioSummary | null;
+}
+
+/** POST /api/itineraries/{id}/position body (section 5). */
+export interface PositionReport {
+  lat: number;
+  lon: number;
+  ts?: string;
+  speed_kmh?: number;
+}
+
+export type LiveStatus =
+  | "before_start" | "travelling" | "at_stop" | "between_days" | "between_stops" | "finished" | "off_route";
+
+/** POST .../position and GET .../live (section 5). */
+export interface LiveState {
+  itinerary_id: string;
+  day: number;
+  status: LiveStatus;
+  current_poi_id: string | null;
+  next_poi_id: string | null;
+  minutes_behind: number;
+  eta_next: string | null;
+  pending_proposal_id: string | null;
+}
+
+/** GET /api/itineraries/{id}/checkup items (section 6). */
+export interface CheckupItem {
+  id: string;
+  severity: "info" | "warn";
+  text: string;
+  day: number | null;
+}
+
+/** GET /api/notifications items (section 6). */
+export interface AppNotification {
+  id: number;
+  at: string;
+  kind: string;
+  title: string;
+  body: string;
+  severity: "info" | "warn";
+  poi_id: string | null;
+  sim: number;
+}
+
+/** GET /api/push/key (section 6). */
+export interface PushKey {
+  key: string;
+}
+
+/** POST /api/push/subscribe body: the browser's PushSubscription JSON (section 6). */
+export interface PushSubscriptionBody {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: { p256dh: string; auth: string };
+}
+
+export interface OkResult {
+  ok: boolean;
+}
+
+/** POST /api/nl/parse (section 7): only the Preferences fields it found. */
+export interface NlParseResult {
+  preferences: Partial<Preferences>;
+  missing: (keyof Preferences)[];
+  assumptions: string[];
+  source: "rules" | "llm";
+}
+
+/** GET /api/results (section 7): named sections of metric -> number or short text; extra top-level fields allowed. */
+export type ResultsSection = Record<string, number | string>;
+export interface Results {
+  generated_at?: string;
+  [section: string]: ResultsSection | string | number | boolean | undefined;
+}
