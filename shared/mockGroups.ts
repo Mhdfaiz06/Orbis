@@ -184,9 +184,12 @@ export class MockGroupApi implements GroupApi {
         pace,
       },
     };
+    // The example is dated November 2026; it is moved to the group trip's own start date.
+    const [y, mo, d] = trip.view.start_date.split("-").map(Number);
+    const days = MOCK_PLAN.itinerary.days.map((day, i) => ({ ...day, date: new Date(Date.UTC(y, mo - 1, d + i)).toISOString().slice(0, 10) }));
     const response: GroupPlanResponse = {
       ...MOCK_PLAN,
-      itinerary: { ...MOCK_PLAN.itinerary, trip_code: trip.view.trip_code },
+      itinerary: { ...MOCK_PLAN.itinerary, days, trip_code: trip.view.trip_code },
       group,
     };
     return JSON.parse(JSON.stringify(response)) as GroupPlanResponse;

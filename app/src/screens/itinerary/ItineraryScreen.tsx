@@ -1,0 +1,325 @@
+// 5.2 Itinerary: day tabs, a collapsible map, ordered stop cards, mobile editing (action sheet, drag handle with
+// Move up / Move down as fallback), replacement suggestions, undo, history and restore. Editing rules live in
+// shared/editor; this screen only calls them.
+import {
+  DndContext,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { useEffect, useState } from "react";
+import { dayColour, dayTextColour } from "@shared/colours";
+import { changeSummary, diffItineraries } from "@shared/editor/diff";
+import type { Editor } from "@shared/editor/useEditor";
+import { categoryLabel, duration, longDate, rupees } from "@shared/format";
+import type { Day, Itinerary, Visit } from "@shared/types";
+import { hrefFor } from "../../shell/routes";
+import EmptyState from "../../shell/EmptyState";
+import { useTrip } from "../../state/TripContext";
+import { Spinner } from "../../ui/Feedback";
+import { localToday } from "../plan/planForm";
+import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
+import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
+import TripMap from "./TripMap";
+
+type MapSize = "half" | "full" | "hidden";
+
+export default function ItineraryScreen() {
+  const trip = useTrip();
+  const itinerary = trip.editor.itinerary;
+
+  if (trip.status === "loading") {
+    return (
+      <>
+        <h1 className="screen-title">Itinerary</h1>
+        <Spinner label="Opening your trip…" />
+      </>
+    );
+  }
+
+  if (trip.status === "missing" || trip.status === "error") {
+    return (
+      <>
+        <h1 className="screen-title">Itinerary</h1>
+        <section className="card empty-state" data-testid="trip-missing">
+          <p className="empty-title">{trip.problem}</p>
+          <div className="row-actions">
+            {trip.status === "missing" && trip.openId && (
+              <button type="button" className="button" onClick={() => trip.forget(trip.openId as string)} data-testid="forget-missing">
+                Remove from My trips
+              </button>
+            )}
+            {trip.status === "error" && trip.openId && (
+              <button type="button" className="button" onClick={() => void trip.open(trip.openId as string)}>
+                Try again
+              </button>
+            )}
+            <a className="button button-primary" href={hrefFor("plan")}>
+              Plan a trip
+            </a>
+          </div>
+        </section>
+      </>
+    );
+  }
+
+  if (!itinerary) {
+    return (
+      <>
+        <h1 className="screen-title">Itinerary</h1>
+        <EmptyState title="No trip yet." body="Plan one to get started." action={{ label: "Plan a trip", href: hrefFor("plan") }} />
+      </>
+    );
+  }
+
+  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} />;
+}
+
+function ItineraryView({ itinerary, editor, title }: { itinerary: Itinerary; editor: Editor; title: string | null }) {
+  const today = localToday();
+  const [dayNumber, setDayNumber] = useState(() => initialDay(itinerary, today));
+  const [mapSize, setMapSize] = useState<MapSize>("half");
+  const [sheet, setSheet] = useState<{ visit: Visit; day: number; index: number } | null>(null);
+  const [history, setHistory] = useState(false);
+  const readOnly = isPastTrip(itinerary, today);
+  const day = itinerary.days.find((d) => d.day === dayNumber) ?? itinerary.days[0];
+  const stops = itinerary.days.reduce((n, d) => n + d.visits.length, 0);
+
+  useEffect(() => {
+    if (!itinerary.days.some((d) => d.day === dayNumber)) setDayNumber(itinerary.days[0]?.day ?? 1);
+  }, [itinerary, dayNumber]);
+
+  return (
+    <div className="itinerary" data-testid="itinerary">
+      <div className="itinerary-head">
+        <div>
+          <h1 className="screen-title">{title ?? "Itinerary"}</h1>
+          <p className="muted small trip-totals" data-testid="trip-totals">
+            {stops} stops · {itinerary.days.length} {itinerary.days.length === 1 ? "day" : "days"} · {duration(itinerary.totals.travel_minutes)} driving · {rupees(itinerary.totals.cost)} entry
+          </p>
+        </div>
+        <button type="button" className="button button-small" onClick={() => setHistory(true)} data-testid="open-history">
+          History
+        </button>
+      </div>
+
+      {readOnly && (
+        <p className="banner" data-testid="read-only">
+          This trip is over. You can look at it, but not change it.
+        </p>
+      )}
+      {itinerary.warnings.length > 0 && (
+        <ul className="banner banner-warn warnings" data-testid="warnings">
+          {itinerary.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+
+      <DiffBar editor={editor} itinerary={itinerary} />
+
+      <div className="chip-row day-tabs" role="tablist" aria-label="Days">
+        {itinerary.days.map((d) => (
+          <button
+            key={d.day}
+            type="button"
+            role="tab"
+            className="chip"
+            aria-selected={d.day === day.day}
+            onClick={() => setDayNumber(d.day)}
+            data-testid={`day-tab-${d.day}`}
+          >
+            Day {d.day} · {longDate(d.date)}
+          </button>
+        ))}
+      </div>
+
+      <section className={`map-panel map-${mapSize}`} aria-label="Map">
+        {mapSize !== "hidden" && <TripMap itinerary={itinerary} day={day} size={mapSize} />}
+        <div className="map-controls">
+          {mapSize !== "full" && (
+            <button type="button" className="button button-small" onClick={() => setMapSize("full")} data-testid="map-bigger">
+              {mapSize === "hidden" ? "Show map" : "Bigger map"}
+            </button>
+          )}
+          {mapSize === "full" && (
+            <button type="button" className="button button-small" onClick={() => setMapSize("half")}>
+              Smaller map
+            </button>
+          )}
+          {mapSize !== "hidden" && (
+            <button type="button" className="button button-small" onClick={() => setMapSize("hidden")} data-testid="map-hide">
+              Hide map
+            </button>
+          )}
+        </div>
+      </section>
+
+      <DayList
+        day={day}
+        editor={editor}
+        readOnly={readOnly}
+        onActions={(visit, index) => setSheet({ visit, day: day.day, index })}
+      />
+
+      {sheet && (
+        <StopSheet
+          editor={editor}
+          itinerary={itinerary}
+          visit={sheet.visit}
+          day={sheet.day}
+          index={sheet.index}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {editor.drawer && <SuggestionsSheet editor={editor} />}
+      {history && <HistorySheet editor={editor} itinerary={itinerary} readOnly={readOnly} onClose={() => setHistory(false)} />}
+    </div>
+  );
+}
+
+function DiffBar({ editor, itinerary }: { editor: Editor; itinerary: Itinerary }) {
+  if (!editor.diff) return null;
+  const changes = diffItineraries(editor.diff.before, itinerary);
+  if (changes.length === 0) return null;
+  return (
+    <div className="banner diff-bar" data-testid="diff-bar">
+      <span>{changeSummary(changes, editor.diff.before, itinerary)}</span>
+      <div className="row-actions">
+        <button type="button" className="button button-small" onClick={editor.keep}>
+          Keep
+        </button>
+        <button type="button" className="button button-small" onClick={() => void editor.revert()} disabled={editor.busy}>
+          Revert
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DayList({ day, editor, readOnly, onActions }: { day: Day; editor: Editor; readOnly: boolean; onActions: (visit: Visit, index: number) => void }) {
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const ids = day.visits.map((v) => v.poi_id);
+
+  function onDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const to = ids.indexOf(String(over.id));
+    const visit = day.visits.find((v) => v.poi_id === active.id);
+    if (visit && to >= 0) void moveWithinDay(editor, day.day, visit.poi_id, visit.name, to);
+  }
+
+  const last = day.visits[day.visits.length - 1];
+
+  return (
+    <section className="day-list" aria-label={`Day ${day.day}`} data-testid={`day-list-${day.day}`}>
+      <p className="day-summary small muted" data-testid="day-totals">
+        Day {day.day}: {day.visits.length} stops · {duration(day.totals.travel_minutes)} driving · {rupees(day.totals.cost)} entry
+        {last ? ` · ends ${last.departure}` : ""}
+      </p>
+      {day.visits.length === 0 && <p className="card muted">No stops on this day.</p>}
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+          <ol className="stops">
+            {day.visits.map((v, i) => (
+              <StopCard
+                key={v.poi_id}
+                visit={v}
+                index={i}
+                day={day.day}
+                count={day.visits.length}
+                editor={editor}
+                readOnly={readOnly}
+                onActions={() => onActions(v, i)}
+              />
+            ))}
+          </ol>
+        </SortableContext>
+      </DndContext>
+    </section>
+  );
+}
+
+interface CardProps {
+  visit: Visit;
+  index: number;
+  day: number;
+  count: number;
+  editor: Editor;
+  readOnly: boolean;
+  onActions: () => void;
+}
+
+function StopCard({ visit, index, day, count, editor, readOnly, onActions }: CardProps) {
+  const sortable = useSortable({ id: visit.poi_id, disabled: readOnly || visit.locked });
+  const t = sortable.transform;
+  const style = t ? { transform: `translate3d(${Math.round(t.x)}px, ${Math.round(t.y)}px, 0)`, transition: sortable.transition } : undefined;
+
+  return (
+    <li ref={sortable.setNodeRef} style={style} className={`stop${sortable.isDragging ? " dragging" : ""}`} data-testid={`stop-${visit.poi_id}`}>
+      {visit.travel_minutes > 0 && (
+        <p className="leg small muted">
+          {duration(visit.travel_minutes)} · {visit.travel_km.toFixed(1)} km to get here
+        </p>
+      )}
+      <div className="card stop-card">
+        <span className="stop-number" style={{ background: dayColour(day), color: dayTextColour(day) }} aria-hidden="true">
+          {index + 1}
+        </span>
+        <div className="stop-main">
+          <p className="stop-name" data-testid="stop-name">
+            {visit.name}
+          </p>
+          <p className="stop-meta small">
+            <span className="mono">
+              {visit.arrival}–{visit.departure}
+            </span>{" "}
+            · {categoryLabel(visit.category)} · {duration(visit.stay_minutes)}
+          </p>
+          <p className="stop-meta small muted">
+            {visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known"}
+            {visit.locked ? " · Locked" : ""}
+          </p>
+        </div>
+        {!readOnly && (
+          <div className="stop-tools">
+            <button type="button" className="button button-small" onClick={onActions} aria-label={`Change ${visit.name}`} data-testid="stop-actions">
+              Change
+            </button>
+            {!visit.locked && (
+              <button
+                type="button"
+                className="drag-handle"
+                aria-label={`Drag to reorder ${visit.name}`}
+                {...sortable.attributes}
+                {...sortable.listeners}
+                ref={sortable.setActivatorNodeRef}
+              >
+                ⋮⋮
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {!readOnly && !visit.locked && count > 1 && (
+        <div className="move-buttons">
+          <button type="button" className="link-button small" disabled={index === 0 || editor.busy} onClick={() => void moveWithinDay(editor, day, visit.poi_id, visit.name, index - 1)} data-testid="move-up">
+            Move up
+          </button>
+          <button type="button" className="link-button small" disabled={index === count - 1 || editor.busy} onClick={() => void moveWithinDay(editor, day, visit.poi_id, visit.name, index + 1)} data-testid="move-down">
+            Move down
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}

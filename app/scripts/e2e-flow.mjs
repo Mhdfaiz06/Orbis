@@ -112,6 +112,98 @@ await check("plan: success opens the Itinerary tab and saves to My trips", async
   assert.match(saved[0].title, /^Munnar · /);
 });
 
+// ---------- 5.2 Itinerary ----------
+
+const dayStops = (page, day) => page.getByTestId(`day-list-${day}`).getByTestId("stop-name").allTextContents();
+
+await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("itinerary").waitFor();
+  assert.equal(await page.locator('[data-testid^="day-tab-"]').count(), 3, "three days");
+  await page.getByTestId("trip-map").waitFor();
+  assert.equal((await dayStops(page, 1)).length, 4, "day 1 has 4 stops");
+  await page.getByTestId("day-tab-2").click();
+  assert.equal((await dayStops(page, 2)).length, 6, "day 2 has 6 stops");
+  await page.getByTestId("map-hide").click();
+  assert.equal(await page.getByTestId("trip-map").count(), 0, "map hidden");
+  await page.getByTestId("map-bigger").click();
+  await page.getByTestId("trip-map").waitFor();
+  await noOverflow(page);
+  await page.getByRole("button", { name: "Smaller map" }).click();
+  await page.getByTestId("day-tab-1").click();
+  await page.waitForTimeout(800); // tiles
+  await page.screenshot({ path: `${SHOTS}itinerary-390.png` });
+});
+
+await check("itinerary: replace a stop with a suggestion, then undo", async (page) => {
+  await planTrip(page);
+  const before = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("stop-sheet").waitFor();
+  await page.getByTestId("action-replace").click();
+  await page.getByTestId("suggestions-sheet").waitFor();
+  await page.getByTestId("add-suggestion").first().waitFor();
+  await page.screenshot({ path: `${SHOTS}replace-sheet-390.png` });
+  const name = (await page.getByTestId("suggestions-sheet").locator(".suggestion .stop-name").first().textContent()).trim();
+  await page.getByTestId("add-suggestion").first().click();
+  await page.getByTestId("suggestions-sheet").waitFor({ state: "detached" });
+  await page.getByTestId("snackbar").filter({ hasText: `Added ${name}` }).waitFor();
+  assert.ok((await dayStops(page, 1)).includes(name), "suggestion added");
+  assert.ok(!(await dayStops(page, 1)).includes(before[0]), "first stop replaced");
+  await page.getByTestId("undo").click();
+  await page.waitForFunction((n) => ![...document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]')].some((e) => e.textContent === n), name);
+});
+
+await check("itinerary: remove without replacing, move down, change duration", async (page) => {
+  await planTrip(page);
+  const before = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").nth(1).click();
+  await page.getByTestId("action-remove").click();
+  await page.getByTestId("leave-removed").click();
+  await page.getByTestId("suggestions-sheet").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 3);
+  assert.ok(!(await dayStops(page, 1)).includes(before[1]), "removed");
+  await page.getByTestId("snackbar").getByTestId("undo").waitFor();
+
+  const now = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("move-down").first().click();
+  await page.waitForFunction((first) => document.querySelector('[data-testid="day-list-1"] [data-testid="stop-name"]').textContent !== first, now[0]);
+  assert.equal((await dayStops(page, 1))[1], now[0], "first stop moved down");
+
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("action-duration").click();
+  await page.getByTestId("duration-select").selectOption("120");
+  await page.getByTestId("duration-save").click();
+  await page.getByTestId("day-list-1").locator(".stop-meta").first().filter({ hasText: "2 h" }).waitFor();
+});
+
+await check("itinerary: history preview and restore", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("action-remove").click();
+  await page.getByTestId("leave-removed").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 3);
+  await page.getByTestId("open-history").click();
+  await page.getByTestId("history-sheet").waitFor();
+  await page.getByTestId("version-1").locator(".version-button").click();
+  await page.getByTestId("version-preview").waitFor();
+  assert.match(await page.getByTestId("version-preview").textContent(), /Added/);
+  await page.screenshot({ path: `${SHOTS}history-sheet-390.png` });
+  await page.getByTestId("restore-version").click();
+  await page.getByTestId("history-sheet").waitFor({ state: "detached" });
+  await page.getByTestId("snackbar").filter({ hasText: "Restored version 1" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 4);
+});
+
+await check("itinerary: a change made elsewhere shows the reload dialog (409)", async (page) => {
+  await planTrip(page);
+  await page.evaluate(() => window.orbisDemo.remoteEdit());
+  await page.getByTestId("day-list-1").getByTestId("move-down").first().click();
+  await page.getByTestId("conflict-dialog").waitFor();
+  await page.getByTestId("conflict-dialog").getByRole("button", { name: "Reload" }).click();
+  await page.getByTestId("conflict-dialog").waitFor({ state: "detached" });
+});
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);

@@ -1,6 +1,7 @@
 import { useCapabilities } from "@shared/useCapabilities";
 import PlanScreen from "./screens/plan/PlanScreen";
-import { GroupScreen, ItineraryScreen, MoreScreen, TripScreen } from "./screens/Placeholders";
+import ItineraryScreen from "./screens/itinerary/ItineraryScreen";
+import { GroupScreen, MoreScreen, TripScreen } from "./screens/Placeholders";
 import { IS_MOCK, runtime } from "./services";
 import AppShell from "./shell/AppShell";
 import { useHashRoute, useMode, useOnline } from "./shell/hooks";

@@ -14,7 +14,37 @@ export const IS_MOCK = mockRequested();
 /** How long a mock plan "takes", so the progress screen is seen (the real planner can take up to a minute). */
 export const MOCK_PLAN_MS = 2500;
 
-let mockBackend: MockBackend | null = IS_MOCK ? new MockBackend(MOCK_PLAN.itinerary) : null;
+function isoAddDays(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function deviceToday(): string {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+}
+
+/** Mock mode: the example plan is dated November 2026, so it is moved to start on `start` (the date the person
+ * picked, or tomorrow before any plan). Otherwise it would already be over and read-only. */
+function exampleFrom(start: string): Itinerary {
+  const it = JSON.parse(JSON.stringify(MOCK_PLAN.itinerary)) as Itinerary;
+  it.days.forEach((day, i) => (day.date = isoAddDays(start, i)));
+  return it;
+}
+
+let mockBackend: MockBackend | null = IS_MOCK ? new MockBackend(exampleFrom(isoAddDays(deviceToday(), 1))) : null;
+
+declare global {
+  interface Window {
+    /** Mock mode only: demo and test hooks. */
+    orbisDemo?: { remoteEdit(): void };
+  }
+}
+
+if (IS_MOCK) {
+  // Another device edits the plan, so this page's next edit gets a 409 (the conflict dialog).
+  window.orbisDemo = { remoteEdit: () => mockBackend?.simulateRemoteEdit() };
+}
 
 export const runtime: RuntimeApi = IS_MOCK ? new MockRuntime(() => mockBackend as MockBackend) : httpRuntime;
 export const groups: GroupApi = IS_MOCK ? new MockGroupApi() : groupApi;
@@ -39,11 +69,11 @@ function abortableWait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** POST /api/plan, or the Munnar example in mock mode (the form values are not used there). */
+/** POST /api/plan, or the Munnar example in mock mode (only the start date is used there). */
 export async function plan(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
   if (!IS_MOCK) return planTrip(request, signal);
   await abortableWait(MOCK_PLAN_MS, signal);
-  mockBackend = new MockBackend(MOCK_PLAN.itinerary);
+  mockBackend = new MockBackend(exampleFrom(request.preferences.start_date));
   return { ...MOCK_PLAN, itinerary: mockBackend.current() };
 }
 
