@@ -1,0 +1,118 @@
+// Phase 5 flow checks at 390 x 844 against ?mock=1 (npm run test:e2e:flow). Starts its own Vite dev server, needs no
+// backend. Each check uses a fresh browser context (empty localStorage) unless it says otherwise; any console error
+// fails the check. Screenshots go to app/screenshots/ (git-ignored).
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SHOTS = fileURLToPath(new URL("../screenshots/", import.meta.url));
+const PORT = 5185;
+export const BASE = `http://localhost:${PORT}/?mock=1`;
+const PHONE = { width: 390, height: 844 };
+const ONLY = process.argv[2] ?? "";
+
+mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ root: ROOT, server: { port: PORT, strictPort: true }, logLevel: "error" });
+await server.listen();
+const browser = await chromium.launch();
+let passed = 0;
+let failed = 0;
+
+async function check(name, fn, { viewport = PHONE } = {}) {
+  if (ONLY && !name.includes(ONLY)) return;
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await fn(page, context);
+    assert.deepEqual(errors, [], "no console errors");
+    passed += 1;
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    failed += 1;
+    console.log(`FAIL  ${name}\n    ${String(e.message).split("\n").join("\n    ")}`);
+    await page.screenshot({ path: `${SHOTS}fail-${name.replace(/\W+/g, "-")}.png` }).catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+
+async function tab(page, id) {
+  await page.getByTestId(`tab-${id}`).click();
+  await page.locator(`.tab[aria-current="page"][data-testid="tab-${id}"]`).waitFor();
+}
+
+async function noOverflow(page) {
+  const { s, c } = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, c: document.documentElement.clientWidth }));
+  assert.ok(s <= c, `no horizontal scroll (${s} > ${c})`);
+}
+
+/** Plan the example trip through the form; returns when the Itinerary tab shows it. */
+async function planTrip(page) {
+  await page.goto(BASE);
+  await page.getByTestId("plan-submit").click();
+  await page.getByTestId("planning").waitFor();
+  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+}
+
+// ---------- 5.1 Plan ----------
+
+await check("plan: plain-language box fills the form, shows missing and assumptions", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("nl-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives");
+  await page.getByTestId("nl-fill").click();
+  await page.getByTestId("nl-result").waitFor();
+  assert.equal(await page.getByTestId("nl-source").textContent(), "Rules");
+  assert.match(await page.getByTestId("nl-missing").textContent(), /how many people/);
+  assert.match(await page.getByTestId("nl-assumptions").textContent(), /Budget taken as rupees/);
+  assert.equal(await page.getByTestId("field-days").inputValue(), "3");
+  assert.equal(await page.getByTestId("field-budget").inputValue(), "20000");
+  assert.match(await page.getByTestId("field-start-date").inputValue(), /-12-19$/);
+  assert.ok(await page.locator(".field.needs-attention").filter({ has: page.getByTestId("field-group-size") }).count(), "People highlighted");
+  assert.equal(await page.getByTestId("field-interests").locator('[aria-pressed="true"]').count(), 2, "tea and waterfalls");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}plan-nl-filled-390.png`, fullPage: true });
+});
+
+await check("plan: empty sentence is a plain error; invalid form is not sent", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("nl-text").fill("   x");
+  await page.getByTestId("nl-text").fill("");
+  assert.ok(await page.getByTestId("nl-fill").isDisabled(), "Fill disabled when empty");
+  await page.getByTestId("field-budget").fill("0");
+  await page.getByTestId("plan-submit").click();
+  await page.getByText("Enter a budget above zero.").waitFor();
+  assert.equal(await page.getByTestId("planning").count(), 0, "not planning");
+});
+
+await check("plan: progress screen with stages, Cancel keeps the form", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("field-budget").fill("12345");
+  await page.getByTestId("plan-submit").click();
+  await page.getByTestId("planning").waitFor();
+  assert.equal(await page.getByTestId("planning-stage").textContent(), "Finding places");
+  await page.screenshot({ path: `${SHOTS}planning-390.png` });
+  await page.getByTestId("planning-cancel").click();
+  await page.getByTestId("planning").waitFor({ state: "detached" });
+  assert.match(await page.getByTestId("plan-error").textContent(), /cancelled/);
+  assert.equal(await page.getByTestId("field-budget").inputValue(), "12345", "values kept");
+});
+
+await check("plan: success opens the Itinerary tab and saves to My trips", async (page) => {
+  await planTrip(page);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
+  assert.equal(saved.length, 1, "one trip saved");
+  assert.equal(saved[0].kind, "solo");
+  assert.match(saved[0].title, /^Munnar · /);
+});
+
+await browser.close();
+await server.close();
+console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);
+if (failed > 0) process.exitCode = 1;

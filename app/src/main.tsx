@@ -9,6 +9,8 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./theme.css";
 import "./app.css";
+import "./ui/ui.css";
+import "./screens/screens.css";
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>

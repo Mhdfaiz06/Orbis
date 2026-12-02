@@ -9,15 +9,20 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tokens": "node ../scripts/gen-tokens.mjs",
-    "test:e2e:shell": "node scripts/e2e-shell.mjs"
+    "test:e2e:shell": "node scripts/e2e-shell.mjs",
+    "test:e2e:flow": "node scripts/e2e-flow.mjs"
   },
   "dependencies": {
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/sortable": "10.0.0",
     "@fontsource/ibm-plex-mono": "5.2.7",
     "@fontsource/ibm-plex-sans": "5.2.8",
+    "leaflet": "1.9.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@types/leaflet": "1.9.20",
     "@types/react": "18.3.23",
     "@types/react-dom": "18.3.7",
     "@vitejs/plugin-react": "4.7.0",

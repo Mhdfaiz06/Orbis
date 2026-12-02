@@ -4,23 +4,24 @@ import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
 import EmptyState from "../shell/EmptyState";
 import { hrefFor } from "../shell/routes";
+import { useTrip } from "../state/TripContext";
 
 const PLAN_ACTION = { label: "Plan a trip", href: hrefFor("plan") };
 
-export function PlanScreen() {
-  return (
-    <>
-      <h1 className="screen-title">Plan a trip</h1>
-      <EmptyState title="The planning form is on its way." body="Pick a place, dates and what you enjoy; Orbis builds the days for you." />
-    </>
-  );
-}
-
 export function ItineraryScreen() {
+  const trip = useTrip();
+  const itinerary = trip.editor.itinerary;
   return (
     <>
       <h1 className="screen-title">Itinerary</h1>
-      <EmptyState title="No trip yet." body="Plan one to get started." action={PLAN_ACTION} />
+      {trip.status === "ready" && itinerary ? (
+        <section className="card" data-testid="itinerary-summary">
+          <p className="empty-title">{trip.entry?.title ?? itinerary.region}</p>
+          <p className="muted">{itinerary.days.reduce((n, d) => n + d.visits.length, 0)} stops over {itinerary.days.length} days.</p>
+        </section>
+      ) : (
+        <EmptyState title="No trip yet." body="Plan one to get started." action={PLAN_ACTION} />
+      )}
     </>
   );
 }
