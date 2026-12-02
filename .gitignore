@@ -10,10 +10,12 @@ repomix-output.xml
 .route_cache/
 data/*_pois.json
 
-# Markdown docs stay local; only README.md and docs/CODE_NOTES.md are tracked
+# Markdown docs stay local; only README.md, docs/CODE_NOTES.md and the v2 docs are tracked
 *.md
 !README.md
 !docs/CODE_NOTES.md
+!docs/API_V2.md
+!docs/FAIZ_V2_BUILD.md
 
 # From the agentic_ai prototype (origin/lakshmi-new): virtualenvs anywhere, env files, coverage, logs, OS files
 **/venv/
