@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditBackend } from "../api";
 import { changeLine, changeSummary, diffItineraries } from "../diff";
 import type { DiffState, Editor, Toast } from "../edit/useEditor";
-import { categoryLabel } from "../format";
+import { categoryLabel } from "@shared/format";
 import type { Itinerary, PoiSummary, VersionInfo } from "@shared/types";
 
 export function DiffBar({ diff, itinerary, editor }: { diff: DiffState; itinerary: Itinerary; editor: Editor }) {

@@ -8,7 +8,7 @@ import { PlanForm } from "./components/PlanForm";
 import { SuggestionDrawer } from "./components/SuggestionDrawer";
 import { Timeline } from "./components/Timeline";
 import { useEditor, type Editor } from "./edit/useEditor";
-import { dayVisitMinutes, duration, routingLabel, rupees } from "./format";
+import { dayVisitMinutes, duration, routingLabel, rupees } from "@shared/format";
 import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
 import { groupApi, savedMembership } from "./groups/api";
 import { FitsContext, GroupStart, MembersPanel, fitsByName, type Membership, type TripView } from "./groups/GroupPanel";

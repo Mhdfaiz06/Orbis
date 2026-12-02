@@ -6,7 +6,7 @@
 import example from "../../docs/examples/plan_response_munnar_3day.json";
 import { ConflictError, PlannerError, type EditBackend } from "./api";
 import { diffItineraries } from "./diff";
-import { fromMinutes, toMinutes } from "./format";
+import { fromMinutes, toMinutes } from "@shared/format";
 import { CANDIDATES, PLAN_META, type MockPoi } from "./mockData";
 import { HEAVY_MM, isFogHour, isRainHour, mockDays, overlapping, windows, windowText, type MockWeather } from "./mockWeather";
 import type {

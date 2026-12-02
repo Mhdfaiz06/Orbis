@@ -14,9 +14,9 @@ import {
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useEffect, useRef, useState } from "react";
 
-import { dayColour, dayTextColour } from "../colours";
+import { dayColour, dayTextColour } from "@shared/colours";
 import type { Editor } from "../edit/useEditor";
-import { dayVisitMinutes, duration, isEstimated, km, longDate, rupees, toMinutes } from "../format";
+import { dayVisitMinutes, duration, isEstimated, km, longDate, rupees, toMinutes } from "@shared/format";
 import type { Break, Day, Itinerary, Recommendation, Visit } from "@shared/types";
 import { StopCard } from "./StopCard";
 

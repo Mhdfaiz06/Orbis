@@ -1,4 +1,4 @@
-import type { Day, RouteSource } from "@shared/types";
+import type { Day, RouteSource } from "./types";
 
 export function toMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(":").map(Number);

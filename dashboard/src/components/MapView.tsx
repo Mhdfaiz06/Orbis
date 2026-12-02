@@ -2,9 +2,9 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 
-import { dayColour, dayTextColour } from "../colours";
+import { dayColour, dayTextColour } from "@shared/colours";
 import { changedDays } from "../diff";
-import { categoryLabel, duration, isEstimated } from "../format";
+import { categoryLabel, duration, isEstimated } from "@shared/format";
 import type { Day, Itinerary, PoiSummary } from "@shared/types";
 
 export interface Ghost {
