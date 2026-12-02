@@ -378,6 +378,19 @@ await check("more: install, permissions, push not set up, insights placeholder, 
   await page.screenshot({ path: `${SHOTS}more-390.png`, fullPage: true });
 });
 
+// ---------- wide screens ----------
+
+await check("wide: every screen fits at 1280 px", async (page) => {
+  await planTrip(page);
+  for (const id of ["itinerary", "trip", "group", "more", "plan"]) {
+    await tab(page, id);
+    await noOverflow(page);
+  }
+  await tab(page, "itinerary");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${SHOTS}itinerary-1280.png` });
+}, { viewport: { width: 1280, height: 800 } });
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);
