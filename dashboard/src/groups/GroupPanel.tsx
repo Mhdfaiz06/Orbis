@@ -1,7 +1,7 @@
 // "Plan with friends" (F4): create or join a trip, set your preferences, plan for the whole group.
 import { createContext, useContext, useEffect, useId, useState } from "react";
 
-import { PlannerError } from "../api";
+import { PlannerError } from "@shared/api";
 import { INTERESTS } from "../components/PlanForm";
 import type { PoiSummary } from "@shared/types";
 import {

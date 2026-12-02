@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { httpBackend, listPois, planTrip, PlannerError, type EditBackend } from "./api";
+import { httpBackend, listPois, planTrip, PlannerError, type EditBackend } from "@shared/api";
 import { ConditionsStrip, ProposalBanner } from "./components/Conditions";
 import { AddPlace, DiffBar, HistoryDrawer, ToastView } from "./components/EditPanels";
 import { MapView, type Ghost } from "./components/MapView";

@@ -1,7 +1,7 @@
 // Smaller edit-mode panels: the diff bar, the history drawer, the add-place search and the toast.
 import { useEffect, useRef, useState } from "react";
 
-import type { EditBackend } from "../api";
+import type { EditBackend } from "@shared/api";
 import { changeLine, changeSummary, diffItineraries } from "../diff";
 import type { DiffState, Editor, Toast } from "../edit/useEditor";
 import { categoryLabel } from "@shared/format";

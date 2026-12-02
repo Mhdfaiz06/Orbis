@@ -4,7 +4,7 @@
 // so every edit flow works offline. Times after an edit are re-computed here with
 // simple estimates; they are not the scheduler's.
 import example from "../../docs/examples/plan_response_munnar_3day.json";
-import { ConflictError, PlannerError, type EditBackend } from "./api";
+import { ConflictError, PlannerError, type EditBackend } from "@shared/api";
 import { diffItineraries } from "./diff";
 import { fromMinutes, toMinutes } from "@shared/format";
 import { CANDIDATES, PLAN_META, type MockPoi } from "./mockData";

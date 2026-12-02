@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL } from "../api";
+import { API_URL } from "@shared/api";
 import example from "./exampleTraces.json";
 import type { ProvidersResponse, Span } from "./model";
 

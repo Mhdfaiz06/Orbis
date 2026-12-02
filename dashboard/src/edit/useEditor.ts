@@ -3,7 +3,7 @@
 // (the HTTP API or the offline mock).
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ConflictError, PlannerError, type EditBackend } from "../api";
+import { ConflictError, PlannerError, type EditBackend } from "@shared/api";
 import { changedDays } from "../diff";
 import type { EditOp, EditResponse, Itinerary, RemoveReason, Suggestion, Violation, Visit } from "@shared/types";
 
