@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node ../scripts/gen-tokens.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "tokens": "node ../scripts/gen-tokens.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "5.2.7",
