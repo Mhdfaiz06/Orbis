@@ -166,6 +166,19 @@ python -m fetch_engine.pipeline --region munnar --osm-json export.json --out dat
 
 ---
 
+## Group Preference Merge (`recommender/group_merge.py`, Phase II M1)
+
+When planning a trip for multiple people, `merge_preferences(base, members)` combines each member's `MemberPreferences` with the shared `base` trip settings into a `MergedPreferences` result (`preferences`, `conflicts`, `weights`, and `neutral_members`):
+
+1. **Interests and preferred categories (frequency + tie-breaking):** Blank entries are ignored and duplicates inside a single person's list are counted only once. Items are then ranked by how many group members picked them (most popular first). If two items tie on frequency, the one that was seen first stays first.
+2. **Must-visit places and single-member conflicts:** All `must_visit` requests from members are combined into a single deduplicated list in first-seen order. In a multi-member group, if only one member requests a place, the place is still kept in the merged list and a conflict message is added to `conflicts` noting who requested it.
+3. **Group budget and budget conflicts:** If `base` includes an explicit `"budget"` (any non-`None` number, including `0`), that base budget takes priority. Otherwise, the lowest positive (`> 0`) member budget is multiplied by the group size (or `0.0` if no member gave a positive budget). Whenever members specify different positive budgets, a budget difference is reported in `conflicts`.
+4. **Accessibility:** `accessibility_required` becomes `True` if either `base` or at least one group member requires accessibility; otherwise it is `False`.
+5. **Neutral members:** A member who has neither `interests` nor `preferred_categories` (after trimming blanks) is identified as neutral (`is_neutral_member(...)` returns `True`, and their `member_id` is recorded in `neutral_members`). They still count in `group_size` without creating preference conflicts.
+6. **Preference weights:** Each interest and preferred category gets a weight equal to the fraction of group members who prefer it (`count / group_size`, rounded to 4 decimal places), stored in `weights["interests"]` and `weights["preferred_categories"]`. For example, if 2 out of 2 members share an interest, its weight is `1.0`.
+
+---
+
 ## Changes log
 
 ### 2026-10-21 (later) — road routing, start point, demo settings
