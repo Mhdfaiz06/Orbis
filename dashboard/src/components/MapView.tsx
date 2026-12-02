@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { dayColour, dayTextColour } from "../colours";
 import { changedDays } from "../diff";
 import { categoryLabel, duration, isEstimated } from "../format";
-import type { Day, Itinerary, PoiSummary } from "../types";
+import type { Day, Itinerary, PoiSummary } from "@shared/types";
 
 export interface Ghost {
   lat: number;

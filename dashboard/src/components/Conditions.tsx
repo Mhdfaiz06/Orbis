@@ -10,7 +10,7 @@ import type {
   HourWeather,
   Itinerary,
   Proposal,
-} from "../types";
+} from "@shared/types";
 
 // Same thresholds as the backend rule of thumb (F2).
 const RAIN_POP = 60;

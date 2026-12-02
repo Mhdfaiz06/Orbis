@@ -2,7 +2,7 @@
 // conditions route (V1_API_AND_DATA.md 2.5). "rain" adds the demo storm on the last day,
 // 14:00-16:00, so the monitor has something to propose. Nothing here is a forecast.
 import { toMinutes } from "./format";
-import type { DayConditions, HourWeather } from "./types";
+import type { DayConditions, HourWeather } from "@shared/types";
 
 export type MockWeather = "usual" | "rain";
 

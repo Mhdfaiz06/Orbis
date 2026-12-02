@@ -4,7 +4,7 @@ import { Est, FlagBadges } from "../edit/Badges";
 import { estimateLabel } from "../edit/labels";
 import type { DrawerState, Editor } from "../edit/useEditor";
 import { categoryLabel, rupees } from "../format";
-import type { Suggestion } from "../types";
+import type { Suggestion } from "@shared/types";
 
 interface Props {
   drawer: DrawerState;

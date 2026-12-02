@@ -13,7 +13,7 @@ import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
 import { groupApi, savedMembership } from "./groups/api";
 import { FitsContext, GroupStart, MembersPanel, fitsByName, type Membership, type TripView } from "./groups/GroupPanel";
 import { PipelineView } from "./pipeline/PipelineView";
-import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "./types";
+import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "@shared/types";
 
 /** Pending proposals can also come from the scheduled monitor (n8n), so they are polled. */
 const PROPOSAL_POLL_MS = 10_000;

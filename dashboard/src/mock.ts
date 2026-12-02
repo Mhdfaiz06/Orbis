@@ -30,7 +30,7 @@ import type {
   VersionSource,
   Violation,
   Visit,
-} from "./types";
+} from "@shared/types";
 
 export const MOCK_PLAN = example as unknown as PlanResponse;
 

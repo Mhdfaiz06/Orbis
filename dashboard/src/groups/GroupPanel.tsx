@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useState } from "react";
 
 import { PlannerError } from "../api";
 import { INTERESTS } from "../components/PlanForm";
-import type { PoiSummary } from "../types";
+import type { PoiSummary } from "@shared/types";
 import {
   groupApi,
   inviteLink,

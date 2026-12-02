@@ -1,6 +1,6 @@
 // Compare two versions of an itinerary: what the change list and the map diff show.
 import { duration, rupees } from "./format";
-import type { Change, Itinerary, Visit } from "./types";
+import type { Change, Itinerary, Visit } from "@shared/types";
 
 interface Placed {
   visit: Visit;

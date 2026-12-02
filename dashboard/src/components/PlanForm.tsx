@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import type { PlanRequest, PoiSummary } from "../types";
+import type { PlanRequest, PoiSummary } from "@shared/types";
 
 // Interest toggle -> recommender interest word and (optional) preferred category.
 export const INTERESTS: { key: string; label: string; category?: string }[] = [

@@ -6,7 +6,7 @@ import { REMOVE_REASONS, scoreLabel } from "../edit/labels";
 import type { Editor, Outcome } from "../edit/useEditor";
 import { categoryLabel, duration, rupees } from "../format";
 import { useFits } from "../groups/GroupPanel";
-import type { ConditionFlag, Itinerary, Recommendation, Violation, Visit } from "../types";
+import type { ConditionFlag, Itinerary, Recommendation, Violation, Visit } from "@shared/types";
 
 interface Props {
   visit: Visit;
