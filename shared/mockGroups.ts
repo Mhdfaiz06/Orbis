@@ -128,6 +128,20 @@ export class MockGroupApi implements GroupApi {
     };
   }
 
+  /** Demo: a trip already organised by "Anna", so joining with a code works in a fresh page (each page has its own
+   * in-memory mock). Returns the code; the same on every load. */
+  seedDemoTrip(startDate: string): string {
+    const code = this.nextCode();
+    const trip: StoredTrip = {
+      view: { trip_code: code, name: "Munnar with Anna", region: "munnar", start_date: startDate, days: 3, head_itinerary_id: null },
+      members: [],
+      version: null,
+    };
+    this.trips.set(code, trip);
+    this.addMember(trip, "Anna", { interests: ["tea", "viewpoint"], starred: ["tea"], pace: "relaxed", budget_per_person: 5000, must_visit: [], avoid: [] }, "owner");
+    return code;
+  }
+
   create: GroupApi["create"] = async (body) => {
     await sleep(this.latencyMs);
     const code = this.nextCode();

@@ -47,7 +47,10 @@ if (IS_MOCK) {
 }
 
 export const runtime: RuntimeApi = IS_MOCK ? new MockRuntime(() => mockBackend as MockBackend) : httpRuntime;
-export const groups: GroupApi = IS_MOCK ? new MockGroupApi() : groupApi;
+const mockGroups = IS_MOCK ? new MockGroupApi() : null;
+/** Mock mode: code of a demo group trip ("Anna" organises it) that any page can join. */
+export const DEMO_GROUP_CODE: string | null = mockGroups ? mockGroups.seedDemoTrip(isoAddDays(deviceToday(), 7)) : null;
+export const groups: GroupApi = mockGroups ?? groupApi;
 
 /** The backend for the current plan (a new MockBackend per mock plan). */
 export function currentBackend(): EditBackend {

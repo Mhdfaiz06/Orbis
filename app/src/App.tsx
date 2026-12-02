@@ -1,7 +1,10 @@
+import { useEffect, useRef } from "react";
 import { useCapabilities } from "@shared/useCapabilities";
 import PlanScreen from "./screens/plan/PlanScreen";
 import ItineraryScreen from "./screens/itinerary/ItineraryScreen";
-import { GroupScreen, MoreScreen } from "./screens/Placeholders";
+import GroupScreen from "./screens/group/GroupScreen";
+import { tripCodeFromUrl } from "./screens/group/groupLogic";
+import { MoreScreen } from "./screens/Placeholders";
 import TripScreen from "./screens/trip/TripScreen";
 import { IS_MOCK, runtime } from "./services";
 import AppShell from "./shell/AppShell";
@@ -27,13 +30,22 @@ function Screens() {
   const online = useOnline();
   const mode = useMode(runtime, features.mode);
   const { editor } = useTrip();
+  const invited = useRef(tripCodeFromUrl(window.location.search));
+
+  // Opening the app with ?trip=CODE goes to the Group tab once the server says it has groups.
+  useEffect(() => {
+    if (invited.current && features.groups) {
+      invited.current = null;
+      navigate("group");
+    }
+  }, [features.groups, navigate]);
 
   return (
     <AppShell tabs={tabs} active={tab} modeLabel={modeLabel(mode, features.mode, IS_MOCK)} online={online}>
       {tab === "plan" && <PlanScreen features={features} onPlanned={() => navigate("itinerary")} />}
       {tab === "itinerary" && <ItineraryScreen />}
       {tab === "trip" && <TripScreen features={features} />}
-      {tab === "group" && <GroupScreen />}
+      {tab === "group" && <GroupScreen onPlanned={() => navigate("itinerary")} />}
       {tab === "more" && <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} />}
       <Snackbar editor={editor} />
       <ConflictDialog editor={editor} />

@@ -267,6 +267,54 @@ await check("trip: running late, notifications and check-up", async (page) => {
   await page.screenshot({ path: `${SHOTS}simulator-390.png`, fullPage: true });
 });
 
+// ---------- 5.4 Group ----------
+
+await check("group: create a trip, share link, plan together opens the itinerary", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-name").fill("Ravi");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-view").waitFor();
+  const code = (await page.getByTestId("trip-code").textContent()).trim();
+  assert.match(code, /^[A-Z2-9]{6}$/, "six-character code");
+  assert.ok((await page.getByTestId("invite-link").inputValue()).endsWith(`?mock=1&trip=${code}`), "invite link keeps mock and has the code");
+  assert.equal(await page.getByTestId("member").count(), 1);
+  await page.getByTestId("plan-together").click();
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout: 10000 });
+  await page.getByTestId("itinerary").waitFor();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
+  assert.equal(saved[0].kind, "group");
+  assert.equal(saved[0].trip_code, code);
+});
+
+await check("group: ?trip=CODE opens the join form; joining shows the members", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-mode-join").click();
+  const code = (await page.getByTestId("demo-code").locator(".mono").textContent()).trim();
+  await page.goto(`${BASE}&trip=${code}`);
+  await page.locator('.tab[aria-current="page"][data-testid="tab-group"]').waitFor();
+  assert.equal(await page.getByTestId("group-code").inputValue(), code, "code filled from the link");
+  await page.getByTestId("group-name").fill("Meera");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-view").waitFor();
+  await page.getByTestId("member").nth(1).waitFor();
+  assert.deepEqual((await page.getByTestId("member").locator("strong").allTextContents()), ["Anna", "Meera"]);
+  assert.equal(await page.getByTestId("plan-together").count(), 0, "only the organiser plans");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}group-390.png`, fullPage: true });
+});
+
+await check("group: a wrong code is a plain message", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-mode-join").click();
+  await page.getByTestId("group-name").fill("Sam");
+  await page.getByTestId("group-code").fill("zzzz zz");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-error").filter({ hasText: "No trip has the code ZZZZZZ" }).waitFor();
+});
+
 await browser.close();
 await server.close();
 console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);

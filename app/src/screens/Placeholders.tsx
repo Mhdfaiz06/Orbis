@@ -2,16 +2,6 @@
 import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
-import EmptyState from "../shell/EmptyState";
-
-export function GroupScreen() {
-  return (
-    <>
-      <h1 className="screen-title">Group</h1>
-      <EmptyState title="No group trip yet." body="Create a group trip, or join one with the code a friend sent you." />
-    </>
-  );
-}
 
 const SOURCE_TEXT: Record<ResolvedCapabilities["source"], string> = {
   mock: "Demo data (?mock=1): every feature is on.",
