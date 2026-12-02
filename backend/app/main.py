@@ -8,6 +8,7 @@ from agentic_ai.app.routes import router as agent_router
 
 from .api.providers import router as providers_router
 from .api.routes import router
+from .capabilities import router as capabilities_router
 from .groups.routes import router as groups_router
 from .groups.service import GroupService
 from .groups.store import make_trip_store
@@ -46,6 +47,7 @@ def create_app() -> FastAPI:
     app.include_router(providers_router)
     app.include_router(agent_router)
     app.include_router(groups_router)
+    app.include_router(capabilities_router)
 
     @app.get("/")
     def root():
