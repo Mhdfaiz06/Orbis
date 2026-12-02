@@ -1,4 +1,4 @@
-import type { ConditionFlag, FlagSource, RemoveReason } from "@shared/types";
+import type { ConditionFlag, FlagSource, RemoveReason } from "../types";
 
 export const REMOVE_REASONS: { key: RemoveReason; label: string }[] = [
   { key: "not_interested", label: "Not interested" },

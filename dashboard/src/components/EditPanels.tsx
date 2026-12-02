@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { EditBackend } from "@shared/api";
-import { changeLine, changeSummary, diffItineraries } from "../diff";
-import type { DiffState, Editor, Toast } from "../edit/useEditor";
+import { changeLine, changeSummary, diffItineraries } from "@shared/editor/diff";
+import type { DiffState, Editor, Toast } from "@shared/editor/useEditor";
 import { categoryLabel } from "@shared/format";
 import type { Itinerary, PoiSummary, VersionInfo } from "@shared/types";
 

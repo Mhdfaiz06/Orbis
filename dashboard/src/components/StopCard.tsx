@@ -2,8 +2,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Est, FlagBadges, GripIcon, LockIcon } from "../edit/Badges";
-import { REMOVE_REASONS, scoreLabel } from "../edit/labels";
-import type { Editor, Outcome } from "../edit/useEditor";
+import { REMOVE_REASONS, scoreLabel } from "@shared/editor/labels";
+import type { Editor, Outcome } from "@shared/editor/useEditor";
 import { categoryLabel, duration, rupees } from "@shared/format";
 import { useFits } from "../groups/GroupPanel";
 import type { ConditionFlag, Itinerary, Recommendation, Violation, Visit } from "@shared/types";

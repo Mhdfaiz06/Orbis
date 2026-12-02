@@ -1,7 +1,7 @@
 // P6: the conditions strip (hourly weather per day) and the monitor's proposal banner
 // (V1_FEATURES.md F2 and F3; V1_API_AND_DATA.md 2.5 and 3).
 import { useState } from "react";
-import { changeLine, changeSummary } from "../diff";
+import { changeLine, changeSummary } from "@shared/editor/diff";
 import { Est } from "../edit/Badges";
 import type {
   ConditionsReport,

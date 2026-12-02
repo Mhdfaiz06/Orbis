@@ -7,7 +7,7 @@ import { MapView, type Ghost } from "./components/MapView";
 import { PlanForm } from "./components/PlanForm";
 import { SuggestionDrawer } from "./components/SuggestionDrawer";
 import { Timeline } from "./components/Timeline";
-import { useEditor, type Editor } from "./edit/useEditor";
+import { useEditor, type Editor } from "@shared/editor/useEditor";
 import { dayVisitMinutes, duration, routingLabel, rupees } from "@shared/format";
 import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "./mock";
 import { groupApi, savedMembership } from "./groups/api";

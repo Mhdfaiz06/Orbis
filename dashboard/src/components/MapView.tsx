@@ -3,7 +3,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 
 import { dayColour, dayTextColour } from "@shared/colours";
-import { changedDays } from "../diff";
+import { changedDays } from "@shared/editor/diff";
 import { categoryLabel, duration, isEstimated } from "@shared/format";
 import type { Day, Itinerary, PoiSummary } from "@shared/types";
 

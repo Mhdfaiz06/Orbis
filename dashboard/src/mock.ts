@@ -5,7 +5,7 @@
 // simple estimates; they are not the scheduler's.
 import example from "../../docs/examples/plan_response_munnar_3day.json";
 import { ConflictError, PlannerError, type EditBackend } from "@shared/api";
-import { diffItineraries } from "./diff";
+import { diffItineraries } from "@shared/editor/diff";
 import { fromMinutes, toMinutes } from "@shared/format";
 import { CANDIDATES, PLAN_META, type MockPoi } from "./mockData";
 import { HEAVY_MM, isFogHour, isRainHour, mockDays, overlapping, windows, windowText, type MockWeather } from "./mockWeather";
