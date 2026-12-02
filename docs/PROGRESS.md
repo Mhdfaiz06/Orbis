@@ -91,3 +91,59 @@ Decisions (Phase 3):
   reason is logged with console.warn (not swallowed).
 - AppNotification.poi_id is typed string | null (the contract example has a string; reminders without a place need
   null).
+
+## Phase 4: app/ scaffold, design tokens, shell (done, pushed)
+
+- 4.1 8e09ba4 Scaffold traveller app with Vite and React (app/: React 18.3.1, Vite 5.4.21, TS 5.6.3 strict, same
+  versions as the dashboard; dev on 5174 strict; app/.env.production has only VITE_API_URL=; app/.gitignore)
+- 4.2 3f5c87a Add design tokens and generated theme (design/design-tokens.json; scripts/gen-tokens.mjs writes
+  app/src/theme.css and shared/tokens.ts; the app build runs it with --check and fails if they are stale)
+- 4.3 29f3635 Add app shell with tabs, mode chip and offline banner (bottom tab bar under 768 px, left rail from
+  768 px; Plan, Itinerary, Trip, Group, More; hash routes; Group hidden without the groups capability; empty states;
+  inline SVG icons; app/scripts/e2e-shell.mjs)
+- 4.4 44e6bf1 Add web app manifest and generated icons (scripts/gen-pwa-assets.mjs: 192, 512, maskable 512,
+  apple-touch 180, SVG tab icon, manifest.webmanifest with token colours)
+- 4.5 17420a0 Add app shell screenshots at 390 and 1280 px (docs/screens/app-shell-390.png: Itinerary empty state
+  on a phone; docs/screens/app-shell-1280.png: More screen with the left rail)
+- checks:
+  - app: npm run typecheck clean; npm run build ok (token check, tsc, vite); npm run test:e2e:shell 8/8:
+    five tabs switch at 390 and 1280 px with 44 px tap targets and no horizontal scroll, bottom bar vs left rail,
+    mode chip "Simulation · demo", empty-state action, deep link #/trip and the back button, offline banner
+    (Playwright setOffline), capabilities all false (Group hidden, no chip, hidden route shows Plan), capabilities
+    404 (v1 fallback), groups+mode on (Group shown, chip "Live"), manifest and every icon served; no console errors.
+  - npm run dev serves http://localhost:5174/?mock=1 (200), stopped by pid.
+  - demo backend (memory, mock, canned, ALNS_ITERATIONS=20, stopped by pid): / and /some/deep/link give the app
+    index, /manifest.webmanifest and /icons/icon-192.png 200, /console/ the dashboard, /api/nope 404 JSON.
+  - dashboard: tsc clean, build ok, test:unit 32/32, test:e2e 24/24.
+
+Not verified: the production app in a browser against the real backend (only HTTP checks above); installability
+(needs the service worker, Phase 6); a real phone; Safari/iOS; the safe-area insets on a notched screen (only
+declared in CSS).
+
+Decisions (Phase 4):
+- playwright 1.55.0 added as an app devDependency (same version as the dashboard, browsers already installed) to
+  run the shell checks; no second test runner.
+- The mode chip is hidden until GET /api/mode answers, so it never shows a wrong word first. In mock mode it reads
+  "Simulation · demo" (mode is a capability in mock); "Demo" alone only when mode is off and ?mock=1.
+- Hash routing (#/plan ...), no react-router: no server config needed and the back button works. A hidden or
+  unknown route shows Plan but the hash is kept, so #/group works once capabilities have loaded.
+- Tab gating: only Group needs a capability (groups). Trip and More are always shown; their feature-specific parts
+  are gated inside the screens in Phase 5.
+- Plan tab shows a placeholder card until Phase 5.1. More shows server facts (address, where capabilities came
+  from, the 12 flags); in mock mode the address reads "None: demo data on this device".
+- Colours stay light only (the dashboard has no dark mode either). on-primary (#FFFFFF) was added to the tokens for
+  text on primary buttons.
+- The manifest is generated from the tokens together with the icons (scripts/gen-pwa-assets.mjs) so its colours
+  cannot drift; orientation is portrait.
+
+## Final status after Phases 2-4
+
+All four phases done and pushed to origin/faiz-v2. Blocked: nothing.
+
+Test counts at the end: pytest 556 (Phase 1; no backend file changed since, so not rerun), dashboard test:unit 32,
+dashboard test:e2e 24, dashboard test:e2e:backend 12 (Phase 2), app test:e2e:shell 8.
+
+Next, Phase 5 (screens, mobile first): 5.1 Plan form with the plain-language box and the planning progress screen;
+5.2 Itinerary with map, day tabs, mobile editing via shared/editor, replacements, undo, history; 5.3 Trip with
+next stop, Navigate, live position, conditions, proposals, check-up, notifications and the simulator drawer;
+5.4 Group via shared/groups.ts; 5.5 More (install, permissions, mode, insights); 5.6 My trips in localStorage.
