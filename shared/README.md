@@ -11,6 +11,11 @@ It has no build step and no `package.json` of its own. Each Vite project compile
 | `groups.ts` | group trips client (`/api/trips/...`, Bearer token) and membership storage |
 | `editor/` | `useEditor` hook, itinerary diff, flag and reason labels |
 | `format.ts`, `colours.ts` | time, duration, money and distance formatting; category colours |
+| `runtimeApi.ts` | v2 runtime client (docs/API_V2.md sections 2-7): `RuntimeApi`, `createHttpRuntime`, `httpRuntime`, `ApiError`, `parseApiError`, `navigateUrl` |
+| `mockRuntime.ts` | `MockRuntime`: offline answers for every v2 endpoint, with a virtual clock, injected events and scripted scenario runs that create proposals in `MockBackend`; `ALL_FEATURES_ON` |
+| `nlParse.ts` | rule-based plain-language parse used by the mock (`source: "rules"`) |
+| `capabilities.ts`, `useCapabilities.ts` | which v2 features to show; `?mock=1` turns all on, any failure means all off. Pass `useCapabilities` a stable runtime object (a module constant or a `useMemo` value), or it asks again on every render |
+| `tests/` | unit tests (`npm run test:unit` in `dashboard/`): bundled with esbuild and run in Node, no extra dependency |
 
 ## How a project uses it
 
