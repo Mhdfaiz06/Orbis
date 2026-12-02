@@ -3,10 +3,10 @@
 // in-memory stand-in for the v1 edit API (docs/v1/V1_API_AND_DATA.md section 2)
 // so every edit flow works offline. Times after an edit are re-computed here with
 // simple estimates; they are not the scheduler's.
-import example from "../../docs/examples/plan_response_munnar_3day.json";
-import { ConflictError, PlannerError, type EditBackend } from "@shared/api";
-import { diffItineraries } from "@shared/editor/diff";
-import { fromMinutes, toMinutes } from "@shared/format";
+import example from "../docs/examples/plan_response_munnar_3day.json";
+import { ConflictError, PlannerError, type EditBackend } from "./api";
+import { diffItineraries } from "./editor/diff";
+import { fromMinutes, toMinutes } from "./format";
 import { CANDIDATES, PLAN_META, type MockPoi } from "./mockData";
 import { HEAVY_MM, isFogHour, isRainHour, mockDays, overlapping, windows, windowText, type MockWeather } from "./mockWeather";
 import type {
@@ -30,7 +30,7 @@ import type {
   VersionSource,
   Violation,
   Visit,
-} from "@shared/types";
+} from "./types";
 
 export const MOCK_PLAN = example as unknown as PlanResponse;
 

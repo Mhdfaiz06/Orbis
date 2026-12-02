@@ -1,7 +1,7 @@
 // Fixture data for mock mode (?mock=1). Coordinates, categories and stay times are copied from
 // data/munnar_pois.json; opening hours, fees and crowd notes are made-up placeholders for the
 // offline demo and are all tagged "estimate" in the UI.
-import type { ConditionFlag } from "@shared/types";
+import type { ConditionFlag } from "./types";
 
 export interface MockPoi {
   poi_id: string;
