@@ -147,3 +147,38 @@ Next, Phase 5 (screens, mobile first): 5.1 Plan form with the plain-language box
 5.2 Itinerary with map, day tabs, mobile editing via shared/editor, replacements, undo, history; 5.3 Trip with
 next stop, Navigate, live position, conditions, proposals, check-up, notifications and the simulator drawer;
 5.4 Group via shared/groups.ts; 5.5 More (install, permissions, mode, insights); 5.6 My trips in localStorage.
+
+## Phase 5: screens (in progress)
+
+- 5.0 62abaab Add delay report and plan cancel to shared client (EditBackend.reportDelay for the existing
+  POST /api/itineraries/{id}/delay; planTrip(request, signal) so planning can be cancelled; mock delay; 1 unit test)
+- 5.0 312f51a Add offline group trips mock (shared/mockGroups.ts, same interface as groupApi; 2 unit tests)
+- 5.1 ea11e8f Add plan screen with plain-language fill and planning progress (also: app UI kit, trip state with a
+  shared editor, My trips storage, services with mock/real switch; leaflet and @dnd-kit added at the dashboard's
+  versions)
+- 5.2 cb1fcea Add itinerary screen with map, mobile editing, replacements, undo and history
+- checks after 5.2: app typecheck and build ok; test:e2e:shell 8/8; test:e2e:flow 9/9 at 390 px (plan NL fill with
+  missing + assumptions, validation, progress + Cancel, plan saves to My trips; itinerary day tabs + map + totals,
+  replace with suggestion + Undo, remove without replacing, move down, change duration, history preview + restore,
+  409 reload dialog). The itinerary checks ran 3 times in a row without a failure after the Leaflet fix below.
+  dashboard test:unit 35/35.
+
+Decisions (Phase 5 so far):
+- Mock planning waits 2.5 s (cancellable) so the progress screen can be seen and tested; it always returns the
+  Munnar example, moved to start on the chosen start date (the example is dated Nov 2026 and would otherwise be a
+  past, read-only trip). The demo note on the Plan screen says so. The mock group plan is moved the same way.
+- Group trips work offline in ?mock=1 through MockGroupApi (the build doc allowed "else against the real backend";
+  an offline mock keeps the whole flow demoable and gives the Flutter port a reference).
+- Remove and Replace both remove first and then offer places for the gap (the shared editor's flow); Replace sends
+  reason "other". "Leave it removed" closes the suggestions. Adding a suggestion shows Undo like other edits.
+- Move to another day appends to the end of that day; reordering uses move_stop (drag handle with a 250 ms touch
+  delay, plus Move up / Move down buttons).
+- The 409 dialog has only "Reload" (the shared editor has no way to dismiss a conflict without reloading).
+- ?mock=1 exposes window.orbisDemo.remoteEdit() (another device edits the plan) for demos and the 409 test.
+- Leaflet: no fit/zoom animation and map.stop() before removal, after a "_leaflet_pos" error when the map was hidden
+  during an animated fit. The map panel uses isolation: isolate so Leaflet's z-indexes stay under the tab bar.
+- The map starts at 32% of the screen height on phones so the first stop is visible without scrolling.
+- Mid-phase commits are not pushed; faiz-v2 is pushed when Phase 5 is complete.
+
+Not verified yet: drag with a real finger on a phone (Playwright exercised Move up/down and the edit path; dnd-kit
+drag itself was not driven); the read-only banner for a past trip (no past trip can be planned through the form).
