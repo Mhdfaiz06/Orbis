@@ -15,11 +15,12 @@ from .groups.store import make_trip_store
 from .monitor.routes import router as monitor_router
 from .monitor.service import MonitorService
 from .monitor.store import make_monitor_store
-from .config import get_settings
+from .config import REPO_ROOT, get_settings
 from .observability import TraceMiddleware, configure_trace_store
 from .services.editing import EditService
 from .services.pg_store import make_repository
 from .services.planner import PlannerService
+from .static_serving import frontend_built, mount_frontends
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -49,16 +50,18 @@ def create_app() -> FastAPI:
     app.include_router(groups_router)
     app.include_router(capabilities_router)
 
-    @app.get("/")
-    def root():
-        return {
-            "message": "Tour Planner API is running"
-        }
+    if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead
+        @app.get("/")
+        def root():
+            return {
+                "message": "Tour Planner API is running"
+            }
 
     @app.get("/health")
     def health():
         return {"status": "ok", "service": "backend"}
 
+    mount_frontends(app, REPO_ROOT)  # last: catch-all for /, /console/ and unknown /api paths
     return app
 
 
