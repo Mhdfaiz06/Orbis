@@ -136,6 +136,7 @@ class PlanResponse(BaseModel):
     rain_reserve: list[str]
     recommended: list[RecommendationOut]
     itinerary: ItineraryOut
+    unmet_must_visit: list[dict] = Field(default_factory=list)
 
 
 class DisruptionIn(BaseModel):

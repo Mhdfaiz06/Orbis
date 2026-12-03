@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -69,6 +69,7 @@ class PlanOutcome:
     feasible: bool
     violations: list[str]
     warnings: list[str]
+    unmet_must_visit: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -225,14 +226,26 @@ def compute_changes(day: int, before: Route, after: Route) -> list[Change]:
     return changes
 
 
-def shortlist_candidates(selection, lookup: dict[str, dict], scheduled: list, trip_budget: float) -> list:
+def shortlist_candidates(
+    selection,
+    lookup: dict[str, dict],
+    scheduled: list,
+    trip_budget: float,
+    start_date=None,
+    number_of_days=None,
+) -> list:
     """Scheduler POIs for every place the edit loop may use: recommended + reserve + the rest of the shortlist."""
 
     by_id = {p.id: p for p in scheduled}
 
     for poi_id in selection.shortlist_ids + selection.reserve_ids:
         if poi_id not in by_id and poi_id in lookup:
-            by_id[poi_id] = to_scheduler_poi(lookup[poi_id], shortlist_recommendation(lookup[poi_id], trip_budget))
+            by_id[poi_id] = to_scheduler_poi(
+                lookup[poi_id],
+                shortlist_recommendation(lookup[poi_id], trip_budget),
+                start_date=start_date,
+                number_of_days=number_of_days,
+            )
 
     return list(by_id.values())
 
@@ -344,15 +357,27 @@ class PlannerService:
                 plan_warnings.append("Live recommender failed; the offline canned ranking was used.")
 
             with span("adapter") as s:
-                pois = to_scheduler_pois(recommendations.recommended_places, poi_data)
                 request = to_trip_request(preferences)
+                pois = to_scheduler_pois(
+                    recommendations.recommended_places,
+                    poi_data,
+                    start_date=request.start_date,
+                    number_of_days=request.number_of_days,
+                )
 
                 lookup = {p["poi_id"]: p for p in poi_data}
                 ranked_ids = {p.id for p in pois}
 
                 for poi_id in boosts:
                     if poi_id not in ranked_ids and poi_id in lookup:
-                        pois.append(to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget)))
+                        pois.append(
+                            to_scheduler_poi(
+                                lookup[poi_id],
+                                reserve_recommendation(lookup[poi_id], preferences.budget),
+                                start_date=request.start_date,
+                                number_of_days=request.number_of_days,
+                            )
+                        )
 
                 for p in pois:
                     if p.id in boosts:
@@ -360,7 +385,12 @@ class PlannerService:
 
                 recommended_ids = {p.id for p in pois}
                 reserve = [
-                    to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget))
+                    to_scheduler_poi(
+                        lookup[poi_id],
+                        reserve_recommendation(lookup[poi_id], preferences.budget),
+                        start_date=request.start_date,
+                        number_of_days=request.number_of_days,
+                    )
                     for poi_id in selection.shortlist.reserve_ids
                     if poi_id not in recommended_ids
                 ]
@@ -384,7 +414,14 @@ class PlannerService:
                 }
 
             origin = Point(START_ID, *(start or self.settings.start_location))
-            candidates = shortlist_candidates(selection, lookup, pois + reserve, preferences.budget)
+            candidates = shortlist_candidates(
+                selection,
+                lookup,
+                pois + reserve,
+                preferences.budget,
+                start_date=request.start_date,
+                number_of_days=request.number_of_days,
+            )
             points = [origin] + [Point(p.id, p.location.latitude, p.location.longitude) for p in candidates]
 
             with span(
@@ -485,6 +522,7 @@ class PlannerService:
             feasible=not violations,
             violations=violations,
             warnings=stored.warnings,
+            unmet_must_visit=list(result.unmet_must_visit),
         )
 
     # replan

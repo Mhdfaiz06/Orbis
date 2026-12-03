@@ -366,6 +366,7 @@ def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
             RecommendationOut(**r.model_dump()) for r in outcome.recommendations.recommended_places
         ],
         itinerary=itinerary_out(outcome.stored, outcome.feasible, outcome.violations, outcome.warnings),
+        unmet_must_visit=outcome.unmet_must_visit,
     )
 
 

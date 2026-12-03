@@ -154,3 +154,104 @@ def test_cors_allows_the_dashboard_dev_server(client):
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert "access-control-allow-origin" not in client.get("/api/health", headers={"Origin": "http://evil.example"}).headers
+
+
+def test_part_trip_seasonal_closure_schedules_on_open_day_only(monkeypatch, data_dir):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+
+    (data_dir / "overrides" / "munnar.json").write_text(
+        json.dumps({
+            "places": [{
+                "match": ["Fixture Tea Museum"],
+                "opening_windows": [["10:00", "17:00"]],
+                "seasonal_closures": [{"from": "12-15", "to": "12-31", "reason": "winter closure"}],
+                "source": "estimate",
+            }]
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RECOMMENDER_MODE", "canned")
+    monkeypatch.setenv("ORBIS_DATA_DIR", str(data_dir))
+
+    prefs = make_preferences(
+        start_date="2026-12-14",
+        number_of_days=2,
+        interests=["tea", "history", "museum"],
+        preferred_categories=["museum"],
+        must_visit=[],
+    )
+    with TestClient(create_app()) as c:
+        resp = c.post("/api/plan", json={"preferences": prefs, "region": "munnar"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    day1_ids = [v["poi_id"] for v in body["itinerary"]["days"][0]["visits"]]
+    day2_ids = [v["poi_id"] for v in body["itinerary"]["days"][1]["visits"]]
+    assert "fx_009" in day1_ids
+    assert "fx_009" not in day2_ids
+    assert body["unmet_must_visit"] == []
+
+
+def test_must_visit_closed_all_days_returns_unmet_must_visit(monkeypatch, data_dir):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+
+    (data_dir / "overrides" / "munnar.json").write_text(
+        json.dumps({
+            "places": [{
+                "match": ["Fixture Tea Museum"],
+                "opening_windows": [["10:00", "17:00"]],
+                "closed_weekdays": [0, 1, 2, 3, 4, 5, 6],
+                "source": "estimate",
+            }]
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RECOMMENDER_MODE", "canned")
+    monkeypatch.setenv("ORBIS_DATA_DIR", str(data_dir))
+
+    prefs = make_preferences(must_visit=["fx_009"])
+    with TestClient(create_app()) as c:
+        resp = c.post("/api/plan", json={"preferences": prefs, "region": "munnar"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    scheduled_ids = [v["poi_id"] for d in body["itinerary"]["days"] for v in d["visits"]]
+    assert "fx_009" not in scheduled_ids
+    assert body["unmet_must_visit"] == [
+        {"poi_id": "fx_009", "reason": "closed on all days of the trip"}
+    ]
+
+
+def test_must_visit_closed_day1_only_schedules_on_day2(monkeypatch, data_dir):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+
+    # 2026-11-03 is Tuesday (weekday 1), 2026-11-04 is Wednesday (weekday 2)
+    (data_dir / "overrides" / "munnar.json").write_text(
+        json.dumps({
+            "places": [{
+                "match": ["Fixture Tea Museum"],
+                "opening_windows": [["10:00", "17:00"]],
+                "seasonal_closures": [{"from": "2026-11-03", "to": "2026-11-03", "reason": "day 1 closure"}],
+                "source": "estimate",
+            }]
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RECOMMENDER_MODE", "canned")
+    monkeypatch.setenv("ORBIS_DATA_DIR", str(data_dir))
+
+    prefs = make_preferences(start_date="2026-11-03", number_of_days=2, must_visit=["fx_009"])
+    with TestClient(create_app()) as c:
+        resp = c.post("/api/plan", json={"preferences": prefs, "region": "munnar"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    day1_ids = [v["poi_id"] for v in body["itinerary"]["days"][0]["visits"]]
+    day2_ids = [v["poi_id"] for v in body["itinerary"]["days"][1]["visits"]]
+    assert "fx_009" not in day1_ids
+    assert "fx_009" in day2_ids
+    assert body["unmet_must_visit"] == []
+    assert body["itinerary"]["feasible"] is True

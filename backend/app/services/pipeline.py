@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, time
-from typing import Iterable
+from datetime import date, time, timedelta
+from typing import Iterable, Optional
 
 from recommender.models import Recommendation, ScoreBreakdown, UserPreferences
 from recommender.scoring import calculate_budget_score
@@ -146,8 +146,39 @@ def _opening_windows(poi: dict) -> list[TimeWindow]:
     return [TimeWindow(parse_hhmm(start), parse_hhmm(end)) for start, end in windows]
 
 
-def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
+def closed_dates_in_trip(closures: list[dict], first_day: date, days: int) -> set[date]:
+    """Expand seasonal closure ranges (`YYYY-MM-DD` or `MM-DD`, inclusive) into closed dates inside the trip."""
+    trip = [first_day + timedelta(days=i) for i in range(max(1, days))]
+    out: set[date] = set()
+    for closure in closures:
+        start_s, end_s = closure["from"], closure["to"]
+        if len(start_s) == 10 and len(end_s) == 10:
+            a, b = date.fromisoformat(start_s), date.fromisoformat(end_s)
+            out |= {d for d in trip if a <= d <= b}
+        else:
+            lo = tuple(int(x) for x in start_s.split("-"))
+            hi = tuple(int(x) for x in end_s.split("-"))
+            for d in trip:
+                here = (d.month, d.day)
+                hit = (lo <= here <= hi) if lo <= hi else (here >= lo or here <= hi)
+                if hit:
+                    out.add(d)
+    return out
+
+
+def to_scheduler_poi(
+    poi: dict,
+    recommendation: Recommendation,
+    start_date: Optional[date] = None,
+    number_of_days: Optional[int] = None,
+) -> POI:
     closed = set(poi.get("closed_weekdays", []))
+    closed_dates: set[date] = {
+        d if isinstance(d, date) else date.fromisoformat(d)
+        for d in poi.get("closed_dates", ())
+    }
+    if start_date is not None and number_of_days is not None:
+        closed_dates |= closed_dates_in_trip(poi.get("seasonal_closures", []), start_date, number_of_days)
 
     return POI(
         id=poi["poi_id"],
@@ -159,6 +190,7 @@ def to_scheduler_poi(poi: dict, recommendation: Recommendation) -> POI:
         visit_duration_minutes=poi["visit_duration_minutes"],
         opening_windows=_opening_windows(poi),
         operating_days=set(range(7)) - closed,
+        closed_dates=closed_dates,
         entry_cost=float(poi["entry_cost"]),
         preference_score=float(recommendation.recommendation_score),
         is_mandatory=recommendation.mandatory,
@@ -188,6 +220,8 @@ def reserve_recommendation(poi: dict, trip_budget: float) -> Recommendation:
 def to_scheduler_pois(
     recommendations: Iterable[Recommendation],
     pois: list[dict],
+    start_date: Optional[date] = None,
+    number_of_days: Optional[int] = None,
 ) -> list[POI]:
     lookup = {poi["poi_id"]: poi for poi in pois}
     result = []
@@ -206,7 +240,7 @@ def to_scheduler_pois(
                 f"'{recommendation.name}' vs '{poi['name']}'."
             )
 
-        result.append(to_scheduler_poi(poi, recommendation))
+        result.append(to_scheduler_poi(poi, recommendation, start_date=start_date, number_of_days=number_of_days))
 
     return result
 
