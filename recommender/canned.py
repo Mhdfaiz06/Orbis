@@ -86,6 +86,36 @@ def _category_score(poi, preferred):
     return 0
 
 
+_ACCESS_CAUTION_WORDS = {
+    "trek",
+    "trekking",
+    "hiking",
+    "climb",
+    "hilltop",
+    "mountain",
+    "altitude",
+    "waterfall",
+    "waterfalls",
+    "cave",
+    "caves",
+    "cliff",
+    "peak",
+}
+
+_FAMILY_FRIENDLY_WORDS = {
+    "garden",
+    "gardens",
+    "park",
+    "recreational",
+    "peaceful",
+    "museum",
+    "lake",
+    "dam",
+}
+
+_FAMILY_INTEREST_WORDS = {"leisure", "family", "children", "kids"}
+
+
 def canned_recommendations(user_preferences, pois):
     interest_tokens = _interest_tokens(
         user_preferences.get("interests", [])
@@ -96,6 +126,9 @@ def canned_recommendations(user_preferences, pois):
     )
 
     must_visit = set(user_preferences.get("must_visit", []))
+    accessibility_required = bool(user_preferences.get("accessibility_required"))
+    family_requested = bool(interest_tokens & _FAMILY_INTEREST_WORDS)
+    no_preferences = not interest_tokens and not preferred and not must_visit
 
     places = []
 
@@ -112,10 +145,32 @@ def canned_recommendations(user_preferences, pois):
 
         category_match = _category_score(poi, preferred)
 
-        relevant = interest_match > 0 or category_match > 0
+        relevant = interest_match > 0 or category_match > 0 or no_preferences
 
         if not relevant and not mandatory:
             continue
+
+        poi_words = _words(poi["name"] + " " + poi["description"])
+        strenuous = poi["category"] == "viewpoint" or bool(
+            poi_words & _ACCESS_CAUTION_WORDS
+        )
+        accessibility_penalized = False
+        family_boosted = False
+
+        if accessibility_required and strenuous and relevant:
+            interest_match = max(0, interest_match - 2)
+            category_match = max(0, category_match - 2)
+            accessibility_penalized = True
+        elif (
+            family_requested
+            and relevant
+            and poi["category"] != "viewpoint"
+            and not (poi_words & _ACCESS_CAUTION_WORDS)
+            and bool(poi_words & _FAMILY_FRIENDLY_WORDS)
+        ):
+            boosted = min(3, interest_match + 1)
+            family_boosted = boosted > interest_match
+            interest_match = boosted
 
         breakdown = {
             "interest_match": interest_match,
@@ -145,6 +200,15 @@ def canned_recommendations(user_preferences, pois):
             reasons.append(f"preferred category '{poi['category']}'")
         elif category_match == 1:
             reasons.append(f"related category '{poi['category']}'")
+
+        if family_boosted:
+            reasons.append("family-friendly highlight")
+
+        if accessibility_penalized:
+            reasons.append("accessibility caution applied")
+
+        if not reasons:
+            reasons.append("general destination highlight")
 
         places.append(
             {

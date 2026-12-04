@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
 
+from . import recorded
 from .canned import canned_recommendations
 from .models import POI, RecommendResponse
 from .recommendation import MODEL, get_recommendations
@@ -125,9 +126,15 @@ def generate(user_preferences, pois, mode=None, min_results=None, max_results=No
     if get_mode(mode) == "canned":
         return canned_recommendations(user_preferences, pois)
 
-    return get_recommendations(
+    saved = recorded.replay(user_preferences, pois)
+    if saved is not None:
+        return saved
+
+    result = get_recommendations(
         user_preferences, pois, min_results=min_results, max_results=max_results, stats=stats
     )
+    recorded.record(user_preferences, pois, result)
+    return result
 
 
 def recommend(user_preferences, pois, mode=None) -> RecommendResponse:
