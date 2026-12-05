@@ -343,3 +343,16 @@ class VersionedItineraryResponse(BaseModel):
     version: int
     itinerary: ItineraryOut
     trace_id: str
+
+
+class NlParseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
+class NlParseOut(BaseModel):
+    preferences: dict[str, Any]
+    missing: list[str]
+    assumptions: list[str]
+    source: Literal["rules", "llm"]
