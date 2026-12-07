@@ -236,3 +236,55 @@ Known limitations / not verified:
   Trip, Group (real /api/trips was tested by the dashboard in Phase 2), More and the plain-language box are untested
   in this app. The app was not run against the demo backend in this phase.
 - Real phone, iOS, real install prompt, real push permission, location on a device.
+
+## Phase 6: PWA, permissions, phones, HTTPS (done, pushed)
+
+Commits:
+- 6.1 d267b50 Add service worker with precached shell, tile cache, push handler and update prompt
+- 6.2/6.3 1b00dbc Add wake lock while sharing location, web push subscribe and offline lines in the permissions centre
+- 6.5 6312584 Add PWA browser checks against the backend-served build and a build:all script
+- 6.4 (see git log) Add build-all scripts and phone testing guide over an HTTPS tunnel
+
+What was built:
+- app/public/sw.js, hand-written. The build runs app/scripts/sw-precache.mjs after vite, which writes the precache
+  list (index.html as "/", JS, CSS, manifest, icons, Latin woff2 fonts) and a version (hash of the files) into
+  dist/sw.js. Shell files are cache-first (hashed names); navigations network-first with the cached index.html when
+  offline; /api, /ws, /console, /docs, /redoc, /openapi.json and /health are network only and never cached; OSM
+  tiles stale-while-revalidate, capped at 200. Old orbis-shell-* caches are deleted on activate.
+- Push handler shows {title, body, tag} (contract section 6); a tap focuses an open Orbis window or opens /#/trip.
+- app/src/pwa/register.ts registers /sw.js only in production builds and only when supported. A new build waits
+  and the app shows "A new version of Orbis is ready" with Reload (SKIP_WAITING, then one reload on controllerchange).
+- app/src/pwa/wakeLock.ts: screen stays on while "Share my location" is on (Trip screen), taken again when the page
+  is shown again, released when sharing stops or the screen closes.
+- app/src/pwa/push.ts + More → Permissions: Allow asks for notification permission from the button, then gets the
+  VAPID key, subscribes and POSTs the subscription. 503 from the key reads "Push notifications are not set up on
+  this server."; no service worker (dev server) reads that push needs the installed app over HTTPS.
+- Permissions centre also lists "Keep screen on" and "Offline start" with Supported / Not supported in this browser.
+- scripts/build-all.ps1 and .sh, app npm script build:all, docs/PHONE_TESTING.md (tunnel, install on Android and
+  iOS, permissions, manual phone checklist).
+
+Checks (all run, all green):
+- app: typecheck clean; build ok; test:e2e:shell 8/8; test:e2e:flow 21/21; new test:e2e:pwa 8/8 three runs in a row
+  (backend started by the test on port 8010 with memory, mock, canned, ALNS_ITERATIONS=20, stopped by pid; port
+  checked free afterwards).
+- scripts\build-all.ps1 ran and built both front ends; build-all.sh passed bash -n only (not run).
+- Backend: no file changed, so pytest was not rerun. Dashboard: no file changed.
+
+Decisions:
+- Precache keeps only the Latin and Latin-ext woff2 fonts; other subsets and the .woff fallbacks load from the
+  network when a page needs them (keeps the install small).
+- Map tiles: the Leaflet tile layer now sets crossOrigin (OSM sends Access-Control-Allow-Origin: *, checked with one
+  HEAD request), so cached tiles are normal responses rather than opaque ones that Chrome counts as several MB each.
+- The update prompt is in (the build doc called it optional); the first install never reloads the page.
+- test:e2e:pwa uses Playwright's full Chromium in headless mode with a throw-away profile: the headless shell
+  always denies notifications, and a normal Playwright context counts as incognito, where Chrome never reports an
+  app installable. Both were found by running, not assumed.
+- The push check sends the message with Chrome DevTools (ServiceWorker.deliverPushMessage), not a push service.
+
+Not verified:
+- Real phone, iOS, the tunnel itself (cloudflared / ngrok not run), a real install prompt, real push delivery through
+  a push service (no server push endpoints exist yet, and PushManager.subscribe was never called with a real key),
+  wake lock on a device (headless Chromium was not checked for it), the update prompt (no second build was served
+  during a test), offline map tiles. These are the manual checklist in docs/PHONE_TESTING.md.
+- Lighthouse is not installed here; the installability and offline checks were done through Chrome DevTools
+  Protocol in test:e2e:pwa instead.
