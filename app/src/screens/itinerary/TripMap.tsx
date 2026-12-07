@@ -25,6 +25,7 @@ export default function TripMap({ itinerary, day, size }: Props) {
     const m = L.map(host.current, { zoomControl: true, attributionControl: true });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
+      crossOrigin: true, // CORS tiles (OSM allows it), so the service worker can cache them without opaque-size padding
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(m);
     m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');

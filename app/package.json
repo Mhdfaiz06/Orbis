@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node ../scripts/gen-tokens.mjs --check && tsc --noEmit && vite build",
+    "build": "node ../scripts/gen-tokens.mjs --check && tsc --noEmit && vite build && node scripts/sw-precache.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tokens": "node ../scripts/gen-tokens.mjs",

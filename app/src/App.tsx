@@ -12,7 +12,8 @@ import { useHashRoute, useMode, useOnline } from "./shell/hooks";
 import { modeLabel } from "./shell/modeLabel";
 import { visibleTabs } from "./shell/routes";
 import { TripProvider, useTrip } from "./state/TripContext";
-import { ConflictDialog, Snackbar } from "./ui/Feedback";
+import { applyUpdate, useUpdateAvailable } from "./pwa/register";
+import { ConflictDialog, Snackbar, UpdateBar } from "./ui/Feedback";
 
 export default function App() {
   return (
@@ -30,6 +31,7 @@ function Screens() {
   const online = useOnline();
   const { mode, reload: reloadMode } = useMode(runtime, features.mode);
   const { editor } = useTrip();
+  const updateReady = useUpdateAvailable();
   const invited = useRef(tripCodeFromUrl(window.location.search));
 
   // Opening the app with ?trip=CODE goes to the Group tab once the server says it has groups.
@@ -49,7 +51,7 @@ function Screens() {
       {tab === "more" && (
         <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} mode={mode} onModeChanged={reloadMode} onOpenTrip={() => navigate("itinerary")} />
       )}
-      <Snackbar editor={editor} />
+      {updateReady && !editor.toast ? <UpdateBar onReload={applyUpdate} /> : <Snackbar editor={editor} />}
       <ConflictDialog editor={editor} />
     </AppShell>
   );

@@ -21,6 +21,18 @@ export function Snackbar({ editor }: { editor: Editor }) {
   );
 }
 
+/** A new build of the app is waiting (service worker update): Reload switches to it. */
+export function UpdateBar({ onReload }: { onReload: () => void }) {
+  return (
+    <div className="snackbar" role="status" data-testid="update-bar">
+      <span>A new version of Orbis is ready.</span>
+      <button type="button" className="snackbar-action" onClick={onReload}>
+        Reload
+      </button>
+    </div>
+  );
+}
+
 /** A stale base_version (409): the head must be reloaded before anything else changes, so Reload is the only way on
  * (closing the sheet reloads too). */
 export function ConflictDialog({ editor }: { editor: Editor }) {
