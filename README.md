@@ -12,6 +12,39 @@ Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
 
 ---
 
+## Repo layout and how to run
+
+One backend serves everything on one port: the API at `/api`, the traveller app at `/` and the operator console at
+`/console/`.
+
+| Folder | What it is |
+|---|---|
+| `backend/app/` | FastAPI backend: planner, editing and versions, monitor, group trips, `/api/capabilities`, static serving of both front ends |
+| `app/` | traveller web app (React, Vite, installable PWA): Plan, Itinerary, Trip, Group, More. Spec: [docs/APP_SPEC.md](docs/APP_SPEC.md) |
+| `dashboard/` | operator console (React, Vite), served at `/console/` |
+| `shared/` | TypeScript shared by both front ends: API clients, types, mocks for `?mock=1`, the edit logic, design tokens |
+| `recommender/`, `fetch_engine/`, `data/` | place ranking (Gemini or canned rules) and place data |
+| `tests/` | Python tests (`pytest -q`); the app's browser tests are in `app/tests/`, the console's in `dashboard/scripts/` |
+| `scripts/` | `start-demo`, `start-real`, `build-all` (PowerShell and bash) |
+| `docs/` | `RUNNING.md`, `PHONE_TESTING.md`, `APP_SPEC.md`, `API_V2.md`, `screens/` |
+
+```powershell
+pip install -r requirements.txt                                   # Python deps (a .venv is recommended)
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1     # build app/ and dashboard/ (bash: scripts/build-all.sh)
+powershell -ExecutionPolicy Bypass -File scripts\start-demo.ps1    # offline demo: memory store, mock weather, canned ranking
+powershell -ExecutionPolicy Bypass -File scripts\start-real.ps1    # real use: Supabase, live weather, Gemini (reads .env)
+```
+
+Then open `http://localhost:8000/` (app) and `http://localhost:8000/console/` (console). Without a backend, the app
+also runs on its own with demo data: `cd app && npm run dev`, then `http://localhost:5174/?mock=1`.
+
+- Settings, the two modes and how to check which store is in use: [docs/RUNNING.md](docs/RUNNING.md).
+- Phones (HTTPS tunnel, install, permissions): [docs/PHONE_TESTING.md](docs/PHONE_TESTING.md).
+- Tests: `pytest -q`; `cd app && npm run test:e2e` (all browser tests for the app); `cd dashboard && npm run test:unit
+  && npm run test:e2e`.
+
+---
+
 ## Status (2026-10-21)
 
 | Module | State |

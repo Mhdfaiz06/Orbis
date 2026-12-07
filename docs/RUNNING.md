@@ -25,6 +25,18 @@ and comment out the matching lines higher up (python-dotenv keeps the first valu
 **Offline demo** sets `ITINERARY_STORE=memory`, `WEATHER_MODE=mock`, `RECOMMENDER_MODE=canned` and
 `RECOMMENDER_FALLBACK=canned` for its own process only, so it works whatever `.env` says.
 
+## Front ends
+
+The backend serves the traveller app at `/` and the console at `/console/` once they are built:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1     # or: bash scripts/build-all.sh, or: cd app && npm run build:all
+```
+
+Until `app/dist` exists, `/` answers the backend's JSON greeting instead. Rebuild after every front-end change. For
+front-end work without the backend: `cd app && npm run dev` and open `http://localhost:5174/?mock=1` (demo data, no
+server needed). Phones need HTTPS: see [PHONE_TESTING.md](PHONE_TESTING.md).
+
 ## Which store is active?
 
 `GET /api/health` answers, for example:
@@ -47,3 +59,4 @@ Postgres is unusable (no `DATABASE_URL`, server unreachable, tables missing). It
 - `/api/capabilities`: which v2 features this server has (docs/API_V2.md section 2).
 - `/api/providers`: which provider each pipeline stage is using right now.
 - `/docs`: the interactive API reference.
+- `/console/`: the operator console (day planner, proposals, pipeline view).

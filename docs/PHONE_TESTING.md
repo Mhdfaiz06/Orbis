@@ -81,7 +81,7 @@ These could not be run in this repo's automated tests (they need a real device):
 
 ## 7. Checks that run on the laptop
 
-`cd app && npm run build && npm run test:e2e:pwa` starts the backend itself (memory store, mock weather, canned
+`cd app && npm run build && npm run test:e2e:pwa` (`app/tests/pwa.mjs`) starts the backend itself (memory store, mock weather, canned
 recommender, `ALNS_ITERATIONS=20`, port 8010), opens the built app in headless Chromium and checks:
 
 - the backend serves the app at `/`, and `sw.js` comes with `Cache-Control: no-cache` and its file list filled in;
@@ -91,6 +91,9 @@ recommender, `ALNS_ITERATIONS=20`, port 8010), opens the built app in headless C
 - an offline reload shows the shell and the offline bar;
 - `/console/` still serves the console, not the app;
 - a push message `{title, body, tag}` becomes a notification (sent with Chrome DevTools, not a real push service).
+
+`npm run test:e2e:backend` (`app/tests/flow-backend.mjs`) runs the traveller journey on the same backend-served
+build (plan, remove with replacement, undo, restore, reload). `npm run test:e2e` runs every app test.
 
 Lighthouse is not installed in this repo. If you have Chrome, DevTools → **Lighthouse** → **Progressive Web App** on
 `http://localhost:8000/` gives the same answers by hand. DevTools → **Application** shows the manifest, the service
