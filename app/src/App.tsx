@@ -34,6 +34,11 @@ function Screens() {
   const updateReady = useUpdateAvailable();
   const invited = useRef(tripCodeFromUrl(window.location.search));
 
+  // A new tab starts at its top, not at the scroll position of the previous screen.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
+
   // Opening the app with ?trip=CODE goes to the Group tab once the server says it has groups.
   useEffect(() => {
     if (invited.current && features.groups) {
