@@ -32,7 +32,28 @@ function exampleFrom(start: string): Itinerary {
   return it;
 }
 
-let mockBackend: MockBackend | null = IS_MOCK ? new MockBackend(exampleFrom(isoAddDays(deviceToday(), 1))) : null;
+/** Mock mode keeps nothing on a server, so the start date of the last mock plan is remembered on this device: a
+ * reload then rebuilds the same dated example (edits made before the reload are not kept). */
+const MOCK_START_KEY = "orbis.mock.start";
+
+function rememberedMockStart(): string | null {
+  try {
+    const value = localStorage.getItem(MOCK_START_KEY);
+    return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  } catch {
+    return null; // storage blocked: start from tomorrow
+  }
+}
+
+function rememberMockStart(start: string): void {
+  try {
+    localStorage.setItem(MOCK_START_KEY, start);
+  } catch {
+    // storage blocked: a reload starts from tomorrow
+  }
+}
+
+let mockBackend: MockBackend | null = IS_MOCK ? new MockBackend(exampleFrom(rememberedMockStart() ?? isoAddDays(deviceToday(), 1))) : null;
 
 declare global {
   interface Window {
@@ -77,6 +98,7 @@ export async function plan(request: PlanRequest, signal?: AbortSignal): Promise<
   if (!IS_MOCK) return planTrip(request, signal);
   await abortableWait(MOCK_PLAN_MS, signal);
   mockBackend = new MockBackend(exampleFrom(request.preferences.start_date));
+  rememberMockStart(request.preferences.start_date);
   return { ...MOCK_PLAN, itinerary: mockBackend.current() };
 }
 
