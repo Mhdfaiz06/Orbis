@@ -1,6 +1,6 @@
-// Shell checks for the traveller app (npm run test:e2e:shell). Starts its own Vite dev server, needs no backend:
+// Shell checks for the traveller app (npm run test:e2e:shell, app/tests/shell.mjs). Starts its own Vite dev server, needs no backend:
 // ?mock=1 for the full shell, and stubbed /api answers for capability gating. Fails on any console error.
-// Writes docs/screens/app-shell-390.png and app-shell-1280.png.
+// Writes app/screenshots/app-shell-390.png and app-shell-1280.png (git-ignored; docs/screens comes from tests/screenshots.mjs).
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCREENS = fileURLToPath(new URL("../../docs/screens/", import.meta.url));
+const SCREENS = fileURLToPath(new URL("../screenshots/", import.meta.url));
 const PORT = 5184;
 const BASE = `http://localhost:${PORT}/`;
 const PHONE = { width: 390, height: 844 };
@@ -134,6 +134,16 @@ await check("capabilities all false: Group hidden, no mode chip, nothing throws"
   assert.equal(await page.locator(".tab").count(), 4, "four tabs");
   assert.equal(await page.getByTestId("tab-group").count(), 0, "Group hidden");
   assert.equal(await page.getByTestId("mode-chip").count(), 0, "no mode chip");
+  // Every gated part of More is hidden: mode switch, push, insights.
+  assert.equal(await page.getByTestId("mode-switch").count(), 0, "no mode switch");
+  assert.equal(await page.getByTestId("permission-notifications").count(), 0, "no push permission");
+  assert.equal(await page.getByTestId("insights").count(), 0, "no insights");
+  await page.getByTestId("tab-plan").click();
+  await page.getByTestId("plan-submit").waitFor();
+  assert.equal(await page.getByTestId("nl-text").count(), 0, "no plain-language box");
+  await page.getByTestId("tab-trip").click();
+  await page.locator('.tab[aria-current="page"][data-testid="tab-trip"]').waitFor();
+  assert.equal(await page.getByTestId("simulator").count(), 0, "no simulator");
   await page.goto(`${BASE}#/group`);
   await page.getByTestId("tab-plan").waitFor();
   assert.equal(await activeTab(page), "tab-plan", "hidden tab route shows Plan");

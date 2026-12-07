@@ -1,4 +1,4 @@
-// Phase 5 flow checks at 390 x 844 against ?mock=1 (npm run test:e2e:flow). Starts its own Vite dev server, needs no
+// Detailed screen checks at 390 x 844 against ?mock=1 (npm run test:e2e:flow). Starts its own Vite dev server, needs no
 // backend. Each check uses a fresh browser context (empty localStorage) unless it says otherwise; any console error
 // fails the check. Screenshots go to app/screenshots/ (git-ignored).
 import assert from "node:assert/strict";

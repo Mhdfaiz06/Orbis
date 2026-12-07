@@ -1,4 +1,4 @@
-// PWA checks (npm run test:e2e:pwa) against the production build served by the real backend at /.
+// PWA checks (npm run test:e2e:pwa, app/tests/pwa.mjs) against the production build served by the real backend at /.
 // Needs `npm run build` first. Starts uvicorn itself on port 8010 with the offline settings (memory store, mock
 // weather, canned recommender, ALNS_ITERATIONS=20) and stops it by process id at the end.
 // Checks: the app loads from the backend, the service worker controls the page, Chrome reports the app installable,

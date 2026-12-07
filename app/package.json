@@ -10,9 +10,12 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tokens": "node ../scripts/gen-tokens.mjs",
-    "test:e2e:shell": "node scripts/e2e-shell.mjs",
-    "test:e2e:flow": "node scripts/e2e-flow.mjs",
-    "test:e2e:pwa": "node scripts/e2e-pwa.mjs"
+    "test:e2e:shell": "node tests/shell.mjs",
+    "test:e2e:flow": "node tests/screens-mock.mjs",
+    "test:e2e:mock": "node tests/flow-mock.mjs",
+    "test:e2e:backend": "node tests/flow-backend.mjs",
+    "test:e2e:pwa": "node tests/pwa.mjs",
+    "test:e2e": "npm run test:e2e:shell && npm run test:e2e:flow && npm run test:e2e:mock && npm run build && npm run test:e2e:backend && npm run test:e2e:pwa"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",
