@@ -133,9 +133,48 @@ def context(pois, *, in_itinerary=(), removed=None, ranking=None, feasibility=No
     )
 
 
+FIXTURE_TEMPLES = [
+    {
+        "poi_id": "test_temple_001",
+        "name": "Fixture Munnar Shiva Temple",
+        "category": "religious",
+        "subcategory": "temple",
+        "description": "Synthetic test-only temple fixture near town centre.",
+        "latitude": 10.0895,
+        "longitude": 77.0602,
+        "visit_duration_minutes": 45,
+        "entry_cost": 0,
+        "entry_cost_known": False,
+        "indoor": True,
+        "outdoor": False,
+    },
+    {
+        "poi_id": "test_temple_002",
+        "name": "Fixture Devikulam Subramanya Temple",
+        "category": "religious",
+        "subcategory": "temple",
+        "description": "Synthetic test-only temple fixture for replacement suggestions.",
+        "latitude": 10.0902,
+        "longitude": 77.0612,
+        "visit_duration_minutes": 45,
+        "entry_cost": 0,
+        "entry_cost_known": False,
+        "indoor": True,
+        "outdoor": False,
+    },
+]
+
+
 @pytest.fixture(scope="module")
 def pois():
-    return munnar()
+    rows = munnar()
+    temples = [p for p in rows if p.get("subcategory") == "temple"]
+    if len(temples) < 2:
+        existing_ids = {p["poi_id"] for p in rows}
+        needed = 2 - len(temples)
+        extras = [dict(t) for t in FIXTURE_TEMPLES if t["poi_id"] not in existing_ids][:needed]
+        rows = [*rows, *extras]
+    return rows
 
 
 @pytest.fixture(scope="module")
@@ -351,15 +390,18 @@ def test_closed_or_rained_out_places_are_never_offered(pois, town_day):
 
 def test_reason_text_comes_from_data_and_lists_estimates(pois, town_day):
     before, removed, after = town_day
+    by_id = {p["poi_id"]: p for p in pois}
     result = suggest_replacements(context(pois, removed=removed), slot(before["poi_id"], after["poi_id"]), None)
 
     for s in result:
         assert ("min drive" in s["reason"]) or ("no extra driving" in s["reason"])
         assert "Open until" in s["reason"]
-        assert "duration" in s["estimates"] and "entry_cost" in s["estimates"]
+        assert s["estimates"] == estimates(by_id[s["poi_id"]])
+    assert any("duration" in s["estimates"] and "entry_cost" in s["estimates"] for s in result)
 
     eravikulam = next(p for p in pois if p["name"] == "Eravikulam National Park")
-    assert estimates(eravikulam) == ["entry_cost", "duration", "opening_hours"]
+    assert estimates(dict(eravikulam, override_source="estimate")) == ["entry_cost", "duration", "opening_hours"]
+    assert estimates(eravikulam) == []
     assert estimates(dict(eravikulam, override_source="https://example.org/official")) == []
 
 

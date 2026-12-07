@@ -7,7 +7,10 @@ import copy
 import json
 from pathlib import Path
 
-from recommender.service import recommend
+import pytest
+
+from recommender.group import GroupError, check_member_prefs, merge_preferences
+from recommender.service import recommend, select
 
 DATA = Path(__file__).resolve().parents[2] / "recommender" / "data"
 BASE = json.loads((DATA / "user_preferences.json").read_text(encoding="utf-8"))
@@ -198,3 +201,89 @@ def test_profile_with_no_interests_returns_something_sensible():
         must_visit=[],
     )
     assert len(order) >= 3
+
+
+def test_optional_preference_fields_missing_still_work():
+    minimal = {
+        "destination": "Munnar",
+        "start_date": "2026-11-03",
+        "number_of_days": 2,
+        "daily_start_time": "09:00",
+        "daily_end_time": "18:00",
+        "budget": 1000,
+        "weather_condition": "clear",
+    }
+    res_rec = recommend(minimal, copy.deepcopy(POIS), mode="canned")
+    res_sel = select(minimal, copy.deepcopy(POIS), mode="canned")
+    assert len(res_rec.recommended_places) >= 3
+    assert len(res_sel.response.recommended_places) >= 3
+
+
+@pytest.mark.parametrize("bad_patch, match", [
+    ({"budget": 0}, "budget"),
+    ({"budget": -100}, "budget"),
+    ({"weather_condition": 123}, "Weather condition"),
+    ({"number_of_days": 0}, "number_of_days"),
+    ({"daily_start_time": "invalid"}, "time data"),
+])
+def test_invalid_preference_values_raise_value_error(bad_patch, match):
+    prefs = {**BASE, **bad_patch}
+    with pytest.raises(ValueError, match=match):
+        select(prefs, copy.deepcopy(POIS), mode="canned")
+
+
+def test_group_profiles_merge_and_recommend_with_multiple_members():
+    names_by_id = {p["poi_id"]: p["name"] for p in POIS}
+    trip = {"name": "Munnar Group", "region": "munnar", "start_date": "2026-11-03", "days": 3}
+    members = [
+        {
+            "member_id": "m1",
+            "display_name": "Anna",
+            "preferences": check_member_prefs({
+                "interests": ["nature", "tea"],
+                "starred": ["nature"],
+                "pace": "packed",
+                "budget_per_person": 1500,
+                "must_visit": ["munnar_002"],
+            }),
+        },
+        {
+            "member_id": "m2",
+            "display_name": "Ravi",
+            "preferences": check_member_prefs({
+                "interests": ["heritage", "viewpoint"],
+                "pace": "relaxed",
+                "budget_per_person": 600,
+                "avoid": ["munnar_005"],
+                "mobility": "limited",
+            }),
+        },
+        {
+            "member_id": "m3",
+            "display_name": "Mia",
+            "preferences": check_member_prefs({
+                "interests": ["museum"],
+                "pace": "balanced",
+                "budget_per_person": 1000,
+            }),
+        },
+    ]
+
+    merged = merge_preferences(members, trip, names_by_id)
+    assert merged["group_size"] == 3
+    assert merged["budget"] == 1800
+    assert merged["accessibility_required"] is True
+    assert (merged["daily_start_time"], merged["daily_end_time"]) == ("10:00", "17:00")
+
+    candidates = [p for p in copy.deepcopy(POIS) if p["poi_id"] not in merged["avoid_ids"]]
+    selection = select(merged, candidates, mode="canned")
+    returned_ids = {r.poi_id for r in selection.response.recommended_places}
+    assert "munnar_002" in returned_ids
+    assert "munnar_005" not in returned_ids
+    tea = next(r for r in selection.response.recommended_places if r.poi_id == "munnar_002")
+    assert tea.mandatory is True
+
+
+def test_invalid_group_member_preferences_rejected():
+    with pytest.raises(GroupError):
+        check_member_prefs({"interests": [], "budget_per_person": 500})

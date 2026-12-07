@@ -52,7 +52,9 @@ def _interest_tokens(interests):
 def _interest_score(poi, interest_tokens):
     """Return (score 0-3, matched interest keywords)."""
 
-    text_words = _words(poi["name"] + " " + poi["description"])
+    name = poi.get("name") or ""
+    description = poi.get("description") or ""
+    text_words = _words(f"{name} {description}")
 
     by_category = {
         token
@@ -116,16 +118,38 @@ _FAMILY_FRIENDLY_WORDS = {
 _FAMILY_INTEREST_WORDS = {"leisure", "family", "children", "kids"}
 
 
+def _validate_canned_inputs(user_preferences, pois):
+    if not isinstance(user_preferences, dict):
+        raise ValueError("User preferences must be a dictionary.")
+
+    for poi in pois:
+        if not isinstance(poi, dict):
+            raise ValueError("Each POI must be a dictionary.")
+
+        for field in ("poi_id", "name", "category", "entry_cost", "indoor", "outdoor"):
+            if field not in poi:
+                raise ValueError(f"POI is missing required field '{field}'.")
+
+        if not isinstance(poi["poi_id"], str) or not poi["poi_id"].strip():
+            raise ValueError("POI 'poi_id' must be a non-empty string.")
+        if not isinstance(poi["name"], str) or not poi["name"].strip():
+            raise ValueError(f"POI {poi['poi_id']!r} is missing a valid 'name'.")
+        if not isinstance(poi["category"], str) or not poi["category"].strip():
+            raise ValueError(f"POI {poi['poi_id']!r} is missing a valid 'category'.")
+
+
 def canned_recommendations(user_preferences, pois):
+    _validate_canned_inputs(user_preferences, pois)
+
     interest_tokens = _interest_tokens(
-        user_preferences.get("interests", [])
+        user_preferences.get("interests") or []
     )
 
     preferred = set(
-        user_preferences.get("preferred_categories", [])
+        user_preferences.get("preferred_categories") or []
     )
 
-    must_visit = set(user_preferences.get("must_visit", []))
+    must_visit = set(user_preferences.get("must_visit") or [])
     accessibility_required = bool(user_preferences.get("accessibility_required"))
     family_requested = bool(interest_tokens & _FAMILY_INTEREST_WORDS)
     no_preferences = not interest_tokens and not preferred and not must_visit
@@ -150,7 +174,7 @@ def canned_recommendations(user_preferences, pois):
         if not relevant and not mandatory:
             continue
 
-        poi_words = _words(poi["name"] + " " + poi["description"])
+        poi_words = _words(f"{poi.get('name') or ''} {poi.get('description') or ''}")
         strenuous = poi["category"] == "viewpoint" or bool(
             poi_words & _ACCESS_CAUTION_WORDS
         )
@@ -172,20 +196,28 @@ def canned_recommendations(user_preferences, pois):
             family_boosted = boosted > interest_match
             interest_match = boosted
 
+        budget_score = (
+            calculate_budget_score(user_preferences["budget"], poi["entry_cost"])
+            if "budget" in user_preferences
+            else 0
+        )
+        weather_score = (
+            calculate_weather_score(
+                user_preferences["weather_condition"],
+                poi["indoor"],
+                poi["outdoor"],
+            )
+            if "weather_condition" in user_preferences
+            else 0
+        )
+
         breakdown = {
             "interest_match": interest_match,
             "category_match": category_match,
             "must_visit": 2 if mandatory else 0,
             "poi_relevance": 1 if relevant else 0,
-            "budget_match": calculate_budget_score(
-                user_preferences["budget"],
-                poi["entry_cost"]
-            ),
-            "weather_suitability": calculate_weather_score(
-                user_preferences["weather_condition"],
-                poi["indoor"],
-                poi["outdoor"]
-            ),
+            "budget_match": budget_score,
+            "weather_suitability": weather_score,
         }
 
         reasons = []

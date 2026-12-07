@@ -179,14 +179,18 @@ def _fits_daily_window(poi: dict, user_preferences: dict) -> bool:
 
 
 def has_real_description(poi: dict) -> bool:
-    """False for the fetch engine's placeholder 'Name (category label).'"""
+    """False for None, empty descriptions, or placeholder 'Name (category label).'"""
 
-    description = poi.get("description", "").strip()
+    description = (poi.get("description") or "").strip()
 
     if not description:
         return False
 
-    return not re.fullmatch(re.escape(poi["name"].strip()) + r"\s*\([^)]*\)\.?", description, re.IGNORECASE)
+    name = (poi.get("name") or "").strip()
+    if not name:
+        return True
+
+    return not re.fullmatch(re.escape(name) + r"\s*\([^)]*\)\.?", description, re.IGNORECASE)
 
 
 def popularity(poi: dict) -> int:

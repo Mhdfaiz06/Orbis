@@ -111,3 +111,56 @@ def test_replayed_invalid_payload_is_still_rejected_by_validator(tmp_path, monke
 
     with pytest.raises(ValueError, match="Invalid POI detected"):
         service.recommend(prefs, pois, mode="live")
+
+
+def test_request_key_stability_and_sensitivity():
+    prefs_a = copy.deepcopy(BASE_PREFS)
+    prefs_b = dict(reversed(list(prefs_a.items())))
+    assert recorded.request_key(prefs_a, SAMPLE_POIS) == recorded.request_key(prefs_b, SAMPLE_POIS)
+
+    assert recorded.request_key({**prefs_a, "budget": 9999}, SAMPLE_POIS) != recorded.request_key(prefs_a, SAMPLE_POIS)
+    assert recorded.request_key({**prefs_a, "interests": ["wildlife"]}, SAMPLE_POIS) != recorded.request_key(prefs_a, SAMPLE_POIS)
+    assert recorded.request_key(prefs_a, SAMPLE_POIS[:-1]) != recorded.request_key(prefs_a, SAMPLE_POIS)
+
+
+def test_missing_recorded_response_calls_llm_and_then_replays(tmp_path, monkeypatch):
+    prefs = copy.deepcopy(BASE_PREFS)
+    pois = copy.deepcopy(SAMPLE_POIS)
+    tea_museum = next(p for p in pois if p["name"] == "Tea Museum")
+
+    live_reply = {
+        "recommended_places": [
+            {
+                "poi_id": tea_museum["poi_id"],
+                "name": tea_museum["name"],
+                "score_breakdown": {
+                    "interest_match": 2,
+                    "category_match": 0,
+                    "must_visit": 2,
+                    "poi_relevance": 1,
+                    "budget_match": 0,
+                    "weather_suitability": 0,
+                },
+                "recommendation_score": 5,
+                "reason": "Must-visit Tea Museum.",
+                "mandatory": True,
+            }
+        ]
+    }
+    calls = []
+
+    def fake_get(user_preferences, candidate_pois, **_kwargs):
+        calls.append(1)
+        return live_reply
+
+    monkeypatch.setenv("RECOMMENDER_RECORD_DIR", str(tmp_path))
+    monkeypatch.setenv("RECOMMENDER_REPLAY", "true")
+    assert recorded.replay(prefs, pois) is None
+
+    monkeypatch.setattr(service, "get_recommendations", fake_get)
+    first = service.recommend(prefs, pois, mode="live")
+    assert len(calls) == 1 and first.recommended_places[0].poi_id == "munnar_002"
+
+    monkeypatch.setattr(service, "get_recommendations", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("API called during replay")))
+    second = service.recommend(prefs, pois, mode="live")
+    assert [r.poi_id for r in second.recommended_places] == ["munnar_002"]
