@@ -288,3 +288,76 @@ Not verified:
   during a test), offline map tiles. These are the manual checklist in docs/PHONE_TESTING.md.
 - Lighthouse is not installed here; the installability and offline checks were done through Chrome DevTools
   Protocol in test:e2e:pwa instead.
+
+## Phase 7: tests, screenshots, blueprint docs (done, pushed)
+
+Commits:
+- 7609230 Keep the demo plan's start date across reloads in mock mode. Note: the three test-file renames
+  (app/scripts/e2e-*.mjs -> app/tests/) were already staged and landed in this commit instead of the next one, so
+  this commit alone has package.json pointing at the old paths; 686bc7b fixes that. Left as is (no history rewrite).
+- 686bc7b Move app browser tests to app/tests and add mock and backend journey tests
+- d5ab31e Remove app shell screenshots replaced by the per-state set
+- 4317a01 Start each tab at the top of the page
+- e74cfa2 Add screenshot script and per-state screenshots at 390 and 1280 px
+- 19cfb93 Add APP_SPEC.md, the screen spec and Flutter blueprint
+- 389b13c Add repo layout and run section to README and finalise RUNNING and PHONE_TESTING
+
+What was built:
+- app/tests/: helpers.mjs (runner, fixed clock, grey map tiles, backend starter), flow-mock.mjs (one journey in
+  ?mock=1), flow-backend.mjs (the journey against the real backend in demo settings, on the backend-served build;
+  skips with exit 0 when the build is missing or the backend cannot start), screenshots.mjs, and the moved shell.mjs,
+  screens-mock.mjs (was e2e-flow) and pwa.mjs. npm scripts: test:e2e:mock, test:e2e:backend, screens, and test:e2e
+  (all of them; builds first for the backend and PWA tests). Same Playwright 1.55 library, no test runner added.
+- The all-features-off check in shell.mjs now also asserts no plain-language box, simulator, mode switch, push row or
+  insights.
+- docs/screens/: 20 states x 2 widths (390 x 844 and 1280 x 800): plan form, plain-language filled, planning, itinerary,
+  stop menu, remove with replacements, history, read-only past trip, trip, proposal, simulator, running late, group
+  start, group members, more, more permissions, empty itinerary, empty trip, offline, error. The old
+  app-shell-*.png were removed (shell.mjs now writes its pictures to the git-ignored app/screenshots/).
+- docs/APP_SPEC.md: navigation map, capability gates, error handling, every screen (purpose, screenshots, data and
+  actions with endpoints, states, copy, rules), storage keys, demo mode, PWA, a must-match checklist and the
+  acceptance suite.
+- README "Repo layout and how to run"; RUNNING.md gets a Front ends section and the console address;
+  PHONE_TESTING.md points at the moved tests.
+
+Bugs found by the new tests and fixed:
+- Mock mode: a reload rebuilt the example from tomorrow, so a planned trip lost its dates (day chips said January,
+  header said December). The start date of the last mock plan is now kept under orbis.mock.start (mock only).
+- Switching tabs kept the previous screen's scroll position (found as screenshot noise). Each tab now starts at the
+  top.
+
+Checks (all run, all green):
+- pytest -q: 556 passed (no backend file changed since Phase 1).
+- shared has no tsconfig of its own; it is type-checked as part of both app and dashboard (both include ../shared).
+- app: typecheck clean, build ok, test:e2e:shell 8/8, test:e2e:flow 21/21, test:e2e:mock 1/1 (passed twice),
+  test:e2e:backend 1/1, test:e2e:pwa 8/8 (one npm run test:e2e run, ports checked free afterwards).
+- dashboard: tsc clean, build ok, test:unit 35/35, test:e2e 24/24.
+- Screenshots: two runs compared pixel by pixel; 38 of 40 identical, two differ by 43 and 6 pixels (sub-pixel text).
+
+Decisions:
+- The doc's spec names (flow-mock.spec, flow-backend.spec) became .mjs scripts in app/tests/, like the rest of the
+  repo's Playwright checks, so no second test runner is added.
+- flow-backend runs on the built app served by the backend (same origin) instead of the dev server, because the
+  backend's default CORS list does not include the test port. It needs npm run build first (test:e2e does it).
+- In the remove-with-replacement journey, Undo takes the replacement out; the removal is its own version and is
+  brought back by restoring version 1. The tests assert that behaviour.
+- The plain-language box is checked hidden in the backend journey because the backend has no nl_parse yet.
+
+Definition of done (this branch):
+- [x] pytest green; capabilities and static-serving tests included.
+- [x] tsc clean in shared (via app and dashboard), dashboard, app; both production builds succeed.
+- [x] Backend serves app at /, console at /console/, API at /api, one port.
+- [x] /api/capabilities works and the app hides what is missing.
+- [x] ?mock=1 demos every feature offline; flows pass in Playwright.
+- [x] Real-use env documented and scripts exist; demo scripts exist.
+- [x] PWA installable (Chrome DevTools check); SW never caches /api; permissions only on a button press.
+- [x] APP_SPEC.md, screenshots, RUNNING.md, PHONE_TESTING.md exist.
+- [x] No secrets or runtime files committed; every commit authored by mhdfaiz with no trailers.
+- [x] Not verified, listed below.
+
+Not verified:
+- Real phone, iOS, a real install prompt, push delivery through a push service, location and wake lock on a device,
+  drag-to-reorder with a finger, offline map tiles, the HTTPS tunnel.
+- Supabase connection (start-real was never run; no schema apply), live Gemini and live weather in this branch, the
+  Google traffic key (Vinayak's provider is not wired in yet).
+- The v2 endpoints of Lakshmi, Vinayak and Meenakshi against this app (none is merged here yet).
