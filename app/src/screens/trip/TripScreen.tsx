@@ -8,6 +8,7 @@ import { duration, longDate, rupees } from "@shared/format";
 import { ApiError, navigateUrl } from "@shared/runtimeApi";
 import type { AppNotification, CheckupItem, ConditionsReport, FeatureName, Itinerary, LiveState, ModeState, Proposal } from "@shared/types";
 import { geolocationSupported, watchLocation } from "../../pwa/geolocation";
+import { useWakeLock, wakeLockSupported } from "../../pwa/wakeLock";
 import { runtime } from "../../services";
 import EmptyState from "../../shell/EmptyState";
 import { hrefFor } from "../../shell/routes";
@@ -151,6 +152,7 @@ function ShareLocation({ itineraryId, onState }: { itineraryId: string; onState:
   const [on, setOn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [sent, setSent] = useState(0);
+  useWakeLock(on); // keep the screen on while tracking on this screen (released when it closes)
 
   useEffect(() => {
     if (!on) return;
@@ -182,7 +184,12 @@ function ShareLocation({ itineraryId, onState }: { itineraryId: string; onState:
         </span>
         <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} data-testid="share-toggle" />
       </label>
-      {on && <p className="small muted">{sent === 0 ? "Finding your position…" : `Position sent ${sent} ${sent === 1 ? "time" : "times"}.`}</p>}
+      {on && (
+        <p className="small muted">
+          {sent === 0 ? "Finding your position…" : `Position sent ${sent} ${sent === 1 ? "time" : "times"}.`}
+          {wakeLockSupported() ? " The screen stays on while sharing." : ""}
+        </p>
+      )}
       <ErrorLine text={problem} />
     </section>
   );

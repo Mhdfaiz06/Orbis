@@ -6,6 +6,9 @@ import { FEATURES } from "@shared/mockRuntime";
 import { ApiError } from "@shared/runtimeApi";
 import type { Health, ModeState, Results } from "@shared/types";
 import { isIos, promptInstall, useInstallState } from "../../pwa/install";
+import { PUSH_NOT_SET_UP, isSubscribed, pushSupported, subscribeToPush } from "../../pwa/push";
+import { serviceWorkerSupported } from "../../pwa/register";
+import { wakeLockSupported } from "../../pwa/wakeLock";
 import { PERMISSION_TEXT, locationPermission, notificationPermission, requestLocation, requestNotifications, type PermissionView } from "../../pwa/permissions";
 import { runtime } from "../../services";
 import { useTrip } from "../../state/TripContext";
@@ -144,6 +147,8 @@ function Permissions({ push }: { push: boolean }) {
   const [notify, setNotify] = useState<PermissionView>(() => notificationPermission());
   const [pushNote, setPushNote] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void locationPermission().then(setLocation);
@@ -151,14 +156,32 @@ function Permissions({ push }: { push: boolean }) {
 
   useEffect(() => {
     if (!push) return;
+    if (!pushSupported()) {
+      setPushNote("This browser cannot receive push notifications. Reminders still show on the Trip screen.");
+      return;
+    }
+    void isSubscribed().then(setSubscribed);
     runtime
       .getPushKey()
       .then(() => setPushReady(true))
       .catch((e: unknown) => {
         // 503 means push is not set up on this server: say so, it is not an error.
-        setPushNote(e instanceof ApiError && e.status === 503 ? "Push notifications are not set up on this server." : "Push notifications are not available right now.");
+        setPushNote(e instanceof ApiError && e.status === 503 ? PUSH_NOT_SET_UP : "Push notifications are not available right now.");
       });
   }, [push]);
+
+  // Asks for permission (only from this button), then subscribes this browser.
+  const turnOnPush = async () => {
+    setBusy(true);
+    const permission = notify === "granted" ? notify : await requestNotifications();
+    setNotify(permission);
+    if (permission === "granted") {
+      const outcome = await subscribeToPush(runtime);
+      setSubscribed(outcome.ok);
+      setPushNote(outcome.ok ? null : outcome.message);
+    }
+    setBusy(false);
+  };
 
   return (
     <section className="card" data-testid="permissions">
@@ -180,7 +203,7 @@ function Permissions({ push }: { push: boolean }) {
         <div className="permission" data-testid="permission-notifications">
           <div>
             <p className="permission-name">
-              Notifications <span className="badge">{PERMISSION_TEXT[notify]}</span>
+              Notifications <span className="badge">{subscribed && notify === "granted" ? "On" : PERMISSION_TEXT[notify]}</span>
             </p>
             <p className="small muted">
               For “time to leave” reminders and changes to your trip.{isIos() ? " On iPhone this needs the installed app (iOS 16.4 or later)." : ""}
@@ -191,13 +214,37 @@ function Permissions({ push }: { push: boolean }) {
               </p>
             )}
           </div>
-          {pushReady && notify === "prompt" && (
-            <button type="button" className="button button-small" onClick={async () => setNotify(await requestNotifications())} data-testid="ask-notifications">
-              Allow
+          {pushReady && !subscribed && (notify === "prompt" || notify === "granted") && (
+            <button type="button" className="button button-small" disabled={busy} onClick={() => void turnOnPush()} data-testid="ask-notifications">
+              {notify === "granted" ? "Turn on" : "Allow"}
             </button>
           )}
         </div>
       )}
+      <div className="permission" data-testid="permission-screen">
+        <div>
+          <p className="permission-name">
+            Keep screen on <span className="badge">{wakeLockSupported() ? "Supported" : PERMISSION_TEXT.unsupported}</span>
+          </p>
+          <p className="small muted">
+            {wakeLockSupported()
+              ? "While you share your location on the Trip screen, the screen stays on. No permission is needed."
+              : "This browser cannot keep the screen on; your phone may lock while you travel."}
+          </p>
+        </div>
+      </div>
+      <div className="permission" data-testid="permission-offline">
+        <div>
+          <p className="permission-name">
+            Offline start <span className="badge">{serviceWorkerSupported() ? "Supported" : PERMISSION_TEXT.unsupported}</span>
+          </p>
+          <p className="small muted">
+            {serviceWorkerSupported()
+              ? "After the first visit the app opens without a connection; trip data still needs the server."
+              : "This browser cannot keep the app for offline use."}
+          </p>
+        </div>
+      </div>
       {notify === "denied" && <p className="small muted">Blocked permissions can be changed in the browser's site settings.</p>}
     </section>
   );
