@@ -9,6 +9,8 @@ from agentic_ai.app.routes import router as agent_router
 
 from .api.providers import router as providers_router
 from .api.routes import router
+from .events.routes import router as events_router
+from .events.store import make_event_store
 from .groups.routes import router as groups_router
 from .groups.service import GroupService
 from .groups.store import make_trip_store
@@ -53,6 +55,7 @@ def create_app() -> FastAPI:
     app.state.runtime.attach(app.state.monitor)
     set_runtime(app.state.runtime)
     app.state.monitor_loop = MonitorLoop(app.state.monitor, app.state.runtime)
+    app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization"],
@@ -64,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_router)
     app.include_router(groups_router)
     app.include_router(runtime_router)
+    app.include_router(events_router)
 
     @app.get("/")
     def root():
