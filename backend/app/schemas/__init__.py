@@ -62,6 +62,9 @@ class LegOut(BaseModel):
     to_poi_id: str
     minutes: int
     km: float
+    base_minutes: Optional[int] = None
+    traffic_factor: float = 1.0
+    traffic_samples: Optional[int] = None
 
 
 class RouteOut(BaseModel):

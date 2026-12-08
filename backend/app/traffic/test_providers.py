@@ -6,9 +6,11 @@ from datetime import datetime
 
 import pytest
 
+from backend.app.traffic.ports import InMemoryLegStats
 from backend.app.traffic.providers import (
     ROUTES_URL,
     GoogleProvider,
+    LearnedProvider,
     OsrmProvider,
     SimProvider,
     make_provider,
@@ -111,4 +113,34 @@ def test_retime_chain():
     r = retime_legs(legs, {"a": (0, 0), "b": (0, 0), "c": (0, 0)}, datetime(2026, 1, 1, 9, 0), p)
     assert [x["minutes"] for x in r] == [20, 10]
     assert [x["base_minutes"] for x in r] == [10, 10]
+    assert [x["traffic_factor"] for x in r] == [2.0, 1.0]
     assert all(isinstance(x["minutes"], int) for x in r)
+
+
+def test_learned_provider_threshold_buckets_and_factory():
+    stats = InMemoryLegStats()
+    a, b = (10.0, 77.0), (10.1, 77.1)
+    # 2026-12-18 is Friday (weekday); 09:30 -> hour_bucket 8
+    stats.put(a, b, 8, "weekday", {"ratio": 1.5, "samples": 4})
+    # 2026-12-19 is Saturday (weekend); 10:15 -> hour_bucket 10
+    stats.put(a, b, 10, "weekend", {"ratio": 1.5, "samples": 5})
+
+    p = LearnedProvider(stats, OsrmProvider(), min_samples=5)
+    assert p.name == "learned"
+
+    # Fewer than 5 samples falls back to OSRM
+    assert p.minutes(a, b, datetime(2026, 12, 18, 9, 30), 20.0) == 20.0
+    assert p.last_samples is None
+
+    # 5 samples at ratio 1.5 returns base * 1.5
+    assert p.minutes(a, b, datetime(2026, 12, 19, 10, 15), 20.0) == 30.0
+    assert p.last_samples == 5
+
+    # Factory works with osrm as fallback
+    empty_factory = make_provider("learned")
+    assert empty_factory.name == "learned"
+    assert empty_factory.minutes(a, b, datetime(2026, 12, 19, 10, 15), 14.0) == 14.0
+
+    seeded_factory = make_provider("learned", stats=stats)
+    assert seeded_factory.minutes(a, b, datetime(2026, 12, 19, 10, 15), 20.0) == 30.0
+    assert seeded_factory.last_samples == 5

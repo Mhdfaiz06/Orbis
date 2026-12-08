@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from recommender.group import fits
 
 from ..config import get_settings
+from ..live import LiveService, LiveSimConflictError
 from ..observability import get_trace_store, record_span
+from ..scheduling.group_split import MAX_WANTED, ORIGIN, Subgroup, plan_split_and_meet
+from ..scheduling.models import POIType
+from ..scheduling.travel import estimate_travel_time, haversine_distance
 from ..schemas import (
     BreakOut,
     ChangeOut,
@@ -61,6 +68,24 @@ def get_planner(request: Request) -> PlannerService:
 
 def get_editor(request: Request) -> EditService:
     return request.app.state.editor
+
+
+def get_live(request: Request) -> LiveService:
+    return request.app.state.live
+
+
+class PositionIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    ts: Optional[str] = None
+    speed_kmh: Optional[float] = Field(default=None, ge=0)
+
+
+class SplitIn(BaseModel):
+    member_ids: list[str] = Field(default_factory=list)
+    day: int = Field(default=1, ge=1)
+    meet_minutes: int = Field(default=60, ge=15, le=240)
+    meet_candidates: Optional[list[str]] = None
 
 
 # serialisation
@@ -345,6 +370,205 @@ def undo_itinerary(itinerary_id: str, body: UndoRequest, editor: EditService = D
         return _versioned(editor.undo(itinerary_id, body.base_version))
     except Exception as e:
         return _v1_error(e)
+
+
+@router.post("/api/itineraries/{itinerary_id}/position")
+def record_position(itinerary_id: str, body: PositionIn, live: LiveService = Depends(get_live)):
+    try:
+        return live.record_position(itinerary_id, body.lat, body.lon, ts=body.ts, speed_kmh=body.speed_kmh)
+    except LiveSimConflictError as e:
+        return _error_body(409, "conflict", str(e))
+    except Exception as e:
+        return _v1_error(e)
+
+
+@router.get("/api/itineraries/{itinerary_id}/live")
+def get_live_state(itinerary_id: str, live: LiveService = Depends(get_live)):
+    try:
+        return live.get_live_state(itinerary_id)
+    except Exception as e:
+        return _v1_error(e)
+
+
+def _split_poi_view(poi, raw_by_id: dict[str, dict]) -> dict:
+    row = raw_by_id.get(poi.id)
+    if row is not None:
+        return row
+    return {
+        "poi_id": poi.id,
+        "name": poi.name,
+        "category": (poi.categories or [poi.poi_type.value])[0],
+        "description": poi.description or "",
+    }
+
+
+def _split_travel_fn(stored: StoredItinerary, pois_by_id: dict):
+    request = stored.itinerary.trip_request
+    matrix = stored.travel_matrix
+
+    def _coords(pid: str) -> Optional[tuple[float, float]]:
+        if pid == ORIGIN and stored.start is not None:
+            return (stored.start.lat, stored.start.lon)
+        poi = pois_by_id.get(pid)
+        return (poi.location.latitude, poi.location.longitude) if poi is not None else None
+
+    def travel_minutes(a: str, b: str) -> int:
+        if a == b:
+            return 0
+        info = matrix.get((a, b))
+        if info is not None:
+            return int(info["travel_time_minutes"] if isinstance(info, dict) else info.travel_time_minutes)
+        ca, cb = _coords(a), _coords(b)
+        if ca is None or cb is None:
+            return 15
+        km = haversine_distance(ca[0], ca[1], cb[0], cb[1]) * 1.4
+        return int(estimate_travel_time(km, request.travel_mode))
+
+    return travel_minutes
+
+
+@router.post("/api/itineraries/{itinerary_id}/split")
+def split_itinerary(
+    itinerary_id: str,
+    body: SplitIn,
+    request: Request,
+    planner: PlannerService = Depends(get_planner),
+):
+    member_ids = list(dict.fromkeys(body.member_ids))
+    if len(member_ids) < 2:
+        return _error_body(422, "validation", "Pick at least two group members to split the day.")
+
+    try:
+        stored = planner.repository.get(itinerary_id)
+    except ItineraryNotFound as e:
+        return _v1_error(e)
+
+    if body.day not in stored.itinerary.daily_routes:
+        return _error_body(422, "validation", f"Day {body.day} is not part of this trip.")
+
+    if not stored.trip_code:
+        return _error_body(422, "validation", "This itinerary does not belong to a group trip.")
+
+    groups = getattr(request.app.state, "groups", None)
+    if groups is None:
+        return _error_body(503, "unavailable", "Group trips service is unavailable.")
+
+    trip_members = {m["member_id"]: m for m in groups.store.members(stored.trip_code)}
+    missing = [mid for mid in member_ids if mid not in trip_members]
+    if missing:
+        return _error_body(404, "not_found", f"Member {missing[0]} is not in this trip.")
+
+    selected = [trip_members[mid] for mid in member_ids]
+    day_route = stored.itinerary.daily_routes[body.day]
+
+    pois_by_id = {p.id: p for p in stored.pois}
+    for cand in stored.candidates:
+        pois_by_id.setdefault(cand.id, cand)
+    for visit in day_route.visits:
+        pois_by_id.setdefault(visit.poi.id, visit.poi)
+
+    try:
+        raw_by_id = {r["poi_id"]: r for r in planner._load_pois(stored.region)}
+    except Exception:
+        raw_by_id = {}
+
+    day_poi_ids = [v.poi.id for v in day_route.visits]
+    ordered_pool = day_poi_ids + [pid for pid in pois_by_id if pid not in day_poi_ids]
+
+    if body.meet_candidates:
+        meet_candidates = [pid for pid in body.meet_candidates if pid in pois_by_id]
+    else:
+        food_stops = [
+            pid for pid in ordered_pool
+            if pois_by_id[pid].poi_type in (POIType.RESTAURANT, POIType.CAFE)
+            or any(c in ("restaurant", "cafe", "food") for c in pois_by_id[pid].categories)
+        ]
+        late_day = list(reversed(day_poi_ids))
+        meet_candidates = list(dict.fromkeys(food_stops + late_day + ordered_pool))[:10]
+
+    trip_req = stored.itinerary.trip_request
+    day_date = trip_req.start_date + timedelta(days=body.day - 1)
+    day_start = datetime.combine(day_date, trip_req.daily_start_time)
+    day_end = datetime.combine(day_date, trip_req.daily_end_time)
+    day_hours = (day_end - day_start).total_seconds() / 3600.0
+    per_subgroup_cap = min(MAX_WANTED, 2 if day_hours < 8 else 3)
+
+    subgroups: list[Subgroup] = []
+    primary_meet = meet_candidates[0] if meet_candidates else None
+    for idx, member in enumerate(selected):
+        prefs = member["preferences"]
+        avoid = set(prefs.get("avoid") or [])
+        must = [pid for pid in (prefs.get("must_visit") or []) if pid in pois_by_id and pid not in avoid]
+        fitting = [
+            pid for pid in ordered_pool
+            if pid not in avoid and pid not in must and fits(_split_poi_view(pois_by_id[pid], raw_by_id), prefs)
+        ]
+        if primary_meet and len(fitting) > 1:
+            fitting = [pid for pid in fitting if pid != primary_meet] + [primary_meet]
+        wanted = list(dict.fromkeys(must + fitting))[:per_subgroup_cap]
+        if not wanted:
+            fallback = [pid for pid in day_poi_ids if pid not in avoid and pid != primary_meet] or [
+                pid for pid in day_poi_ids if pid not in avoid
+            ]
+            wanted = fallback[idx::len(selected)][:per_subgroup_cap] or fallback[:per_subgroup_cap]
+        subgroups.append(Subgroup(id=member["member_id"], members=[member["member_id"]], wanted_poi_ids=wanted))
+
+    travel_fn = _split_travel_fn(stored, pois_by_id)
+
+    plan_res = plan_split_and_meet(
+        day_start=day_start,
+        day_end=day_end,
+        subgroups=subgroups,
+        meet_candidates=meet_candidates,
+        meet_minutes=body.meet_minutes,
+        pois=pois_by_id,
+        travel_minutes=travel_fn,
+    )
+
+    meet_poi = pois_by_id.get(plan_res.meet_poi_id) if plan_res.meet_poi_id else None
+    return {
+        "itinerary_id": stored.itinerary_id,
+        "version": stored.version,
+        "day": body.day,
+        "feasible": plan_res.feasible,
+        "meet_poi_id": plan_res.meet_poi_id,
+        "meet_poi_name": meet_poi.name if meet_poi else None,
+        "meet_start": plan_res.meet_start.replace(microsecond=0).isoformat() if plan_res.meet_start else None,
+        "meet_end": plan_res.meet_end.replace(microsecond=0).isoformat() if plan_res.meet_end else None,
+        "meeting_stop": (
+            {
+                "poi_id": meet_poi.id,
+                "name": meet_poi.name,
+                "start": plan_res.meet_start.strftime("%H:%M"),
+                "end": plan_res.meet_end.strftime("%H:%M"),
+                "lat": meet_poi.location.latitude,
+                "lon": meet_poi.location.longitude,
+            }
+            if meet_poi is not None and plan_res.meet_start is not None and plan_res.meet_end is not None
+            else None
+        ),
+        "sub_itineraries": [
+            {
+                "member_id": m["member_id"],
+                "display_name": m["display_name"],
+                "waiting_minutes": plan_res.waiting_minutes.get(m["member_id"], 0),
+                "visits": [
+                    {
+                        "poi_id": sv.poi_id,
+                        "name": pois_by_id[sv.poi_id].name,
+                        "arrival": sv.arrival.strftime("%H:%M"),
+                        "departure": sv.departure.strftime("%H:%M"),
+                        "travel_minutes": sv.travel_minutes,
+                        "lat": pois_by_id[sv.poi_id].location.latitude,
+                        "lon": pois_by_id[sv.poi_id].location.longitude,
+                    }
+                    for sv in plan_res.by_subgroup.get(m["member_id"], [])
+                ],
+            }
+            for m in selected
+        ],
+        "violations": list(plan_res.violations),
+    }
 
 
 @router.post("/api/plan", response_model=PlanResponse)

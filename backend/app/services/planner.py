@@ -26,9 +26,10 @@ from ..scheduling import (
     validate_itinerary,
 )
 from ..scheduling.constraints import after_lunch
-from ..scheduling.phase1.insertion import rebuild_route, update_route_totals
+from ..scheduling.phase1.insertion import place_visit, rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
 from ..scheduling.phase2.destroy import DestroyConfig
+from ..traffic.providers import make_provider, retime_legs
 from .itinerary_store import ItineraryRepository, StoredItinerary
 from .pipeline import (
     parse_hhmm,
@@ -263,10 +264,21 @@ def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
 
 
 class PlannerService:
-    def __init__(self, settings: Settings, repository: ItineraryRepository, router: Optional[Router] = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        repository: ItineraryRepository,
+        router: Optional[Router] = None,
+        traffic_provider=None,
+    ) -> None:
         self.settings = settings
         self.repository = repository
         self.router = router or get_router(settings.routing_mode)
+        self.traffic_provider = (
+            traffic_provider
+            if traffic_provider is not None
+            else make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
+        )
 
     def _day_routes(self, itinerary: Itinerary, start: Point, matrix, source: str, days=None) -> dict[int, DayRoute]:
         """Geometry + legs per day; legs read from the same matrix the scheduler used."""
@@ -287,6 +299,137 @@ class PlannerService:
                 s.meta["routing_source"] = routes[day].source
 
         return routes
+
+    def _apply_traffic_to_plan(
+        self,
+        itinerary: Itinerary,
+        day_routes: dict[int, DayRoute],
+        origin: Point,
+        matrix,
+        source: str,
+        plan_warnings: list[str],
+    ) -> None:
+        """Apply traffic provider per day (Approach A), propagating times and dropping non-anchors if needed."""
+        any_day_changed = False
+        request = itinerary.trip_request
+
+        for day, route in sorted(itinerary.daily_routes.items()):
+            day_route = day_routes[day]
+            if not route.visits:
+                continue
+
+            day_date = request.start_date + timedelta(days=day - 1)
+            day_request = replace(request, start_date=day_date, number_of_days=1)
+            coords = {
+                START_ID: (origin.lat, origin.lon),
+                **{v.poi.id: (v.poi.location.latitude, v.poi.location.longitude) for v in route.visits},
+            }
+            working_visits = list(route.visits)
+            dropped_any = False
+            placed: list[Visit] = []
+            legs: list[dict] = []
+            day_matrix = dict(matrix)
+
+            while working_visits:
+                placed = []
+                legs = []
+                day_matrix = dict(matrix)
+                current_time = datetime.combine(day_date, day_request.daily_start_time)
+                failed: Optional[tuple[int, Visit, dict]] = None
+
+                for idx, old_visit in enumerate(working_visits):
+                    prev_id = START_ID if idx == 0 else placed[-1].poi.id
+                    info = get_travel_info(matrix, prev_id, old_visit.poi.id)
+                    base_min = info.travel_time_minutes
+                    leg_in = {
+                        "from_poi_id": prev_id,
+                        "to_poi_id": old_visit.poi.id,
+                        "minutes": base_min,
+                        "km": round(info.distance_km, 2),
+                    }
+                    retimed = retime_legs([leg_in], coords, current_time, self.traffic_provider)[0]
+                    adj_min = retimed["minutes"]
+                    day_matrix[(prev_id, old_visit.poi.id)] = replace(info, travel_time_minutes=adj_min)
+
+                    visit, failure = place_visit(
+                        None if idx == 0 else prev_id,
+                        current_time,
+                        old_visit.poi,
+                        day_request,
+                        day_matrix,
+                    )
+                    if visit is None:
+                        failed = (idx, old_visit, failure)
+                        break
+
+                    visit.status = getattr(old_visit, "status", VisitStatus.PLANNED)
+                    visit.locked = bool(getattr(old_visit, "locked", False) or old_visit.poi.is_locked)
+                    visit.added_by = getattr(old_visit, "added_by", "planner")
+                    placed.append(visit)
+                    legs.append(retimed)
+                    current_time = visit.departure_time
+
+                if failed is None:
+                    break
+
+                fail_idx, fail_visit, failure = failed
+                droppable = [
+                    (i, v)
+                    for i, v in enumerate(working_visits)
+                    if not (
+                        v.poi.is_mandatory
+                        or v.poi.id in day_request.must_visit
+                        or v.locked
+                        or v.poi.is_locked
+                    )
+                ]
+                if droppable:
+                    drop_idx, drop_visit = min(
+                        droppable,
+                        key=lambda iv: (
+                            iv[1].poi.preference_score,
+                            0 if iv[1].poi.id == fail_visit.poi.id else 1,
+                            -iv[0],
+                        ),
+                    )
+                else:
+                    drop_idx, drop_visit = fail_idx, fail_visit
+
+                working_visits.pop(drop_idx)
+                dropped_any = True
+                plan_warnings.append(
+                    f"Dropped {drop_visit.poi.name} on day {day} due to traffic delays ({failure['message']})."
+                )
+
+            if not working_visits and dropped_any:
+                placed = []
+                legs = []
+
+            any_time_changed = dropped_any or any(
+                leg["minutes"] != leg["base_minutes"] for leg in legs
+            )
+            if not any_time_changed:
+                day_route.legs = legs
+                continue
+
+            new_route = Route(visits=placed)
+            update_route_totals(new_route, request.group_size)
+            new_route.score = calculate_route_score(new_route)
+            itinerary.daily_routes[day] = new_route
+            any_day_changed = True
+
+            if dropped_any:
+                stops = [origin] + [
+                    Point(v.poi.id, v.poi.location.latitude, v.poi.location.longitude) for v in placed
+                ]
+                rebuilt = self.router.day_route(stops, day_matrix, source)
+                rebuilt.legs = legs
+                day_routes[day] = rebuilt
+            else:
+                day_route.legs = legs
+
+        if any_day_changed:
+            _recalculate_totals(itinerary)
 
     def _alns_config(self) -> ALNSConfig:
         return ALNSConfig(
@@ -453,6 +596,9 @@ class PlannerService:
             )
 
             day_routes = self._day_routes(result.itinerary, origin, routed.matrix, routed.source)
+            self._apply_traffic_to_plan(
+                result.itinerary, day_routes, origin, routed.matrix, routed.source, plan_warnings
+            )
 
             for day_route in day_routes.values():
                 if day_route.warning and day_route.warning not in plan_warnings:
