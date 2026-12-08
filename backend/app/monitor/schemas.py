@@ -56,6 +56,9 @@ class ProposalOut(BaseModel):
     preview_itinerary: ItineraryOut
     explanation: str
     explanation_source: Literal["deterministic", "llm"]
+    benefit: Optional[float] = None          # decision score (None on proposals made before the score existed)
+    cost: Optional[float] = None
+    decision_reason: Optional[str] = None
 
 
 class CheckOut(BaseModel):

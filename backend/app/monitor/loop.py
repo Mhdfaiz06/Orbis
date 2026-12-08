@@ -21,6 +21,7 @@ from ..runtime.sim import SimUnavailable
 from . import config
 from .graph import run_check
 from .impact import trip_dates
+from .service import ForecastUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,12 @@ class MonitorLoop:
                         except SimUnavailable as e:
                             logger.warning("Monitor check skipped for %s: %s", itinerary_id, e)
                             skipped.append({"itinerary_id": itinerary_id, "reason": "simulator unreachable"})
+                            error = str(e)
+                            continue
+                        except ForecastUnavailable as e:  # stale or failed forecast: skip with a warning
+                            logger.warning("Monitor check skipped for %s: %s", itinerary_id, e)
+                            skipped.append({"itinerary_id": itinerary_id, "reason": f"forecast unavailable: {e}"})
+                            warnings.append(f"{itinerary_id}: {e}")
                             error = str(e)
                             continue
                         except Exception as e:  # one broken itinerary must not stop the loop; reported, not hidden

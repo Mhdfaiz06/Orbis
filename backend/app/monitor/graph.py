@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from ..observability import span
 from . import config
+from .decision import score
 from .impact import actionable, analyse, group_impacts, signature
 
 COMPONENT = "monitor"
@@ -38,6 +39,7 @@ class MonitorState(TypedDict, total=False):
     candidate: Any
     problems: list[str]
     proposal: Optional[dict]
+    score: Optional[dict]      # the decision score (benefit, cost, net, threshold, decision_reason)
     warnings: list[str]
 
 
@@ -73,7 +75,8 @@ def build_graph(service):
             if not groups:
                 reason = "no impact"
             elif not state.get("delay"):
-                reason = service.skip_reason(state["itinerary_id"], sig, state["now"])
+                reason = service.skip_reason(state["itinerary_id"], sig, state["now"],
+                                             sorted({i for g in groups for i in g.poi_ids}))
 
             decision = "skip" if reason else "propose"
             s.output = {"decision": decision, "reason": reason, "signature": sig}
@@ -100,26 +103,41 @@ def build_graph(service):
         warnings = list(state.get("warnings", []))
         proposal = None
 
+        skip_reason = state.get("skip_reason")
+        scored = None
+
         with span("monitor.notify", component=COMPONENT) as s:
             if state["decision"] == "propose" and not state.get("problems"):
-                region = state["stored"].region
-                proposal = service.make_proposal(state["stored"], state["groups"], state["candidate"],
-                                                 state["signature"], state["now"], service.region_names(region))
+                stored, groups, candidate = state["stored"], state["groups"], state["candidate"]
 
-                if not state.get("dry_run"):
-                    service.save_proposal(proposal, state["now"])
+                if not state.get("delay"):  # a delay the traveller reported is answered, not scored
+                    scored = score(groups, candidate.changes, state.get("snapshot"), stored,
+                                   service.threshold_for).as_dict()
 
-                warnings += state["candidate"].warnings
+                if scored is not None and not scored["propose"]:
+                    skip_reason = (f"not worth it: benefit {scored['benefit']:g} - cost {scored['cost']:g} "
+                                   f"= {scored['net']:g} < {scored['threshold']:g}")
+                    warnings.append(scored["decision_reason"])
+                    service.remember_not_worth(state["itinerary_id"], stored.version, state["signature"],
+                                               scored["kind"], scored)
+                else:
+                    proposal = service.make_proposal(stored, groups, candidate, state["signature"], state["now"],
+                                                     service.region_names(stored.region), scored)
+
+                    if not state.get("dry_run"):
+                        service.save_proposal(proposal, state["now"])
+
+                    warnings += candidate.warnings
             elif state["decision"] == "propose":
                 warnings.append(
                     f"No change proposed: no valid replan after {state['attempt']} attempt(s) "
                     f"({'; '.join(state['problems'][:3])})."
                 )
 
-            s.output = {"proposal": proposal["id"] if proposal else None, "skip_reason": state.get("skip_reason"),
-                        "warnings": warnings}
+            s.output = {"proposal": proposal["id"] if proposal else None, "skip_reason": skip_reason,
+                        "score": scored, "warnings": warnings}
 
-        return {"proposal": proposal, "warnings": warnings}
+        return {"proposal": proposal, "warnings": warnings, "skip_reason": skip_reason, "score": scored}
 
     def after_decide(state: MonitorState) -> str:
         return "propose" if state["decision"] == "propose" else "notify"

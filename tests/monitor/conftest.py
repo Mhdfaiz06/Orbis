@@ -74,5 +74,16 @@ def rain_over_two(monitor, itinerary_id: str):
 
 
 def spans(client, prefix="monitor."):
-    rows = [s for s in client.get("/api/traces", params={"limit": 1000}).json() if s["stage"].startswith(prefix)]
-    return sorted(rows, key=lambda s: s["started_at"])
+    every = client.get("/api/traces", params={"limit": 1000}).json()
+    rows = [s for s in every if s["stage"].startswith(prefix)]
+    parent = {s["span_id"]: s["parent_id"] for s in every}
+
+    def depth(span_id):
+        d = 0
+        while parent.get(span_id):
+            span_id, d = parent[span_id], d + 1
+        return d
+
+    # Spans are stored when they finish, and two spans can share a started_at on a coarse (Windows) clock; on a tie
+    # the enclosing span (monitor.tick) started first, so it sorts first.
+    return sorted(rows, key=lambda s: (s["started_at"], depth(s["span_id"])))

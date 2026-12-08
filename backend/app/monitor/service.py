@@ -17,6 +17,7 @@ from typing import Callable, Optional
 from ..conditions.data import load_calendar, load_climate, load_defaults, poi_meta
 from ..conditions.itinerary import fetch_forecast
 from ..conditions.models import Forecast
+from ..conditions.weather import WeatherFetchError
 from ..observability import new_id, span
 from ..conditions.evaluate import weather_windows
 from ..scheduling.edit_ops import apply_edit, day_request, shift_for_delay, try_insert_in_day
@@ -51,6 +52,10 @@ from .store import MonitorStore
 logger = logging.getLogger(__name__)
 
 REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other"}
+
+
+class ForecastUnavailable(RuntimeError):
+    """The forecast could not be fetched or is too old to trust: the check is skipped with a warning."""
 
 
 class ProposalStateError(ValueError):
@@ -132,6 +137,7 @@ class MonitorService:
         self.llm: Optional[Callable[[str], str]] = None
         self.mock_rain: dict[date, list[tuple[time, time]]] = {}
         self.runtime = None  # runtime.mode.RuntimeState, set by RuntimeState.attach (sim mode reads the simulator)
+        self._not_worth: dict[tuple[str, str], dict] = {}
         self._defaults: Optional[dict] = None
         self._calendar = None
 
@@ -189,7 +195,19 @@ class MonitorService:
         defaults, calendar, metas, closures = self.condition_inputs(stored)
         horizon = now + timedelta(hours=config.lookahead_hours() if lookahead_hours is None else lookahead_hours)
         dates = [d for d in trip_dates(stored.itinerary) if now.date() <= d <= horizon.date()]
-        forecast = self.forecast(stored, dates, now.date()) if dates else Forecast()
+
+        try:
+            forecast = self.forecast(stored, dates, now.date()) if dates else Forecast()
+        except WeatherFetchError as e:
+            raise ForecastUnavailable(f"Forecast unavailable: {e}") from e
+
+        fetched_at = getattr(forecast, "fetched_at", None)  # set by a caching provider; fresh fetches have none
+        max_age = timedelta(hours=config.stale_forecast_hours())
+
+        if fetched_at is not None and config.local_now() - fetched_at > max_age:
+            age = (config.local_now() - fetched_at).total_seconds() / 3600
+            raise ForecastUnavailable(f"Forecast is stale ({age:.1f} h old, limit {config.stale_forecast_hours():g} h).")
+
         return ConditionSnapshot(forecast=forecast, calendar=calendar, metas=metas, defaults=defaults,
                                  closures=closures, delay=delay, lookahead_hours=lookahead_hours)
 
@@ -215,7 +233,30 @@ class MonitorService:
 
         return pending
 
-    def skip_reason(self, itinerary_id: str, sig: str, now: datetime) -> Optional[str]:
+    # decision score (section 5B)
+
+    def threshold_for(self, kind: str) -> float:
+        """The net score a proposal of this kind needs (T7 scales it by the decline rate)."""
+
+        return config.decision_threshold()
+
+    def remember_not_worth(self, itinerary_id: str, version: int, sig: str, kind: str, scored: dict) -> None:
+        """Remember a 'not worth it' result so the loop does not replan the same thing every minute."""
+
+        self._not_worth[(itinerary_id, sig)] = {"version": version, "kind": kind,
+                                                "threshold": self.threshold_for(kind), "score": scored}
+
+    def skip_reason(self, itinerary_id: str, sig: str, now: datetime,
+                    poi_ids: Optional[list[str]] = None) -> Optional[str]:
+        known = self._not_worth.get((itinerary_id, sig))
+
+        if known is not None:
+            same_plan = known["version"] == self.repository.head(itinerary_id)
+
+            if same_plan and known["threshold"] == self.threshold_for(known["kind"]):
+                s = known["score"]
+                return f"not worth it: benefit {s['benefit']:g} - cost {s['cost']:g} = {s['net']:g} < {s['threshold']:g}"
+
         recent = now - timedelta(hours=config.dedup_hours())
 
         for p in self.store.list_proposals(itinerary_id):
@@ -227,6 +268,17 @@ class MonitorService:
 
             if p["status"] in ("pending", "accepted") and datetime.fromisoformat(p["created_at"]) >= recent:
                 return "already proposed"
+
+        if poi_ids:
+            # Two triggers on one stop (e.g. rain, then a delay the traveller reported): the monitor does not replace
+            # a pending proposal the traveller asked for on the same plan version, so they never take turns.
+            head = self.repository.head(itinerary_id)
+
+            for p in self.store.list_proposals(itinerary_id, "pending"):
+                covered = {i["poi_id"] for i in p.get("impacts", [])}
+
+                if p.get("source") == "user_delay" and p["base_version"] == head and covered & set(poi_ids):
+                    return f"already proposed: pending delay proposal {p['id']} covers these stops"
 
         return None
 
@@ -429,7 +481,7 @@ class MonitorService:
         return problems
 
     def make_proposal(self, stored: StoredItinerary, groups: list[ImpactGroup], candidate: Candidate,
-                      sig: str, now: datetime, region_names: set[str]) -> dict:
+                      sig: str, now: datetime, region_names: set[str], scored: Optional[dict] = None) -> dict:
         impacts: list[Impact] = [i for g in groups for i in g.impacts]
         arrivals = {
             v.poi.id: v.arrival_time
@@ -450,7 +502,13 @@ class MonitorService:
         preview = candidate.preview
         preview.summary = summary
 
+        if scored is not None:
+            text = f"{text.rstrip()} Why now: {scored['decision_reason']}"
+
         return {
+            "benefit": None if scored is None else scored["benefit"],
+            "cost": None if scored is None else scored["cost"],
+            "decision_reason": None if scored is None else scored["decision_reason"],
             "id": f"p_{new_id()}",
             "itinerary_id": stored.itinerary_id,
             "base_version": stored.version,

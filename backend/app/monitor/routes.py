@@ -32,7 +32,7 @@ from .schemas import (
     TickIn,
     TickOut,
 )
-from .service import MonitorService, ProposalStateError, conditions_hook
+from .service import ForecastUnavailable, MonitorService, ProposalStateError, conditions_hook
 from .store import ClosureNotFound, ProposalNotFound
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ def _error(e: Exception):
     if isinstance(e, WeatherFetchError):
         return _error_body(502, "unavailable", str(e))
 
-    if isinstance(e, SimUnavailable):
+    if isinstance(e, (SimUnavailable, ForecastUnavailable)):
         return _error_body(503, "unavailable", str(e))
 
     return _v1_error(e)

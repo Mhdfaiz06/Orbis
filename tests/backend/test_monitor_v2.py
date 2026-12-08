@@ -1,4 +1,5 @@
-"""Monitor v2 (Task Guide 2 v3, section 5). Part A: the always-on loop and GET /api/monitor/status.
+"""Monitor v2 (Task Guide 2 v3, section 5): A the always-on loop and GET /api/monitor/status, B the decision score,
+D failure handling.
 
 The loop's single-step function is called directly; no test sleeps.
 """
@@ -8,7 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.app.conditions.models import Forecast
+from backend.app.conditions.weather import WeatherFetchError
+from backend.app.monitor import config as monitor_config
 from backend.app.monitor import loop as loop_module
+from backend.app.monitor.decision import cost_terms, score
+from backend.app.monitor.impact import ConditionSnapshot, Impact, ImpactGroup
 from backend.app.monitor.loop import MonitorLoop
 from backend.app.runtime.mode import RuntimeState
 from tests.backend.test_edit_api import PREFS
@@ -163,3 +169,198 @@ def test_sim_clock_jump_triggers_a_step(monkeypatch):
     fake.down = True                      # unreachable simulator: no jump, no crash
     real.t += 2
     assert loop.due() is None
+
+
+# -- B. the decision score -------------------------------------------------------------
+
+from backend.app.conditions.models import HourForecast  # noqa: E402
+from backend.app.scheduling.models import VisitStatus  # noqa: E402
+
+DAY = datetime(2026, 11, 3)
+
+
+def _stored(*poi_ids, completed=()):
+    visits = [SimpleNamespace(poi=SimpleNamespace(id=p), status=VisitStatus.COMPLETED if p in completed else VisitStatus.PLANNED)
+              for p in poi_ids]
+    return SimpleNamespace(itinerary=SimpleNamespace(daily_routes={1: SimpleNamespace(visits=visits)}))
+
+
+def _rain_snapshot(pop):
+    hours = [HourForecast(at=DAY.replace(hour=h), pop=pop if 11 <= h < 14 else 0, mm=1.0 if 11 <= h < 14 else 0.0)
+             for h in range(24)]
+    return ConditionSnapshot(forecast=Forecast(hours=hours))
+
+
+def _impact(kind, poi, severity, h0=11, h1=14):
+    return Impact(kind, poi, 1, severity, f"{kind} at {poi}", (DAY.replace(hour=h0), DAY.replace(hour=h1)), poi)
+
+
+def _group(*impacts):
+    return [ImpactGroup(1, impacts[0].kind, list(impacts), impacts[0].window)]
+
+
+def _moved(poi, a, b):
+    return {"action": "moved", "day": 1, "poi_id": poi, "name": poi, "from": a, "to": b, "detail": ""}
+
+
+def test_cost_terms_from_changes():
+    changes = [_moved("a", "09:00", "10:30"), _moved("b", "11:00", "11:20"),
+               {"action": "removed", "poi_id": "c", "from": "12:00", "to": None},
+               {"action": "removed", "poi_id": "d", "from": "13:00", "to": None},
+               {"action": "added", "poi_id": "d", "from": None, "to": "16:00"}]
+    assert cost_terms(changes) == {"moved": 2, "dropped": 1, "shift_minutes": 90}
+
+
+def test_formula_numbers():
+    # B = medium (2) x rain 2.0 x 90% = 3.6 ; C = 0.5 x 1 moved + 1.0 x 0 dropped + 0.5 x 60/60 = 1.0
+    s = score(_group(_impact("rain", "a", "medium")), [_moved("a", "11:00", "12:00")], _rain_snapshot(90), _stored("a"))
+    assert (s.benefit, s.cost, s.net, s.threshold, s.propose) == (3.6, 1.0, 2.6, 1.0, True)
+    assert "rain (90% chance) at 1 stop" in s.decision_reason
+
+
+def test_low_rain_at_one_stop_is_skipped():
+    s = score(_group(_impact("rain", "a", "low")), [_moved("a", "11:00", "11:30"), _moved("b", "12:00", "12:30")],
+              _rain_snapshot(60), _stored("a", "b"))
+    # B = 1 x 2.0 x 0.6 = 1.2 ; C = 0.5 x 2 + 0.5 x 30/60 = 1.25 ; net -0.05 < 1.0
+    assert s.propose is False and s.decision_reason.startswith("Not worth it")
+
+
+EXPENSIVE = ([_moved(p, "09:00", "15:00") for p in "bcdefgh"]
+             + [{"action": "removed", "poi_id": p, "from": "11:00", "to": None} for p in "ijklm"])
+# B = 3 x 3.0 = 9 ; C = 0.5 x 7 + 1.0 x 5 + 0.5 x 360/60 = 11.5 ; net -2.5
+
+
+def test_high_closure_of_a_planned_stop_is_always_proposed():
+    s = score(_group(_impact("closure", "a", "high")), EXPENSIVE, None, _stored(*"abcdefghijklm"))
+    assert (s.benefit, s.cost) == (9.0, 11.5)
+    assert s.net < s.threshold and s.propose is True and "always proposed" in s.decision_reason
+
+
+def test_closure_of_a_completed_stop_is_scored_normally():
+    s = score(_group(_impact("closure", "a", "high")), EXPENSIVE, None, _stored(*"abcdefghijklm", completed={"a"}))
+    assert s.propose is False
+
+
+def test_threshold_from_env(monkeypatch):
+    monkeypatch.setenv("MONITOR_THRESHOLD", "3")
+    s = score(_group(_impact("rain", "a", "medium")), [_moved("a", "11:00", "12:00")], _rain_snapshot(90), _stored("a"))
+    assert s.threshold == 3.0 and s.propose is False
+
+
+def test_proposal_carries_benefit_cost_and_why_now(client, monitor, trip):  # noqa: F811
+    rain_over_two(monitor, trip["itinerary_id"])
+    assert len(client.post("/api/monitor/tick", json={}, headers={"X-Monitor-Token": TOKEN}).json()["proposals_created"]) == 1
+    (p,) = client.get("/api/proposals", params={"itinerary_id": trip["itinerary_id"], "status": "pending"}).json()
+    assert p["benefit"] > 0 and p["cost"] >= 0 and p["benefit"] - p["cost"] >= 1.0
+    assert "outweighs the change" in p["decision_reason"]
+    assert "Why now: " in p["explanation"]
+
+
+def test_not_worth_it_is_recorded_with_its_score_and_not_replanned(client, loop, monitor, trip, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MONITOR_THRESHOLD", "100")
+    rain_over_two(monitor, trip["itinerary_id"])
+    out = loop.step()
+    assert out["proposals_created"] == []
+    (skip,) = out["skipped"]
+    assert skip["reason"].startswith("not worth it: benefit ") and "< 100" in skip["reason"]
+    assert any(w.startswith(f"{trip['itinerary_id']}: Not worth it") for w in out["warnings"])
+
+    calls = []
+    real_propose = monitor.propose
+    monkeypatch.setattr(monitor, "propose", lambda *a, **k: calls.append(1) or real_propose(*a, **k))
+    again = loop.step()
+    assert again["skipped"][0]["reason"] == skip["reason"] and calls == []  # remembered, not replanned
+
+    monkeypatch.setenv("MONITOR_THRESHOLD", "1")  # a lower threshold scores it again and proposes
+    assert len(loop.step()["proposals_created"]) == 1
+
+
+def test_closure_proposes_even_with_a_high_threshold(client, loop, monitor, trip, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MONITOR_THRESHOLD", "100")
+    stop, day = trip["days"][0]["visits"][1], trip["days"][0]["date"]
+    client.post("/api/conditions/closures", json={"poi_id": stop["poi_id"], "from": f"{day}T00:00",
+                                                  "to": f"{day}T23:59", "reason": "Road blocked"})
+    out = loop.step()
+    assert len(out["proposals_created"]) == 1
+    (p,) = client.get("/api/proposals", params={"status": "pending"}).json()
+    assert p["source"] == "monitor_closure" and "always proposed" in p["decision_reason"]
+
+
+# -- D. failure handling -------------------------------------------------------------------
+
+
+def test_stale_forecast_skips_the_check(loop, monitor, trip):  # noqa: F811
+    def stale(stored, dates, today):
+        f = Forecast()
+        f.fetched_at = monitor_config.local_now() - timedelta(hours=4)
+        return f
+
+    monitor.forecast_provider = stale
+    out = loop.step()
+    assert out["skipped"][0]["reason"].startswith("forecast unavailable: Forecast is stale")
+    assert any("stale" in w for w in out["warnings"])
+    assert "stale" in loop.status()["last_error"]
+
+
+def test_forecast_port_failure_skips_the_check(client, loop, monitor, trip):  # noqa: F811
+    def broken(stored, dates, today):
+        raise WeatherFetchError("Open-Meteo request failed: timeout")
+
+    monitor.forecast_provider = broken
+    out = loop.step()
+    assert out["skipped"] == [{"itinerary_id": trip["itinerary_id"],
+                               "reason": "forecast unavailable: Forecast unavailable: Open-Meteo request failed: timeout"}]
+    assert "Open-Meteo" in loop.status()["last_error"]
+    r = client.post(f"/api/itineraries/{trip['itinerary_id']}/check")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "unavailable"
+
+
+def test_fresh_forecast_is_used(loop, monitor, trip):  # noqa: F811
+    def fresh(stored, dates, today):
+        f = Forecast()
+        f.fetched_at = monitor_config.local_now() - timedelta(minutes=30)
+        return f
+
+    monitor.forecast_provider = fresh
+    assert loop.step()["skipped"][0]["reason"] == "no impact"
+
+
+def test_two_triggers_on_one_stop_make_one_proposal(client, loop, monitor, trip):  # noqa: F811
+    """Rain on a stop, then the traveller reports a delay over the same stops: one pending proposal, and the loop does
+    not replace the traveller's delay proposal with the rain one again (they never take turns)."""
+
+    iid = trip["itinerary_id"]
+    (_, hit) = rain_over_two(monitor, iid)
+    rained = next(d for d in trip["days"] for v in d["visits"] if v["poi_id"] == hit[0])
+
+    def pending():
+        return client.get("/api/proposals", params={"itinerary_id": iid, "status": "pending"}).json()
+
+    assert len(loop.step()["proposals_created"]) == 1
+    assert [p["source"] for p in pending()] == ["monitor_rain"]
+
+    first = rained["visits"][0]
+    r = client.post(f"/api/itineraries/{iid}/delay", json={"minutes": 40, "from_time": first["arrival"], "day": rained["day"]})
+    assert r.status_code == 200 and r.json()["status"] == "proposal"
+    assert [p["source"] for p in pending()] == ["user_delay"]
+
+    for _ in range(2):  # the next loop steps keep the one pending proposal
+        out = loop.step()
+        assert out["proposals_created"] == []
+        assert out["skipped"][0]["reason"].startswith("already proposed")
+        assert [p["source"] for p in pending()] == ["user_delay"]
+
+
+def test_proposal_for_a_changed_trip_is_stale_at_accept(client, loop, monitor, trip):  # noqa: F811
+    iid = trip["itinerary_id"]
+    rain_over_two(monitor, iid)
+    (pid,) = loop.step()["proposals_created"]
+    first = trip["days"][0]["visits"][0]
+    applied = client.post(f"/api/itineraries/{iid}/delay",
+                          json={"minutes": 20, "from_time": first["arrival"], "day": 1, "commit": True}).json()
+    assert applied["version"] == 2
+
+    r = client.post(f"/api/proposals/{pid}/accept", json={"base_version": 1})
+    assert r.status_code == 409
+    statuses = {p["id"]: p["status"] for p in client.get("/api/proposals", params={"itinerary_id": iid}).json()}
+    assert statuses[pid] == "superseded"

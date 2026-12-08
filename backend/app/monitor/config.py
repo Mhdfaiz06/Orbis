@@ -51,7 +51,41 @@ def interval_s() -> float:
     return float(max(1, _int("MONITOR_INTERVAL_S", 60)))
 
 
-SIM_POLL_S = 2.0          # in sim mode the loop looks at the simulator clock this often (real seconds)
+# Decision score (section 5B): propose when benefit - cost >= threshold.
+#   benefit = sum(severity points x kind weight)      (rain weight x rain probability)
+#   cost    = COST_MOVED x moved + COST_DROPPED x dropped + COST_SHIFT_PER_HOUR x shift_minutes / 60
+SEVERITY_POINTS = {"low": 1, "medium": 2, "high": 3}
+KIND_WEIGHTS = {"closure": 3.0, "rain": 2.0, "delay": 1.5, "fog": 1.5, "peak": 0.5}
+COST_MOVED = 0.5
+COST_DROPPED = 1.0
+COST_SHIFT_PER_HOUR = 0.5
+
+
+def _float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+
+    if raw is None or raw.strip() == "":
+        return default
+
+    try:
+        return float(raw)
+    except ValueError as e:
+        raise ValueError(f"{name} must be a number, got '{raw}'.") from e
+
+
+def decision_threshold() -> float:
+    """MONITOR_THRESHOLD (default 1.0): the net score (benefit - cost) a proposal needs."""
+
+    return _float("MONITOR_THRESHOLD", 1.0)
+
+
+def stale_forecast_hours() -> float:
+    """A forecast older than this (MONITOR_STALE_HOURS, default 3) is not trusted: the check is skipped."""
+
+    return _float("MONITOR_STALE_HOURS", 3.0)
+
+
+SIM_POLL_S = 2.0         # in sim mode the loop looks at the simulator clock this often (real seconds)
 CLOCK_JUMP_MINUTES = 2.0  # a virtual-time move this far from what the speed predicts counts as a jump
 
 
