@@ -19,6 +19,7 @@ from ..conditions.itinerary import fetch_forecast
 from ..conditions.models import Forecast
 from ..conditions.weather import WeatherFetchError
 from ..observability import new_id, span
+from ..runtime.sim import SimUnavailable
 from ..conditions.evaluate import weather_windows
 from ..scheduling.edit_ops import apply_edit, day_request, shift_for_delay, try_insert_in_day
 from ..scheduling.models import VisitStatus
@@ -50,10 +51,11 @@ from .impact import (
 )
 from .store import MonitorStore
 from .traffic import TrafficImpact, traffic_impacts
+from .triggers import PredictedDelayImpact, closing_soon, predicted_delay
 
 logger = logging.getLogger(__name__)
 
-REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other"}
+REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other", "delay": "other"}
 
 
 class ForecastUnavailable(RuntimeError):
@@ -140,6 +142,7 @@ class MonitorService:
         self.mock_rain: dict[date, list[tuple[time, time]]] = {}
         self.runtime = None  # runtime.mode.RuntimeState, set by RuntimeState.attach (sim mode reads the simulator)
         self._not_worth: dict[tuple[str, str], dict] = {}
+        self._positions: dict[str, list[dict]] = {}  # itinerary_id -> last traveller positions (oldest first)
         self._defaults: Optional[dict] = None
         self._calendar = None
 
@@ -224,6 +227,40 @@ class MonitorService:
         windows, warnings = read_windows(lambda: self.runtime.traffic().windows())
         hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
         return traffic_impacts(stored, snapshot, windows, now, now + timedelta(hours=hours)), warnings
+
+    def position_readings(self, itinerary_id: str) -> tuple[list[dict], list[str]]:
+        """Read the traveller's latest position (sim: the simulator traveller; live: the phone stub, None for now) and
+        return the remembered readings, oldest first. A reading with the same `at` as the last one is not added."""
+
+        if self.runtime is None:
+            return list(self._positions.get(itinerary_id, [])), []
+
+        try:
+            position = self.runtime.positions().latest(itinerary_id)
+        except SimUnavailable as e:
+            return list(self._positions.get(itinerary_id, [])), [f"Traveller position unavailable ({e})."]
+
+        readings = self._positions.setdefault(itinerary_id, [])
+
+        if position:
+            if not readings or position.get("at") is None or readings[-1].get("at") != position.get("at"):
+                readings.append(dict(position))
+                del readings[:-config.POSITION_READINGS]
+
+        return list(readings), []
+
+    def trigger_impacts(self, stored: StoredItinerary, snapshot: ConditionSnapshot,
+                        now: datetime) -> tuple[list[Impact], list[str]]:
+        """Closing-soon and predicted-delay impacts (monitor/triggers.py), plus warnings."""
+
+        readings, warnings = self.position_readings(stored.itinerary_id)
+        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+        behind = (readings[-1].get("minutes_behind") or 0) if readings else 0
+        predicted = predicted_delay(stored.itinerary, snapshot, readings, now)
+        covered = {i.poi_id for i in predicted}
+        soon = [i for i in closing_soon(stored.itinerary, snapshot, now, now + timedelta(hours=hours), int(behind))
+                if i.poi_id not in covered]
+        return predicted + soon, warnings
 
     # lifecycle
 
@@ -515,8 +552,12 @@ class MonitorService:
                 delay: Optional[dict] = None, snapshot: Optional[ConditionSnapshot] = None) -> Candidate:
         """Attempt 1 for rain: weather-window repair (P1 edit ops). Later attempts and other kinds: backend replan."""
         try:
+            predicted = next((i for g in groups for i in g.impacts if isinstance(i, PredictedDelayImpact)), None)
+
             if delay is not None:
                 candidate = self._shift(stored, delay)
+            elif predicted is not None and predicted.delay:
+                candidate = self._shift(stored, predicted.delay)
             elif groups and all(isinstance(i, TrafficImpact) for g in groups for i in g.impacts):
                 candidate = self._traffic_retime(stored, groups)
             elif attempt == 1 and all(g.kind == "rain" for g in groups):

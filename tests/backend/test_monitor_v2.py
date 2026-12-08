@@ -379,6 +379,101 @@ def test_five_declines_turn_a_passing_rain_proposal_into_not_worth_it(loop, moni
     assert loop.status()["thresholds"]["rain"] == 6.0
 
 
+# -- E. closing-soon and predicted-delay triggers (T9) ----------------------------------------
+
+from backend.app.monitor.graph import run_check  # noqa: E402
+from backend.app.monitor.traffic import WEEKDAYS, closing_time  # noqa: E402
+from backend.app.monitor.triggers import PredictedDelayImpact, closing_soon, predicted_delay  # noqa: E402
+
+CLOSES = DAY.replace(hour=17)
+
+
+def _one_stop(minutes_before_close):
+    arrival = CLOSES - timedelta(minutes=minutes_before_close)
+    visit = SimpleNamespace(poi=SimpleNamespace(id="a", name="Tea Museum"), status=VisitStatus.PLANNED,
+                            arrival_time=arrival, departure_time=arrival + timedelta(minutes=20))
+    itinerary = SimpleNamespace(daily_routes={1: SimpleNamespace(visits=[visit])})
+    snapshot = ConditionSnapshot(forecast=Forecast(),
+                                 metas={"a": {"opening_hours": {WEEKDAYS[DAY.weekday()]: [["09:00", "17:00"]]}}})
+    return itinerary, snapshot
+
+
+def test_closing_soon_fires_at_40_minutes_not_at_50():
+    morning, horizon = DAY.replace(hour=7), DAY.replace(hour=23)
+    (impact,) = closing_soon(*_one_stop(40), morning, horizon)
+    assert (impact.kind, impact.severity, impact.poi_id) == ("delay", "medium", "a")
+    assert impact.detail == "Arriving 16:20, 40 min before Tea Museum closes at 17:00"
+    assert closing_soon(*_one_stop(50), morning, horizon) == []
+    assert closing_soon(*_one_stop(45), morning, horizon) != []          # the limit itself counts
+    assert closing_soon(*_one_stop(70), morning, horizon, minutes_behind=30) != []  # 30 min late: 40 left
+    assert closing_soon(*_one_stop(40), DAY.replace(hour=17), horizon) == []        # already past
+
+
+def _reading(at, behind, poi_id, eta=None):
+    r = {"itinerary_id": "x", "at": at.isoformat(), "status": "travelling", "next_poi_id": poi_id,
+         "minutes_behind": behind}
+    if eta is not None:
+        r["eta_next"] = eta.isoformat()
+    return r
+
+
+def test_predicted_delay_needs_a_rising_lateness_and_a_missed_closing():
+    itinerary, snapshot = _one_stop(30)  # planned 16:30, closes 17:00
+    t = DAY.replace(hour=15)
+    rising_late = [_reading(t, 10, "a"), _reading(t + timedelta(minutes=5), 40, "a")]
+    (impact,) = predicted_delay(itinerary, snapshot, rising_late, t)
+    assert isinstance(impact, PredictedDelayImpact) and (impact.kind, impact.severity) == ("delay", "high")
+    assert impact.detail.startswith("Running 40 min behind") and "after it closes at 17:00" in impact.detail
+    assert impact.delay == {"day": 1, "minutes": 40, "from_time": "15:00"}
+
+    assert predicted_delay(itinerary, snapshot, [_reading(t, 40, "a"), _reading(t, 40, "a")], t) == []  # not rising
+    assert predicted_delay(itinerary, snapshot, [_reading(t, 5, "a"), _reading(t, 20, "a")], t) == []   # still open
+    assert predicted_delay(itinerary, snapshot, rising_late[-1:], t) == []                              # one reading
+    assert predicted_delay(itinerary, snapshot, [], t) == []                                            # no position
+    eta = [_reading(t, 1, "a"), _reading(t, 2, "a", eta=CLOSES + timedelta(minutes=5))]
+    assert len(predicted_delay(itinerary, snapshot, eta, t)) == 1  # the simulator's ETA wins over the planned time
+
+
+def _last_stop_with_hours(monitor, stored):  # noqa: F811
+    _, _, metas, _ = monitor.condition_inputs(stored)
+    visits = stored.itinerary.daily_routes[1].visits
+    stop = next(v for v in reversed(visits) if closing_time(metas.get(v.poi.id), v.arrival_time))
+    return stop, closing_time(metas[stop.poi.id], stop.arrival_time)
+
+
+def test_predicted_delay_from_a_rising_sim_position(client, monitor, trip):  # noqa: F811
+    from tests.backend.test_runtime import FakeSim
+
+    fake = FakeSim()
+    client.app.state.runtime.client = fake
+    client.app.state.runtime.set_mode("sim")
+    iid = trip["itinerary_id"]
+    stored = monitor.repository.get(iid)
+    stop, closes = _last_stop_with_hours(monitor, stored)
+    snap = monitor.snapshot(stored, MORNING)
+
+    fake.position = None  # no traveller: the trigger does nothing
+    assert monitor.trigger_impacts(stored, snap, MORNING) == ([], [])
+
+    fake.position = _reading(MORNING, 10, stop.poi.id, eta=closes - timedelta(minutes=50))
+    assert monitor.trigger_impacts(stored, snap, MORNING)[0] == []  # one reading is not a trend
+    fake.position = _reading(MORNING + timedelta(minutes=2), 40, stop.poi.id, eta=closes + timedelta(minutes=20))
+    impacts, _ = monitor.trigger_impacts(stored, snap, MORNING)
+    assert [(i.kind, i.poi_id, i.severity) for i in impacts] == [("delay", stop.poi.id, "high")]
+
+    state = run_check(monitor, iid, MORNING, dry_run=True)  # the same reading again: still rising, still predicted
+    assert [i.poi_id for g in state["groups"] for i in g.impacts] == [stop.poi.id]
+    assert state["score"] is not None and state["score"]["kind"] == "delay"
+    if state["proposal"] is not None:
+        assert state["proposal"]["reason"].startswith("Running 40 min behind")
+
+
+def test_live_phone_positions_are_a_stub(client, monitor, trip):  # noqa: F811
+    stored = monitor.repository.get(trip["itinerary_id"])
+    assert client.app.state.runtime.positions().latest(trip["itinerary_id"]) is None
+    assert monitor.trigger_impacts(stored, monitor.snapshot(stored, MORNING), MORNING) == ([], [])
+
+
 # -- D. failure handling -------------------------------------------------------------------
 
 

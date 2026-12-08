@@ -63,8 +63,10 @@ def build_graph(service):
                 impacts = [i for i in impacts if i.kind == "delay"]
             else:  # sim mode: traffic windows that break the plan become delay impacts (monitor/traffic.py)
                 traffic, traffic_warnings = service.traffic_impacts(state["stored"], state["snapshot"], state["now"])
-                impacts += traffic
-                warnings += traffic_warnings
+                triggered, trigger_warnings = service.trigger_impacts(state["stored"], state["snapshot"], state["now"])
+                seen = {(i.kind, i.poi_id) for i in impacts + traffic}
+                impacts += traffic + [i for i in triggered if (i.kind, i.poi_id) not in seen]
+                warnings += traffic_warnings + trigger_warnings
 
             s.output = {"impacts": [{**i.as_dict(), "severity": i.severity} for i in impacts]}
 

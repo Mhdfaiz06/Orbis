@@ -83,6 +83,10 @@ def decision_threshold() -> float:
 # decision_threshold() x (1 + decline rate), so a kind the traveller keeps declining needs a bigger net score.
 LEARN_MIN_DECISIONS = 5
 
+# Closing soon (section 5E): a stop whose predicted arrival is this close to its closing time is a delay impact.
+CLOSING_SOON_MINUTES = 45
+POSITION_READINGS = 5  # traveller positions kept per itinerary (the predicted-delay trigger compares the last two)
+
 
 def stale_forecast_hours() -> float:
     """A forecast older than this (MONITOR_STALE_HOURS, default 3) is not trusted: the check is skipped."""

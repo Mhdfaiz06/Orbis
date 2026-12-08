@@ -26,6 +26,7 @@ class FakeSim(SimClient):
         self.closures: list[dict] = []
         self.crowd: list[dict] = []
         self.traffic: list[dict] = []
+        self.position = None
 
     def get(self, path, **params):
         self.calls.append(path)
@@ -48,7 +49,7 @@ class FakeSim(SimClient):
         if path == "/sim/traffic/windows":
             return self.traffic
         if path == "/sim/position":
-            return None
+            return self.position
         raise AssertionError(f"unexpected simulator path {path}")
 
 
