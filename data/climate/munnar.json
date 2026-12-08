@@ -1,22 +1,46 @@
 {
   "region": "munnar",
-  "source": "estimate",
-  "note": "PLACEHOLDER monthly climatology for Munnar, rough figures from general knowledge, used only beyond the forecast horizon and always shown as 'typical for this month'. Not a cited dataset.",
+  "source": "https://archive-api.open-meteo.com/v1/archive?latitude=10.09&longitude=77.06&start_date=1991-01-01&end_date=2020-12-31&daily=weather_code%2Ctemperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_sum&timezone=Asia%2FKolkata",
+  "dataset": {
+    "provider": "Open-Meteo Historical Weather Archive API (default endpoint; underlying reanalysis model not reported in API response metadata)",
+    "reference_period": "1991-01-01 to 2020-12-31 (30-year WMO climatological normal period, 10,958 daily observations)",
+    "requested_coordinates": { "latitude": 10.09, "longitude": 77.06 },
+    "grid_cell": { "latitude": 10.087873, "longitude": 77.06398, "elevation_m": 1485.0 },
+    "timezone": "Asia/Kolkata",
+    "parameters": {
+      "latitude": 10.09,
+      "longitude": 77.06,
+      "start_date": "1991-01-01",
+      "end_date": "2020-12-31",
+      "daily": ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum"],
+      "timezone": "Asia/Kolkata"
+    },
+    "method": {
+      "rain_days": "Mean count per calendar month of days with daily precipitation_sum >= 1.0 mm (WMO standard wet-day threshold) averaged over 30 years (1991-2020).",
+      "rain_mm": "Mean monthly total precipitation_sum (mm) averaged over the 30 years.",
+      "tmin": "Mean daily temperature_2m_min (deg C) across all days of the calendar month over 1991-2020.",
+      "tmax": "Mean daily temperature_2m_max (deg C) across all days of the calendar month over 1991-2020.",
+      "fog_days": "Unverified estimate (preserved placeholder values). Open-Meteo Historical Weather Archive API daily weather_code returned only [0, 1, 2, 3, 51, 53, 55, 61, 63, 65] across all 10,958 days (0.00 days/month with WMO fog codes 45/48), and visibility is not an exact fog-day measurement."
+    }
+  },
+  "fog_days_source": "estimate",
+  "fog_days_note": "Genuine fog-day counts are unavailable in the Open-Meteo Historical Weather Archive API response for this grid cell (0.00 days/month with WMO fog codes 45/48 across 1991-2020). Existing placeholder fog_days estimates are retained because the schema requires numeric fog_days for each month.",
+  "note": "Monthly climatology for Munnar used only beyond the forecast horizon and always shown as 'typical for this month'. rain_days, rain_mm, tmin, and tmax are computed from Open-Meteo Historical Weather Archive API (1991-2020; underlying reanalysis model not reported by the API metadata); fog_days remains an unverified placeholder ESTIMATE.",
   "todo": [
-    "Replace with values from a cited source (IMD climatological normals or Open-Meteo historical/climate API for 10.09N 77.06E) and put its URL in 'source'."
+    "Source verified station-level fog-day climatology for Munnar (e.g., IMD climatological table or observatory logs) to replace the placeholder 'fog_days' estimates."
   ],
   "months": {
-    "1":  { "rain_days": 2,  "rain_mm": 20,  "fog_days": 16, "tmin": 11, "tmax": 22 },
-    "2":  { "rain_days": 2,  "rain_mm": 25,  "fog_days": 12, "tmin": 12, "tmax": 24 },
-    "3":  { "rain_days": 4,  "rain_mm": 50,  "fog_days": 6,  "tmin": 14, "tmax": 25 },
-    "4":  { "rain_days": 9,  "rain_mm": 130, "fog_days": 6,  "tmin": 15, "tmax": 25 },
-    "5":  { "rain_days": 11, "rain_mm": 170, "fog_days": 8,  "tmin": 15, "tmax": 24 },
-    "6":  { "rain_days": 22, "rain_mm": 480, "fog_days": 18, "tmin": 15, "tmax": 21 },
-    "7":  { "rain_days": 25, "rain_mm": 620, "fog_days": 20, "tmin": 14, "tmax": 20 },
-    "8":  { "rain_days": 21, "rain_mm": 420, "fog_days": 18, "tmin": 14, "tmax": 20 },
-    "9":  { "rain_days": 14, "rain_mm": 230, "fog_days": 12, "tmin": 14, "tmax": 21 },
-    "10": { "rain_days": 15, "rain_mm": 290, "fog_days": 10, "tmin": 14, "tmax": 22 },
-    "11": { "rain_days": 9,  "rain_mm": 150, "fog_days": 14, "tmin": 13, "tmax": 21 },
-    "12": { "rain_days": 4,  "rain_mm": 50,  "fog_days": 17, "tmin": 12, "tmax": 21 }
+    "1":  { "rain_days": 5.4,  "rain_mm": 24.1,  "fog_days": 16, "tmin": 13.8, "tmax": 24.1 },
+    "2":  { "rain_days": 5.7,  "rain_mm": 31.5,  "fog_days": 12, "tmin": 14.4, "tmax": 25.6 },
+    "3":  { "rain_days": 11.0, "rain_mm": 72.2,  "fog_days": 6,  "tmin": 16.0, "tmax": 27.0 },
+    "4":  { "rain_days": 23.0, "rain_mm": 160.9, "fog_days": 6,  "tmin": 17.5, "tmax": 26.1 },
+    "5":  { "rain_days": 28.3, "rain_mm": 264.7, "fog_days": 8,  "tmin": 18.1, "tmax": 24.5 },
+    "6":  { "rain_days": 28.7, "rain_mm": 445.4, "fog_days": 18, "tmin": 17.5, "tmax": 22.1 },
+    "7":  { "rain_days": 29.5, "rain_mm": 432.5, "fog_days": 20, "tmin": 16.9, "tmax": 21.4 },
+    "8":  { "rain_days": 28.7, "rain_mm": 366.3, "fog_days": 18, "tmin": 16.8, "tmax": 21.8 },
+    "9":  { "rain_days": 25.7, "rain_mm": 270.5, "fog_days": 12, "tmin": 16.5, "tmax": 22.4 },
+    "10": { "rain_days": 26.6, "rain_mm": 355.7, "fog_days": 10, "tmin": 16.4, "tmax": 22.7 },
+    "11": { "rain_days": 22.9, "rain_mm": 284.9, "fog_days": 14, "tmin": 15.9, "tmax": 22.6 },
+    "12": { "rain_days": 13.2, "rain_mm": 103.7, "fog_days": 17, "tmin": 14.7, "tmax": 22.9 }
   }
 }
