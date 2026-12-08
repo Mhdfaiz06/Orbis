@@ -113,6 +113,10 @@ class RuntimeState:
     def traffic(self):
         return sim.SimTraffic(self.client) if self.is_sim else real.NoTraffic()
 
+    def traffic_rows(self) -> Optional[list[dict]]:
+        """Sim mode: the simulator's traffic windows. Live: None without calling anything (OSRM already has traffic)."""
+        return self.traffic().windows() if self.is_sim else None
+
     def positions(self):
         return sim.SimPositions(self.client) if self.is_sim else self._real_positions
 
@@ -121,6 +125,9 @@ class RuntimeState:
         """Make the monitor read time, forecast, closures and crowd through this runtime."""
         monitor.runtime = self
         monitor.clock = self.now
+        planner = getattr(monitor, "planner", None)
+        if planner is not None:
+            planner.traffic = self.traffic_rows
         if self.store is None:
             self.store = monitor.store
         self.on_switch(lambda _old, _new: clear_monitor_caches(monitor))

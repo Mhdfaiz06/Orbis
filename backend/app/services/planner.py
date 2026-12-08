@@ -40,6 +40,7 @@ from .pipeline import (
 )
 from .poi_repository import load_region_pois
 from .routing import START_ID, DayRoute, Point, Router, get_router
+from .traffic import TrafficSource, legs_in_traffic, read_windows, retime_with_traffic, traffic_matrix
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +255,26 @@ class PlannerService:
         self.settings = settings
         self.repository = repository
         self.router = router or get_router(settings.routing_mode)
+        # Sim mode: () -> the simulator's traffic windows (set by RuntimeState.attach); None (live) changes nothing.
+        self.traffic: Optional[TrafficSource] = None
+
+    def _apply_traffic(self, itinerary: Itinerary, matrix) -> tuple[dict, list[str]]:
+        """Slow the legs that depart inside a traffic window and re-time those days. Returns the matrix the route legs
+        should read and warnings. Without windows (always in live mode) the itinerary and matrix are untouched."""
+
+        windows, warnings = read_windows(self.traffic)
+        legs = legs_in_traffic(itinerary, matrix, windows)
+
+        if not legs:
+            return matrix, warnings
+
+        with span("routing.traffic", component="routing", input={"windows": len(windows), "legs": len(legs)}) as s:
+            routes, more = retime_with_traffic(itinerary, matrix, legs)
+            itinerary.daily_routes.update(routes)
+            _recalculate_totals(itinerary)
+            s.output = {"days": sorted(routes), "legs": [f"{leg.from_id}->{leg.to_id}" for leg in legs]}
+
+        return traffic_matrix(matrix, legs), warnings + more
 
     def _day_routes(self, itinerary: Itinerary, start: Point, matrix, source: str, days=None) -> dict[int, DayRoute]:
         """Geometry + legs per day; legs read from the same matrix the scheduler used."""
@@ -415,7 +436,9 @@ class PlannerService:
                 stage_hook=stage_hook,
             )
 
-            day_routes = self._day_routes(result.itinerary, origin, routed.matrix, routed.source)
+            leg_matrix, traffic_warnings = self._apply_traffic(result.itinerary, routed.matrix)
+            plan_warnings += traffic_warnings
+            day_routes = self._day_routes(result.itinerary, origin, leg_matrix, routed.source)
 
             for day_route in day_routes.values():
                 if day_route.warning and day_route.warning not in plan_warnings:

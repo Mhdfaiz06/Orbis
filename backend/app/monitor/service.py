@@ -32,6 +32,7 @@ from ..services.itinerary_store import (
     payload_to_dict,
 )
 from ..services.planner import PlannerService, ReplanError, compute_changes
+from ..services.traffic import read_windows, retime_with_traffic, traffic_matrix
 from . import config
 from .explain import explain
 from .impact import (
@@ -48,6 +49,7 @@ from .impact import (
     window_text,
 )
 from .store import MonitorStore
+from .traffic import TrafficImpact, traffic_impacts
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +212,18 @@ class MonitorService:
 
         return ConditionSnapshot(forecast=forecast, calendar=calendar, metas=metas, defaults=defaults,
                                  closures=closures, delay=delay, lookahead_hours=lookahead_hours)
+
+    def traffic_impacts(self, stored: StoredItinerary, snapshot: ConditionSnapshot,
+                        now: datetime) -> tuple[list[Impact], list[str]]:
+        """Sim mode only: delay impacts from simulator traffic windows that break the plan, plus warnings (an
+        unreachable simulator means no traffic and a warning). Live mode reads nothing."""
+
+        if not self._sim():
+            return [], []
+
+        windows, warnings = read_windows(lambda: self.runtime.traffic().windows())
+        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+        return traffic_impacts(stored, snapshot, windows, now, now + timedelta(hours=hours)), warnings
 
     # lifecycle
 
@@ -464,6 +478,34 @@ class MonitorService:
         changes = [_change_dict(c) for c in compute_changes(day, route, result.route)]
         return Candidate(derived, changes, _delta(itinerary, derived.itinerary), list(result.warnings))
 
+    def _traffic_retime(self, stored: StoredItinerary, groups: list[ImpactGroup]) -> Candidate:
+        """Traffic delay: re-time the day with the slowed legs (the scheduler drops a stop that no longer fits)."""
+
+        legs = {(leg.day, leg.from_id, leg.to_id): leg for g in groups for i in g.impacts
+                if isinstance(i, TrafficImpact) for leg in i.legs}
+        legs = list(legs.values())
+        routes, warnings = retime_with_traffic(stored.itinerary, stored.travel_matrix, legs)
+
+        if not routes:
+            raise ReplanError("; ".join(warnings) or "The day cannot be re-timed for traffic.")
+
+        updated = from_dicts(payload_to_dict(stored), assets_to_dict(stored))
+        changes = []
+
+        for day, route in sorted(routes.items()):
+            changes += [_change_dict(c) for c in compute_changes(day, stored.itinerary.daily_routes[day], route)]
+            updated.itinerary.daily_routes[day] = route
+
+        _recalculate(updated.itinerary)
+        derived = self._derive(stored, updated.itinerary, warnings)
+
+        if derived.start is not None:  # the route legs show the slowed minutes too
+            derived.day_routes.update(self.planner._day_routes(
+                derived.itinerary, derived.start, traffic_matrix(stored.travel_matrix, legs),
+                derived.routing.get("source", "haversine"), set(routes)))
+
+        return Candidate(derived, changes, _delta(stored.itinerary, derived.itinerary), warnings)
+
     def _derive(self, stored: StoredItinerary, itinerary, warnings: list[str]) -> StoredItinerary:
         from ..services.editing import EditService
 
@@ -475,6 +517,8 @@ class MonitorService:
         try:
             if delay is not None:
                 candidate = self._shift(stored, delay)
+            elif groups and all(isinstance(i, TrafficImpact) for g in groups for i in g.impacts):
+                candidate = self._traffic_retime(stored, groups)
             elif attempt == 1 and all(g.kind == "rain" for g in groups):
                 candidate = self._weather_repair(stored, groups, snapshot)
             else:

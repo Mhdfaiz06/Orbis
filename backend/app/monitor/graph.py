@@ -57,13 +57,18 @@ def build_graph(service):
     def impact(state: MonitorState) -> dict:
         with span("monitor.impact", component=COMPONENT, input={"now": state["now"].isoformat()}) as s:
             impacts = analyse(state["stored"].itinerary, state["snapshot"], state["now"])
+            warnings = list(state.get("warnings", []))
 
             if state.get("delay"):
                 impacts = [i for i in impacts if i.kind == "delay"]
+            else:  # sim mode: traffic windows that break the plan become delay impacts (monitor/traffic.py)
+                traffic, traffic_warnings = service.traffic_impacts(state["stored"], state["snapshot"], state["now"])
+                impacts += traffic
+                warnings += traffic_warnings
 
             s.output = {"impacts": [{**i.as_dict(), "severity": i.severity} for i in impacts]}
 
-        return {"impacts": impacts}
+        return {"impacts": impacts, "warnings": warnings}
 
     def decide(state: MonitorState) -> dict:
         with span("monitor.decide", component=COMPONENT) as s:
