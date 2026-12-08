@@ -15,6 +15,14 @@ class TickIn(BaseModel):
     itinerary_ids: list[str] = Field(default_factory=list)
 
 
+class ThresholdResetIn(BaseModel):
+    """{"kind": "rain"} resets one kind; {} resets every kind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Optional[str] = None
+
+
 class SkippedOut(BaseModel):
     itinerary_id: str
     reason: str

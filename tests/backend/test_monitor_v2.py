@@ -286,6 +286,99 @@ def test_closure_proposes_even_with_a_high_threshold(client, loop, monitor, trip
     assert p["source"] == "monitor_closure" and "always proposed" in p["decision_reason"]
 
 
+# -- C. learning from decisions (T7) ---------------------------------------------------------
+
+
+def _decide(monitor, declined=0, accepted=0, source="monitor_rain", at=MORNING - timedelta(hours=1)):  # noqa: F811
+    """Store decided proposals of one source directly (decisions on other itineraries count too)."""
+
+    for n, status in enumerate(["declined"] * declined + ["accepted"] * accepted):
+        monitor.store.add_proposal({
+            "id": f"p_{source}_{len(monitor.store.list_proposals())}", "itinerary_id": f"other_{n}",
+            "base_version": 1, "status": status, "source": source, "severity": "high", "signature": f"sig{n}",
+            "created_at": (at - timedelta(minutes=5)).isoformat(), "expires_at": None,
+            "decided_at": at.isoformat(), "impacts": []})
+
+
+def test_four_decisions_leave_the_threshold_alone(monitor):  # noqa: F811
+    _decide(monitor, declined=4)
+    assert monitor.decision_stats("rain") == {"accepted": 0, "declined": 4}
+    assert monitor.threshold_for("rain") == 1.0
+
+
+def test_five_rain_declines_double_the_rain_threshold_only(monitor):  # noqa: F811
+    _decide(monitor, declined=5)
+    assert monitor.threshold_for("rain") == 2.0  # 1.0 x (1 + 5/5)
+    assert monitor.threshold_for("closure") == 1.0
+    assert monitor.decision_stats("closure") == {"accepted": 0, "declined": 0}
+
+
+def test_four_declined_and_one_accepted(monitor):  # noqa: F811
+    _decide(monitor, declined=4, accepted=1)
+    assert monitor.threshold_for("rain") == 1.8  # 1.0 x (1 + 4/5)
+
+
+def test_learned_threshold_scales_the_base(monitor, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MONITOR_THRESHOLD", "1.5")
+    _decide(monitor, declined=2, accepted=4)
+    assert monitor.threshold_for("rain") == 2.0  # 1.5 x (1 + 2/6)
+
+
+def test_reset_brings_the_threshold_back_and_status_shows_it(client, monitor):  # noqa: F811
+    _decide(monitor, declined=4, accepted=1)
+    _decide(monitor, declined=5, source="monitor_fog")
+    s = client.get("/api/monitor/status").json()
+    assert set(s["thresholds"]) == set(monitor_config.KIND_WEIGHTS)
+    assert s["thresholds"]["rain"] == 1.8 and s["thresholds"]["fog"] == 2.0 and s["thresholds"]["closure"] == 1.0
+    assert s["decisions"]["rain"] == {"accepted": 1, "declined": 4}
+
+    assert client.post("/api/monitor/thresholds/reset", json={"kind": "rain"}).status_code == 401
+    assert client.post("/api/monitor/thresholds/reset", json={"kind": "snow"},
+                       headers={"X-Monitor-Token": TOKEN}).status_code == 422
+
+    r = client.post("/api/monitor/thresholds/reset", json={"kind": "rain"}, headers={"X-Monitor-Token": TOKEN})
+    assert r.status_code == 200 and r.json()["reset"] == ["rain"] and r.json()["thresholds"]["rain"] == 1.0
+    s = client.get("/api/monitor/status").json()
+    assert s["thresholds"]["rain"] == 1.0 and s["decisions"]["rain"] == {"accepted": 0, "declined": 0}
+    assert s["thresholds"]["fog"] == 2.0  # other kinds keep counting
+
+    r = client.post("/api/monitor/thresholds/reset", json={}, headers={"X-Monitor-Token": TOKEN})
+    assert sorted(r.json()["reset"]) == sorted(monitor_config.KIND_WEIGHTS)
+    assert client.get("/api/monitor/status").json()["thresholds"]["fog"] == 1.0
+
+    _decide(monitor, declined=5, at=MORNING + timedelta(hours=1))  # decisions after the reset count again
+    assert client.get("/api/monitor/status").json()["thresholds"]["rain"] == 2.0
+
+
+def test_learned_threshold_in_the_score(monitor):  # noqa: F811
+    # B = medium (2) x rain 2.0 x 60% = 2.4 ; C = 0.5 x 1 moved + 0.5 x 60/60 = 1.0 ; net 1.4
+    args = (_group(_impact("rain", "a", "medium")), [_moved("a", "11:00", "12:00")], _rain_snapshot(60), _stored("a"))
+    assert score(*args, threshold_for=monitor.threshold_for).propose is True  # 1.4 >= 1.0
+    _decide(monitor, declined=5)
+    s = score(*args, threshold_for=monitor.threshold_for)
+    assert s.threshold == 2.0 and s.propose is False and s.decision_reason.startswith("Not worth it")
+
+
+def test_five_declines_turn_a_passing_rain_proposal_into_not_worth_it(loop, monitor, trip, monkeypatch):  # noqa: F811
+    """End to end through the loop. The rain fixture nets about 5, above a doubled 1.0 too, so the base threshold here
+    is 3: the proposal passes at 3, and after five declines the learned 6 stops it."""
+
+    from backend.app.monitor.graph import run_check
+
+    monkeypatch.setenv("MONITOR_THRESHOLD", "3")
+    rain_over_two(monitor, trip["itinerary_id"])
+    before = run_check(monitor, trip["itinerary_id"], MORNING, dry_run=True)
+    assert before["proposal"] is not None and before["score"]["threshold"] == 3.0
+    assert 3.0 <= before["score"]["net"] < 6.0
+
+    _decide(monitor, declined=5)
+    out = loop.step()
+    assert out["proposals_created"] == []
+    (skip,) = out["skipped"]
+    assert skip["reason"].startswith("not worth it: ") and skip["reason"].endswith("< 6")
+    assert loop.status()["thresholds"]["rain"] == 6.0
+
+
 # -- D. failure handling -------------------------------------------------------------------
 
 

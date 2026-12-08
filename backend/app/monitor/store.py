@@ -33,6 +33,9 @@ class MonitorStore(Protocol):
     def add_closure(self, closure: dict) -> None: ...
     def list_closures(self, region: Optional[str] = None) -> list[dict]: ...
     def delete_closure(self, closure_id: str) -> None: ...
+    def decision_counts(self, source: str, since: Optional[str] = None) -> dict: ...
+    def set_threshold_reset(self, kind: str, at: str) -> None: ...
+    def threshold_resets(self) -> dict[str, str]: ...
 
 
 def _created(p: dict) -> str:
@@ -43,6 +46,7 @@ class InMemoryMonitorStore:
     def __init__(self) -> None:
         self._proposals: dict[str, dict] = {}
         self._closures: dict[str, dict] = {}
+        self._resets: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def add_proposal(self, proposal: dict) -> None:
@@ -87,6 +91,34 @@ class InMemoryMonitorStore:
             if self._closures.pop(closure_id, None) is None:
                 raise ClosureNotFound(closure_id)
 
+    def decision_counts(self, source: str, since: Optional[str] = None) -> dict:
+        """Accepted and declined proposals of one source (all itineraries), decided after `since` when given."""
+
+        after = None if since is None else datetime.fromisoformat(since)
+        out = {"accepted": 0, "declined": 0}
+
+        with self._lock:
+            for p in self._proposals.values():
+                if p["source"] != source or p["status"] not in out:
+                    continue
+
+                decided = p.get("decided_at")
+
+                if after is not None and (not decided or datetime.fromisoformat(decided) <= after):
+                    continue
+
+                out[p["status"]] += 1
+
+        return out
+
+    def set_threshold_reset(self, kind: str, at: str) -> None:
+        with self._lock:
+            self._resets[kind] = at
+
+    def threshold_resets(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._resets)
+
 
 def _aware(value: Optional[str]) -> Optional[datetime]:
     return None if not value else datetime.fromisoformat(value).replace(tzinfo=IST)
@@ -103,7 +135,8 @@ def _local(value) -> Optional[str]:
 
 
 class PostgresMonitorStore:
-    """orbis_proposals (payload = the whole proposal) and orbis_closures. Never run against a real database yet."""
+    """orbis_proposals (payload = the whole proposal), orbis_closures and orbis_threshold_resets. Never run against a
+    real database yet."""
 
     def __init__(self, dsn: str, connect: Optional[Callable] = None) -> None:
         import psycopg
@@ -210,6 +243,37 @@ class PostgresMonitorStore:
 
             if getattr(result, "rowcount", 1) == 0:
                 raise ClosureNotFound(closure_id)
+
+    def decision_counts(self, source: str, since: Optional[str] = None) -> dict:
+        sql = ("select status, count(*) from orbis_proposals where source = %s and status in ('accepted', 'declined')")
+        params: list = [source]
+
+        if since is not None:
+            sql += " and decided_at > %s"
+            params.append(_aware(since))
+
+        sql += " group by status"
+
+        with self._connect(self._dsn) as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+
+        out = {"accepted": 0, "declined": 0}
+        out.update({r[0]: int(r[1]) for r in rows if r[0] in out})
+        return out
+
+    def set_threshold_reset(self, kind: str, at: str) -> None:
+        with self._connect(self._dsn) as conn:
+            conn.execute(
+                "insert into orbis_threshold_resets (kind, reset_at) values (%s, %s)"
+                " on conflict (kind) do update set reset_at = excluded.reset_at",
+                (kind, _aware(at)),
+            )
+
+    def threshold_resets(self) -> dict[str, str]:
+        with self._connect(self._dsn) as conn:
+            rows = conn.execute("select kind, reset_at from orbis_threshold_resets").fetchall()
+
+        return {r[0]: _local(r[1]) for r in rows}
 
 
 def make_monitor_store(itinerary_store_kind: str, dsn: Optional[str] = None) -> MonitorStore:

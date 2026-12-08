@@ -231,4 +231,19 @@ class MonitorLoop:
             "last_proposals": self.last_proposals,
             "last_skipped": self.last_skipped,
             "ticks": self.ticks,
+            **self._learning(),
         }
+
+    def _learning(self) -> dict:
+        """Per-kind thresholds and decision counts (T7); a store failure never breaks the status route."""
+
+        learning = getattr(self.monitor, "learning_status", None)
+
+        if learning is None:
+            return {"thresholds": {}, "decisions": {}}
+
+        try:
+            return learning()
+        except Exception as e:
+            logger.warning("Monitor status could not read the decision counts: %s", e)
+            return {"thresholds": {}, "decisions": {}, "learning_error": f"{type(e).__name__}: {e}"}

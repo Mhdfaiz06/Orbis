@@ -29,6 +29,7 @@ from .schemas import (
     DelayOut,
     MockWeatherIn,
     ProposalOut,
+    ThresholdResetIn,
     TickIn,
     TickOut,
 )
@@ -87,15 +88,26 @@ def get_loop(request: Request) -> MonitorLoop:
     return loop
 
 
-@router.post("/api/monitor/tick", response_model=TickOut)
-def monitor_tick(body: TickIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
+def token_error(x_monitor_token: Optional[str], what: str = "the tick endpoint"):
+    """None when X-Monitor-Token matches MONITOR_TOKEN; otherwise the 503 / 401 error response."""
+
     expected = config.monitor_token()
 
     if not expected:
-        return _error_body(503, "unavailable", "MONITOR_TOKEN is not set on the server; the tick endpoint is disabled.")
+        return _error_body(503, "unavailable", f"MONITOR_TOKEN is not set on the server; {what} is disabled.")
 
     if not x_monitor_token or not hmac.compare_digest(x_monitor_token, expected):
         return _error_body(401, "unauthorized", "Missing or wrong X-Monitor-Token.")
+
+    return None
+
+
+@router.post("/api/monitor/tick", response_model=TickOut)
+def monitor_tick(body: TickIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
+    denied = token_error(x_monitor_token)
+
+    if denied is not None:
+        return denied
 
     # The same step the background loop runs; an explicit tick checks every itinerary (or the ones named).
     result = get_loop(request).step(ids=body.itinerary_ids, trigger="api")
@@ -112,6 +124,28 @@ def monitor_status(request: Request):
     """Is the loop running, when did it last check, what did it find (the panel shows "last ran 20 s ago")."""
 
     return get_loop(request).status()
+
+
+@router.post("/api/monitor/thresholds/reset")
+def reset_thresholds(body: ThresholdResetIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
+    """Decisions made before now stop counting towards the learned threshold of one kind ({"kind": "rain"}) or all ({})."""
+
+    denied = token_error(x_monitor_token, "the threshold reset")
+
+    if denied is not None:
+        return denied
+
+    if body.kind is not None and body.kind not in config.KIND_WEIGHTS:
+        return _error_body(422, "validation", f"kind must be one of {', '.join(config.KIND_WEIGHTS)}, got '{body.kind}'.")
+
+    monitor = get_monitor(request)
+
+    try:
+        now = _now(monitor)
+        kinds = monitor.reset_thresholds(body.kind, now)
+        return {"reset": kinds, "at": now.replace(microsecond=0).isoformat(), **monitor.learning_status()}
+    except Exception as e:
+        return _error(e)
 
 
 @router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)

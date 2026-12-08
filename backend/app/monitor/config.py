@@ -79,6 +79,11 @@ def decision_threshold() -> float:
     return _float("MONITOR_THRESHOLD", 1.0)
 
 
+# Learning from decisions (section 5C): once a kind has this many accepted + declined proposals, its threshold is
+# decision_threshold() x (1 + decline rate), so a kind the traveller keeps declining needs a bigger net score.
+LEARN_MIN_DECISIONS = 5
+
+
 def stale_forecast_hours() -> float:
     """A forecast older than this (MONITOR_STALE_HOURS, default 3) is not trusted: the check is skipped."""
 

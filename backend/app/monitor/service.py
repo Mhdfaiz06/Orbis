@@ -235,10 +235,41 @@ class MonitorService:
 
     # decision score (section 5B)
 
-    def threshold_for(self, kind: str) -> float:
-        """The net score a proposal of this kind needs (T7 scales it by the decline rate)."""
+    def decision_stats(self, kind: str) -> dict:
+        """{accepted, declined}: decided proposals of this kind on every itinerary, since the kind's last reset."""
 
-        return config.decision_threshold()
+        since = self.store.threshold_resets().get(kind)
+        return self.store.decision_counts(SOURCE_BY_KIND.get(kind, kind), since)
+
+    def threshold_for(self, kind: str) -> float:
+        """The net score a proposal of this kind needs: the base threshold, scaled by (1 + decline rate) once the
+        kind has LEARN_MIN_DECISIONS decisions (5 declines of 5 double it)."""
+
+        base = config.decision_threshold()
+        stats = self.decision_stats(kind)
+        decided = stats["accepted"] + stats["declined"]
+
+        if decided < config.LEARN_MIN_DECISIONS:
+            return round(base, 2)
+
+        return round(base * (1 + stats["declined"] / decided), 2)
+
+    def reset_thresholds(self, kind: Optional[str] = None, now: Optional[datetime] = None) -> list[str]:
+        """Decisions made before now stop counting for `kind` (every kind when None); returns the kinds reset."""
+
+        now = now or config.local_now()
+        kinds = [kind] if kind else list(config.KIND_WEIGHTS)
+
+        for k in kinds:
+            self.store.set_threshold_reset(k, _iso(now))
+
+        return kinds
+
+    def learning_status(self) -> dict:
+        """{"thresholds": {kind: T}, "decisions": {kind: {accepted, declined}}} for every kind in KIND_WEIGHTS."""
+
+        decisions = {k: self.decision_stats(k) for k in config.KIND_WEIGHTS}
+        return {"thresholds": {k: self.threshold_for(k) for k in config.KIND_WEIGHTS}, "decisions": decisions}
 
     def remember_not_worth(self, itinerary_id: str, version: int, sig: str, kind: str, scored: dict) -> None:
         """Remember a 'not worth it' result so the loop does not replan the same thing every minute."""
