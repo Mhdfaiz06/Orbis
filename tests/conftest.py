@@ -34,5 +34,8 @@ def offline_routing(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("ROUTING_MODE", "haversine")
     monkeypatch.setenv("ITINERARY_STORE", "memory")
+    # No background monitor thread and no simulator unless a test asks for them (tests call MonitorLoop.step()).
+    monkeypatch.setenv("MONITOR_AUTORUN", "false")
+    monkeypatch.setenv("RUNTIME_MODE", "live")
     monkeypatch.setattr(routing, "ROUTE_CACHE_DIR", tmp_path / "route_cache")
     monkeypatch.setattr(routing.requests, "get", _no_live_routing)

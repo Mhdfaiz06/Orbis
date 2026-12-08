@@ -14,9 +14,11 @@ from ..conditions.itinerary import build_itinerary_conditions
 from ..conditions.schemas import ConditionsOut
 from ..conditions.weather import WeatherFetchError, weather_mode
 from ..observability import span, trace
+from ..runtime.sim import SimUnavailable
 from ..schemas import ItineraryOut
 from . import config
 from .graph import run_check
+from .loop import MonitorLoop
 from .schemas import (
     AcceptIn,
     CheckOut,
@@ -60,6 +62,9 @@ def _error(e: Exception):
     if isinstance(e, WeatherFetchError):
         return _error_body(502, "unavailable", str(e))
 
+    if isinstance(e, SimUnavailable):
+        return _error_body(503, "unavailable", str(e))
+
     return _v1_error(e)
 
 
@@ -72,9 +77,18 @@ def proposal_out(monitor: MonitorService, proposal: dict) -> ProposalOut:
 
 # monitor
 
+def get_loop(request: Request) -> MonitorLoop:
+    loop = getattr(request.app.state, "monitor_loop", None)
+
+    if loop is None:
+        loop = request.app.state.monitor_loop = MonitorLoop(request.app.state.monitor,
+                                                            getattr(request.app.state, "runtime", None))
+
+    return loop
+
+
 @router.post("/api/monitor/tick", response_model=TickOut)
-def monitor_tick(body: TickIn, monitor: MonitorService = Depends(get_monitor),
-                 x_monitor_token: Optional[str] = Header(None)):
+def monitor_tick(body: TickIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
     expected = config.monitor_token()
 
     if not expected:
@@ -83,32 +97,21 @@ def monitor_tick(body: TickIn, monitor: MonitorService = Depends(get_monitor),
     if not x_monitor_token or not hmac.compare_digest(x_monitor_token, expected):
         return _error_body(401, "unauthorized", "Missing or wrong X-Monitor-Token.")
 
-    now = _now(monitor)
-    created, skipped, warnings = [], [], []
+    # The same step the background loop runs; an explicit tick checks every itinerary (or the ones named).
+    result = get_loop(request).step(ids=body.itinerary_ids, trigger="api")
 
-    with trace() as trace_id:
-        with span("monitor.tick", component="monitor", input={"itinerary_ids": body.itinerary_ids}) as s:
-            ids = body.itinerary_ids or monitor.repository.ids()
+    if result["now"] is None:
+        return _error_body(503, "unavailable", result["error"], {"skipped": result["skipped"]})
 
-            for itinerary_id in ids:
-                try:
-                    state = run_check(monitor, itinerary_id, now)
-                except Exception as e:  # one broken itinerary must not stop the tick; it is reported, not hidden
-                    logger.exception("Monitor check failed for %s", itinerary_id)
-                    skipped.append({"itinerary_id": itinerary_id, "reason": f"error: {type(e).__name__}: {e}"})
-                    continue
+    return TickOut(checked=result["checked"], proposals_created=result["proposals_created"],
+                   skipped=result["skipped"], warnings=result["warnings"], trace_id=result["trace_id"])
 
-                if state.get("proposal"):
-                    created.append(state["proposal"]["id"])
-                else:
-                    reason = state.get("skip_reason") or "no valid replan"
-                    skipped.append({"itinerary_id": itinerary_id, "reason": reason})
 
-                warnings += [f"{itinerary_id}: {w}" for w in state.get("warnings", [])]
+@router.get("/api/monitor/status")
+def monitor_status(request: Request):
+    """Is the loop running, when did it last check, what did it find (the panel shows "last ran 20 s ago")."""
 
-            s.output = {"checked": len(ids), "proposals_created": created, "skipped": skipped}
-
-    return TickOut(checked=len(ids), proposals_created=created, skipped=skipped, warnings=warnings, trace_id=trace_id)
+    return get_loop(request).status()
 
 
 @router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)

@@ -98,6 +98,24 @@ def protected_ids(stored: StoredItinerary) -> set[str]:
     return out
 
 
+def _merge_crowd(metas: dict[str, dict], rows: list[dict]) -> None:
+    """Add simulator crowd rows ({poi_id, from, to, level}) to each place's crowd_profile for that weekday."""
+
+    weekdays = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+    for row in rows:
+        meta = metas.get(row.get("poi_id"))
+
+        if meta is None:
+            continue
+
+        start, end = datetime.fromisoformat(row["from"]), datetime.fromisoformat(row["to"])
+        until = f"{end:%H:%M}" if end.date() == start.date() else "23:59"
+        meta["crowd_profile"] = list(meta.get("crowd_profile", [])) + [
+            {"level": row["level"], "from": f"{start:%H:%M}", "to": until, "days": weekdays[start.weekday()],
+             "source": row.get("source", "sim")}]
+
+
 def conditions_hook(name: str, input=None):
     """The conditions package's stage hook signature, as a span."""
 
@@ -113,6 +131,7 @@ class MonitorService:
         self.validator: Optional[Callable[[Candidate, ConditionSnapshot, list[ImpactGroup], datetime], list[str]]] = None
         self.llm: Optional[Callable[[str], str]] = None
         self.mock_rain: dict[date, list[tuple[time, time]]] = {}
+        self.runtime = None  # runtime.mode.RuntimeState, set by RuntimeState.attach (sim mode reads the simulator)
         self._defaults: Optional[dict] = None
         self._calendar = None
 
@@ -136,6 +155,13 @@ class MonitorService:
         point = stored.start
         lat, lon = (point.lat, point.lon) if point else (
             stored.pois[0].location.latitude, stored.pois[0].location.longitude)
+
+        if self._sim():
+            with conditions_hook("conditions.fetch", {"dates": [d.isoformat() for d in dates]}) as s:
+                forecast = self.runtime.forecast().forecast(lat, lon, dates, today)
+                s.output = {"sources": {d.isoformat(): "sim" for d in sorted(forecast.source_by_date)}}
+            return forecast
+
         return fetch_forecast(lat, lon, dates, today=today, stage_hook=conditions_hook,
                               climate=load_climate(stored.region), mock_rain=self.mock_rain)
 
@@ -144,7 +170,17 @@ class MonitorService:
 
         defaults, calendar = self._condition_data()
         metas = {row["poi_id"]: poi_meta(row, defaults) for row in self.planner._load_pois(stored.region)}
-        return defaults, calendar, metas, self.store.list_closures(stored.region)
+        closures = self.store.list_closures(stored.region)
+
+        if self._sim():
+            # Simulator closures and crowd join the manual ones; impact.py and graph.py are unchanged.
+            closures = closures + self.runtime.closures().list(stored.region)
+            _merge_crowd(metas, self.runtime.crowd().list())
+
+        return defaults, calendar, metas, closures
+
+    def _sim(self) -> bool:
+        return self.runtime is not None and self.runtime.is_sim
 
     def snapshot(self, stored: StoredItinerary, now: datetime, delay: Optional[dict] = None,
                  lookahead_hours: Optional[int] = None) -> ConditionSnapshot:

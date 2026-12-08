@@ -432,8 +432,14 @@ def weather(
     settings = get_settings()
 
     try:
-        provider = get_weather_provider(settings.weather_mode, parse_weather(settings.mock_weather))
+        from ..runtime.mode import get_runtime
+        from ..runtime.sim import SimUnavailable
+
+        mode = "sim" if get_runtime().is_sim else settings.weather_mode
+        provider = get_weather_provider(mode, parse_weather(settings.mock_weather))
         hours = provider.hourly(lat, lon, day)
+    except SimUnavailable as e:
+        return _error_body(503, "unavailable", str(e))
     except WeatherError as e:
         raise HTTPException(502, str(e)) from e
     except ValueError as e:

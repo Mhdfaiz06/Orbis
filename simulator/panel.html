@@ -14,6 +14,9 @@
   #clockmeta { color:#cbd5e1; font-size:13px; }
   #conn { margin-left:auto; font-size:12px; padding:3px 8px; border-radius:10px; background:#334155; }
   #conn.down { background:var(--bad); }
+  #monitor { margin-left:auto; font-size:12px; color:#cbd5e1; }
+  #monitor.warn { color:#fca5a5; }
+  #monitor + #conn { margin-left:0; }
   main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(320px, 1fr); gap:16px; padding:16px 22px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
@@ -65,6 +68,7 @@
     <input type="datetime-local" id="setnow" step="60">
     <button id="setnowbtn">Set time</button>
   </div>
+  <span id="monitor" title="Backend monitor (GET /api/monitor/status)">monitor: …</span>
   <span id="conn">connecting</span>
 </header>
 
@@ -221,6 +225,22 @@ async function poll() {
   catch (e) { $("conn").textContent = "simulator unreachable"; $("conn").className = "down"; }
 }
 
+let monitorStatus = null, monitorAt = 0;
+async function pollMonitor() {
+  try { monitorStatus = await api("/sim/monitor"); monitorAt = performance.now(); } catch (e) { monitorStatus = null; }
+  showMonitor();
+}
+function showMonitor() {
+  const el = $("monitor"), m = monitorStatus;
+  if (!m || !m.reachable) { el.textContent = "monitor: backend not reachable"; el.className = "warn"; return; }
+  let text = `monitor (${m.mode}${m.running ? "" : ", loop off"}): `;
+  if (m.seconds_since_last_tick == null) text += "not run yet";
+  else text += `last ran ${m.seconds_since_last_tick + Math.round((performance.now() - monitorAt) / 1000)} s ago · ${m.itineraries_checked} trip(s) · ${m.proposals_created} proposal(s)`;
+  if (m.last_error) text += ` · ${m.last_error}`;
+  el.textContent = text;
+  el.className = (m.last_error || !m.running || m.mode !== "sim") ? "warn" : "";
+}
+
 // -- loaders -----------------------------------------------------------------
 async function loadScenarios() {
   try {
@@ -262,8 +282,10 @@ $("scenarios").onclick = (ev) => {
   if (b) control(`/sim/control/scenario/${encodeURIComponent(b.dataset.scenario)}`, { itinerary_id: $("r-itin").value.trim() || null }, `Scenario ${b.dataset.scenario} applied`);
 };
 
-loadScenarios(); loadPois(); poll();
+loadScenarios(); loadPois(); poll(); pollMonitor();
 setInterval(poll, 2000);
+setInterval(pollMonitor, 5000);
+setInterval(showMonitor, 1000);
 setInterval(tick, 250);
 </script>
 </body>

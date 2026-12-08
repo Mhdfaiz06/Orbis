@@ -39,6 +39,22 @@ def propose_peak() -> bool:
     return (os.getenv("MONITOR_PROPOSE_PEAK") or "false").strip().lower() in ("1", "true", "yes")
 
 
+def autorun() -> bool:
+    """MONITOR_AUTORUN (default true): the monitor checks active trips by itself; false disables the loop."""
+
+    return (os.getenv("MONITOR_AUTORUN") or "true").strip().lower() in ("1", "true", "yes")
+
+
+def interval_s() -> float:
+    """MONITOR_INTERVAL_S (default 60): real seconds between loop checks (at least 1)."""
+
+    return float(max(1, _int("MONITOR_INTERVAL_S", 60)))
+
+
+SIM_POLL_S = 2.0          # in sim mode the loop looks at the simulator clock this often (real seconds)
+CLOCK_JUMP_MINUTES = 2.0  # a virtual-time move this far from what the speed predicts counts as a jump
+
+
 def monitor_token() -> str:
     return (os.getenv("MONITOR_TOKEN") or "").strip()
 

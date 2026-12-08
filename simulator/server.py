@@ -192,6 +192,17 @@ def get_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
     return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name} for s in demo_stops(world.clock.now())]}
 
 
+@app.get("/sim/monitor")
+def get_monitor_status():
+    """The backend's GET /api/monitor/status, for the panel ("monitor last ran 20 s ago")."""
+    try:
+        r = requests.get(f"{BACKEND_URL}/api/monitor/status", timeout=3)
+        r.raise_for_status()
+        return {"reachable": True, **r.json()}
+    except (requests.RequestException, ValueError):
+        return {"reachable": False}
+
+
 # -- control API --------------------------------------------------------------
 @app.post("/sim/control/weather")
 def control_weather(body: WeatherIn):
