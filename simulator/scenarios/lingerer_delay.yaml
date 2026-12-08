@@ -1,0 +1,8 @@
+name: lingerer_delay
+description: The traveller stays 50% longer at every stop and falls behind; later stops risk closing before arrival.
+steps:
+  - action: clock
+    time: "08:30"
+    speed: 60
+  - action: traveller
+    style: lingerer

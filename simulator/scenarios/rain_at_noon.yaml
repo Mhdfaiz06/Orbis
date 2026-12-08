@@ -1,0 +1,13 @@
+name: rain_at_noon
+description: A clear morning, then rain from 12:00 to 15:00 on the trip day. The monitor should propose moving outdoor stops.
+steps:
+  - action: clock
+    time: "08:00"
+    speed: 60
+  - action: traveller
+    style: punctual
+  - action: weather
+    day_offset: 0
+    from: "12:00"
+    to: "15:00"
+    condition: rain
