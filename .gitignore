@@ -28,3 +28,8 @@ htmlcov/
 Thumbs.db
 # OAuth client files must never be committed
 client_secret*.json
+
+# npm installs; the root package files are a local Supabase JS install, not part of the app
+node_modules/
+/package.json
+/package-lock.json
