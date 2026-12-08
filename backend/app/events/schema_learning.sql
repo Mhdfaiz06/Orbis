@@ -28,6 +28,10 @@ create table if not exists place_peak (
   poi_key text, weekday int, hour int, level real, n int,
   primary key (poi_key, weekday, hour));
 
+-- One row per learning job run (POST /api/learning/run, python -m learning.aggregate, the nightly n8n flow).
+create table if not exists learning_runs (
+  id bigserial primary key, ran_at timestamptz not null, took_ms int, rows jsonb, events int, simulated_events int);
+
 create index if not exists trip_events_type_ts on trip_events (type, ts);
 create index if not exists trip_events_itin on trip_events (itinerary_id);
 
@@ -37,3 +41,4 @@ alter table co_visits enable row level security;
 alter table leg_observations enable row level security;
 alter table leg_stats enable row level security;
 alter table place_peak enable row level security;
+alter table learning_runs enable row level security;

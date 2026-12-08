@@ -9,6 +9,7 @@ from agentic_ai.app.routes import router as agent_router
 
 from .api.providers import router as providers_router
 from .api.routes import router
+from .events.learning_routes import router as learning_router
 from .events.routes import router as events_router
 from .events.store import make_event_store
 from .groups.routes import router as groups_router
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(groups_router)
     app.include_router(runtime_router)
     app.include_router(events_router)
+    app.include_router(learning_router)
 
     @app.get("/")
     def root():
