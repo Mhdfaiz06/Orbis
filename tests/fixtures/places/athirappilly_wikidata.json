@@ -1,0 +1,14 @@
+{
+  "_comment": "TEST FIXTURE in the Wikidata Special:EntityData shape. Values are made up for tests; not real data.",
+  "entities": {
+    "Q_fixture_athirappilly": {
+      "id": "Q_fixture_athirappilly",
+      "labels": {"en": {"language": "en", "value": "Athirappilly Falls"}},
+      "aliases": {"en": [{"language": "en", "value": "Athirapally Falls"}]},
+      "claims": {
+        "P625": [{"mainsnak": {"datavalue": {"value": {"latitude": 10.28540, "longitude": 76.56990}}}}],
+        "P856": [{"mainsnak": {"datavalue": {"value": "https://athirappillyfalls.example.in/"}}}]
+      }
+    }
+  }
+}
