@@ -43,9 +43,14 @@ create table if not exists orbis_closures (
   from_ts timestamptz not null, to_ts timestamptz not null, reason text, source text default 'manual',
   created_at timestamptz default now());
 
+-- Monitor learning (T7): decisions on proposals of a kind count only after that kind's reset time.
+create table if not exists orbis_threshold_resets (
+  kind text primary key, reset_at timestamptz not null);
+
 create index if not exists orbis_itin_trip on orbis_itineraries (trip_code);
 create index if not exists orbis_prop_itin on orbis_proposals (itinerary_id, status);
 create index if not exists orbis_closures_poi on orbis_closures (poi_id, from_ts, to_ts);
+create index if not exists orbis_prop_source on orbis_proposals (source, status, decided_at);
 
 alter table orbis_trips enable row level security;
 alter table orbis_members enable row level security;
@@ -54,3 +59,4 @@ alter table orbis_itinerary_assets enable row level security;
 alter table orbis_itinerary_stops enable row level security;
 alter table orbis_proposals enable row level security;
 alter table orbis_closures enable row level security;
+alter table orbis_threshold_resets enable row level security;

@@ -1,0 +1,248 @@
+"""The virtual world: clock, weather, traffic, closures, crowd, travellers and a log.
+
+All control functions live here; the HTTP server and the scenario runner both call them.
+Inputs are validated here (ValueError on bad input) so every caller gets the same rules.
+"""
+
+from __future__ import annotations
+
+import itertools
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Optional
+
+from .clock import Clock
+from .events import EventLog, WorldEvent
+from .tracker import Stop, Traveller, demo_stops
+
+# Same values as backend WeatherCondition (backend/app/scheduling/models.py).
+CONDITIONS = ("clear", "cloudy", "rain", "heavy_rain", "storm", "hot", "unknown")
+CROWD_LEVELS = ("low", "medium", "high")
+MIN_TRAFFIC, MAX_TRAFFIC = 1.0, 3.0
+
+# Synthetic numbers per condition: precipitation mm/h, rain probability %, temperature C, WMO code.
+_WEATHER_ROWS = {
+    "clear": (0.0, 0, 24.0, 0),
+    "cloudy": (0.0, 10, 22.0, 3),
+    "rain": (2.5, 80, 20.0, 61),
+    "heavy_rain": (10.0, 95, 19.0, 65),
+    "storm": (20.0, 95, 19.0, 95),
+    "hot": (0.0, 0, 37.0, 0),
+    "unknown": (None, None, None, None),
+}
+DEFAULT_CONDITION = "clear"
+
+
+@dataclass(frozen=True)
+class WeatherWindow:
+    day: date
+    start: time
+    end: time
+    condition: str
+
+    def covers(self, at: datetime) -> bool:
+        return at.date() == self.day and self.start <= at.time() < self.end
+
+    def to_dict(self) -> dict:
+        return {"date": self.day.isoformat(), "from": self.start.strftime("%H:%M"),
+                "to": self.end.strftime("%H:%M"), "condition": self.condition}
+
+
+class World:
+    def __init__(self, clock: Optional[Clock] = None) -> None:
+        self.clock = clock or Clock()
+        self.lock = threading.RLock()
+        self._ids = itertools.count(1)
+        self.log = EventLog()
+        self._clear_state()
+
+    def _clear_state(self) -> None:
+        self.weather: list[WeatherWindow] = []
+        self.traffic: list[tuple[datetime, datetime, float]] = []
+        self.closures: list[dict] = []
+        self.crowd: list[dict] = []
+        self.travellers: dict[str, Traveller] = {}
+
+    def _record(self, kind: str, message: str, **data) -> None:
+        self.log.add(WorldEvent(kind=kind, message=message, virtual_at=self.clock.now(),
+                                real_at=datetime.now().replace(microsecond=0), data=data))
+
+    def _next_id(self, prefix: str) -> str:
+        return f"{prefix}-{next(self._ids)}"
+
+    # -- clock -------------------------------------------------------------
+    def set_clock(self, *, now: Optional[str] = None, speed: Optional[float] = None,
+                  paused: Optional[bool] = None, jump_minutes: Optional[float] = None) -> None:
+        with self.lock:
+            if now is not None:
+                self.clock.set(_dt(now))
+            if jump_minutes:
+                self.clock.jump(float(jump_minutes))
+            if speed is not None:
+                self.clock.set_speed(speed)
+            if paused is True:
+                self.clock.pause()
+            elif paused is False:
+                self.clock.resume()
+            c = self.clock.to_dict()
+            self._record("clock", f"clock {c['now']} at {c['speed']:g}x{' (paused)' if c['paused'] else ''}", **c)
+
+    # -- weather -----------------------------------------------------------
+    def add_weather(self, day, start, end, condition: str) -> dict:
+        condition = str(condition)
+        if condition not in CONDITIONS:
+            raise ValueError(f"condition must be one of {', '.join(CONDITIONS)}")
+        w = WeatherWindow(_date(day), _time(start), _time(end), condition)
+        if w.end <= w.start:
+            raise ValueError("'to' must be after 'from'")
+        with self.lock:
+            self.weather.append(w)
+            self._record("weather", f"{condition} on {w.day} {w.start:%H:%M}-{w.end:%H:%M}", **w.to_dict())
+        return w.to_dict()
+
+    def condition_at(self, at: datetime) -> str:
+        """The latest-added window covering `at` wins; otherwise the default."""
+        for w in reversed(self.weather):
+            if w.covers(at):
+                return w.condition
+        return DEFAULT_CONDITION
+
+    def hourly_weather(self, day) -> list[dict]:
+        d = _date(day)
+        rows = []
+        with self.lock:
+            for h in range(24):
+                at = datetime.combine(d, time(h))
+                cond = self.condition_at(at)
+                mm, pop, temp, code = _WEATHER_ROWS[cond]
+                rows.append({"at": at.isoformat(timespec="minutes"), "condition": cond,
+                             "precipitation_mm": mm, "precipitation_probability": pop,
+                             "temperature_c": temp, "weather_code": code})
+        return rows
+
+    # -- traffic -----------------------------------------------------------
+    def add_traffic(self, start, end, factor: float) -> dict:
+        a, b, f = _dt(start), _dt(end), float(factor)
+        if b <= a:
+            raise ValueError("'to' must be after 'from'")
+        if not MIN_TRAFFIC <= f <= MAX_TRAFFIC:
+            raise ValueError(f"factor must be between {MIN_TRAFFIC} and {MAX_TRAFFIC}")
+        with self.lock:
+            self.traffic.append((a, b, f))
+            self._record("traffic", f"traffic x{f:g} {a:%d %b %H:%M}-{b:%H:%M}", **_traffic_dict(a, b, f))
+        return _traffic_dict(a, b, f)
+
+    def traffic_factor(self, at: datetime) -> float:
+        return max((f for a, b, f in self.traffic if a <= at < b), default=1.0)
+
+    def traffic_windows(self) -> list[dict]:
+        return [_traffic_dict(a, b, f) for a, b, f in self.traffic]
+
+    # -- closures ----------------------------------------------------------
+    def add_closure(self, poi_id: str, start, end, reason: str = "", region: str = "munnar") -> dict:
+        if not str(poi_id).strip():
+            raise ValueError("poi_id is required")
+        a, b = _dt(start), _dt(end)
+        if b <= a:
+            raise ValueError("'to' must be after 'from'")
+        row = {"id": self._next_id("sim-closure"), "region": region, "poi_id": str(poi_id),
+               "from_ts": a.isoformat(timespec="minutes"), "to_ts": b.isoformat(timespec="minutes"),
+               "reason": str(reason)[:200], "source": "sim"}
+        with self.lock:
+            self.closures.append(row)
+            self._record("closure", f"{poi_id} closed {a:%d %b %H:%M}-{b:%H:%M}" + (f" ({reason})" if reason else ""), **row)
+        return row
+
+    # -- crowd -------------------------------------------------------------
+    def add_crowd(self, poi_id: str, start, end, level: str) -> dict:
+        if level not in CROWD_LEVELS:
+            raise ValueError(f"level must be one of {', '.join(CROWD_LEVELS)}")
+        if not str(poi_id).strip():
+            raise ValueError("poi_id is required")
+        a, b = _dt(start), _dt(end)
+        if b <= a:
+            raise ValueError("'to' must be after 'from'")
+        row = {"id": self._next_id("sim-crowd"), "poi_id": str(poi_id), "from": a.isoformat(timespec="minutes"),
+               "to": b.isoformat(timespec="minutes"), "level": level, "source": "sim"}
+        with self.lock:
+            self.crowd.append(row)
+            self._record("crowd", f"{poi_id} crowd {level} {a:%d %b %H:%M}-{b:%H:%M}", **row)
+        return row
+
+    # -- traveller ---------------------------------------------------------
+    def start_traveller(self, itinerary_id: str, style: str = "punctual",
+                        stops: Optional[list[dict]] = None) -> dict:
+        if not str(itinerary_id).strip():
+            raise ValueError("itinerary_id is required")
+        parsed = [Stop.from_dict(s) for s in stops] if stops else demo_stops(self.clock.now())
+        t = Traveller(str(itinerary_id), parsed, style)
+        with self.lock:
+            self.travellers[t.itinerary_id] = t
+            self._record("traveller", f"traveller {style} started on {itinerary_id} ({len(parsed)} stops)",
+                         itinerary_id=t.itinerary_id, style=style)
+        return t.to_dict()
+
+    def position_for(self, itinerary_id: str) -> Optional[dict]:
+        with self.lock:
+            t = self.travellers.get(itinerary_id)
+            if t is None:
+                return None
+            return t.position(self.clock.now(), self.traffic_factor)
+
+    # -- whole world -------------------------------------------------------
+    def reset(self) -> None:
+        with self.lock:
+            self._clear_state()
+            self.clock = Clock(real=self.clock._real)
+            self.log.clear()
+            self._record("reset", "world reset")
+
+    def state(self) -> dict:
+        with self.lock:
+            return {
+                "clock": self.clock.to_dict(),
+                "weather": [w.to_dict() for w in self.weather],
+                "traffic": self.traffic_windows(),
+                "closures": list(self.closures),
+                "crowd": list(self.crowd),
+                "travellers": [{"itinerary_id": i, "style": t.style, "position": self.position_for(i)}
+                               for i, t in self.travellers.items()],
+                "log": [e.to_dict() for e in self.log.items()][-50:],
+            }
+
+
+def _traffic_dict(a: datetime, b: datetime, f: float) -> dict:
+    return {"from": a.isoformat(timespec="minutes"), "to": b.isoformat(timespec="minutes"), "factor": f}
+
+
+def _date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as e:
+        raise ValueError(f"bad date {value!r}, expected YYYY-MM-DD") from e
+
+
+def _time(value) -> time:
+    if isinstance(value, time):
+        return value
+    s = str(value)
+    if s in ("24:00", "24:00:00"):
+        return time(23, 59, 59)
+    try:
+        return time.fromisoformat(s)
+    except ValueError as e:
+        raise ValueError(f"bad time {value!r}, expected HH:MM") from e
+
+
+def _dt(value) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None, microsecond=0)
+    try:
+        return datetime.fromisoformat(str(value)).replace(tzinfo=None, microsecond=0)
+    except ValueError as e:
+        raise ValueError(f"bad datetime {value!r}, expected YYYY-MM-DDTHH:MM") from e

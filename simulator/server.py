@@ -1,0 +1,256 @@
+"""Orbis simulator HTTP service.
+
+    uvicorn simulator.server:app --port 8100
+
+Read endpoints (/sim/clock, /sim/weather/hourly, /sim/traffic/windows, /sim/closures,
+/sim/crowd, /sim/position) are what the backend's sim adapters call. The control API
+(/sim/control/*) and the god-mode panel (/) change the world. Errors use the backend's
+envelope: {"error": {"code", "message", "details"}}.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import date
+from pathlib import Path
+from typing import Literal, Optional
+
+import requests
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .runner import ScenarioNotFound, list_scenarios, run_scenario
+from .tracker import STYLES, demo_stops
+from .world import CONDITIONS, CROWD_LEVELS, World
+
+BACKEND_URL = os.getenv("SIM_BACKEND_URL", "http://localhost:8000").rstrip("/")
+PANEL = Path(__file__).parent / "panel.html"
+
+app = FastAPI(title="Orbis simulator", version="1.0.0")
+world = World()
+
+
+# -- error envelope ---------------------------------------------------------
+_CODES = {400: "invalid_request", 404: "not_found", 405: "method_not_allowed", 422: "invalid_request",
+          503: "unavailable"}
+
+
+def _error(status: int, message: str, details: Optional[dict] = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {
+        "code": _CODES.get(status, "error"), "message": message, "details": details or {}}})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(_req: Request, exc: StarletteHTTPException):
+    return _error(exc.status_code, str(exc.detail))
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_req: Request, exc: RequestValidationError):
+    errors = [{"loc": list(e.get("loc", [])), "msg": e.get("msg", "")} for e in exc.errors()]
+    return _error(422, "The request is not valid.", {"errors": errors})
+
+
+@app.exception_handler(ValueError)
+async def _value_error(_req: Request, exc: ValueError):
+    return _error(400, str(exc))
+
+
+# -- request bodies -----------------------------------------------------------
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class WeatherIn(_Body):
+    date: date
+    from_: str = Field(alias="from", pattern=r"^\d{2}:\d{2}$")
+    to: str = Field(pattern=r"^\d{2}:\d{2}$")
+    condition: Literal[CONDITIONS]  # type: ignore[valid-type]
+
+
+class TrafficIn(_Body):
+    from_: str = Field(alias="from")
+    to: str
+    factor: float = Field(ge=1.0, le=3.0)
+
+
+class ClosureIn(_Body):
+    poi_id: str = Field(min_length=1)
+    from_: str = Field(alias="from")
+    to: str
+    reason: str = Field(default="", max_length=200)
+    region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
+
+
+class CrowdIn(_Body):
+    poi_id: str = Field(min_length=1)
+    from_: str = Field(alias="from")
+    to: str
+    level: Literal[CROWD_LEVELS]  # type: ignore[valid-type]
+
+
+class ClockIn(_Body):
+    now: Optional[str] = None
+    speed: Optional[float] = Field(default=None, gt=0, le=3600)
+    paused: Optional[bool] = None
+    jump_minutes: Optional[float] = Field(default=None, ge=-10080, le=10080)
+
+
+class StopIn(_Body):
+    poi_id: str
+    name: str = ""
+    lat: float
+    lon: float
+    arrival: str
+    departure: str
+
+
+class TravellerIn(_Body):
+    itinerary_id: str = Field(min_length=1)
+    style: Literal[tuple(STYLES)] = "punctual"  # type: ignore[valid-type]
+    stops: Optional[list[StopIn]] = None
+
+
+class ScenarioIn(_Body):
+    itinerary_id: Optional[str] = None
+
+
+# -- panel and health ---------------------------------------------------------
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def panel():
+    return PANEL.read_text(encoding="utf-8")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service": "orbis-simulator"}
+
+
+# -- read endpoints (the backend's sim adapters call these) -------------------
+@app.get("/sim/clock")
+def get_clock():
+    return world.clock.to_dict()
+
+
+@app.get("/sim/weather/hourly")
+def get_weather(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180), date: date = Query()):
+    # One world for the whole region: lat/lon are accepted for shape parity with the real API.
+    return world.hourly_weather(date)
+
+
+@app.get("/sim/traffic/windows")
+def get_traffic():
+    return world.traffic_windows()
+
+
+@app.get("/sim/closures")
+def get_closures():
+    return list(world.closures)
+
+
+@app.get("/sim/crowd")
+def get_crowd():
+    return list(world.crowd)
+
+
+@app.get("/sim/position")
+def get_position(itinerary_id: str):
+    p = world.position_for(itinerary_id)
+    if p is None:
+        raise HTTPException(404, "No simulated traveller for this itinerary.")
+    return p
+
+
+@app.get("/sim/state")
+def get_state():
+    return world.state()
+
+
+@app.get("/sim/scenarios")
+def get_scenarios():
+    return list_scenarios()
+
+
+@app.get("/sim/pois")
+def get_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
+    """Place picker for the panel. Proxies the backend's /api/pois (avoids browser CORS);
+    falls back to the demo stops when the backend is not running."""
+    try:
+        r = requests.get(f"{BACKEND_URL}/api/pois", params={"region": region}, timeout=3)
+        r.raise_for_status()
+        data = r.json()
+        items = data.get("pois", data) if isinstance(data, dict) else data
+        pois = [{"poi_id": str(p.get("poi_id") or p.get("id") or p.get("key")), "name": p.get("name", "")}
+                for p in items if isinstance(p, dict)]
+        if pois:
+            return {"source": "backend", "pois": pois}
+    except (requests.RequestException, ValueError):
+        pass
+    return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name} for s in demo_stops(world.clock.now())]}
+
+
+@app.get("/sim/monitor")
+def get_monitor_status():
+    """The backend's GET /api/monitor/status, for the panel ("monitor last ran 20 s ago")."""
+    try:
+        r = requests.get(f"{BACKEND_URL}/api/monitor/status", timeout=3)
+        r.raise_for_status()
+        return {"reachable": True, **r.json()}
+    except (requests.RequestException, ValueError):
+        return {"reachable": False}
+
+
+# -- control API --------------------------------------------------------------
+@app.post("/sim/control/weather")
+def control_weather(body: WeatherIn):
+    world.add_weather(body.date, body.from_, body.to, body.condition)
+    return world.state()
+
+
+@app.post("/sim/control/traffic")
+def control_traffic(body: TrafficIn):
+    world.add_traffic(body.from_, body.to, body.factor)
+    return world.state()
+
+
+@app.post("/sim/control/closure")
+def control_closure(body: ClosureIn):
+    world.add_closure(body.poi_id, body.from_, body.to, body.reason, body.region)
+    return world.state()
+
+
+@app.post("/sim/control/crowd")
+def control_crowd(body: CrowdIn):
+    world.add_crowd(body.poi_id, body.from_, body.to, body.level)
+    return world.state()
+
+
+@app.post("/sim/control/clock")
+def control_clock(body: ClockIn):
+    world.set_clock(now=body.now, speed=body.speed, paused=body.paused, jump_minutes=body.jump_minutes)
+    return world.state()
+
+
+@app.post("/sim/control/traveller")
+def control_traveller(body: TravellerIn):
+    stops = [s.model_dump() for s in body.stops] if body.stops else None
+    world.start_traveller(body.itinerary_id, body.style, stops)
+    return world.state()
+
+
+@app.post("/sim/control/scenario/{name}")
+def control_scenario(name: str, body: Optional[ScenarioIn] = None):
+    try:
+        run_scenario(world, name, body.itinerary_id if body else None)
+    except ScenarioNotFound:
+        raise HTTPException(404, f"Unknown scenario: {name}.")
+    return world.state()
+
+
+@app.post("/sim/control/reset")
+def control_reset():
+    world.reset()
+    return world.state()

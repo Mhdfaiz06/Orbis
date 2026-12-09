@@ -26,7 +26,7 @@ class FakeResult:
 
 class FakeDB:
     def __init__(self):
-        self.proposals, self.closures, self.sql = {}, {}, []
+        self.proposals, self.closures, self.resets, self.sql = {}, {}, {}, []
 
     def connect(self, dsn):
         assert dsn == "postgresql://fake"
@@ -51,14 +51,16 @@ class FakeConn:
 
         if sql.startswith("insert into orbis_proposals"):
             *cols, pid = params
-            db.proposals[pid] = {"itinerary_id": cols[0], "status": cols[2], "payload": payload(cols[6]), "created": cols[7]}
+            db.proposals[pid] = {"itinerary_id": cols[0], "status": cols[2], "source": cols[3], "payload": payload(cols[6]),
+                                 "created": cols[7], "decided": cols[9]}
             return FakeResult()
 
         if sql.startswith("update orbis_proposals"):
             *cols, pid = params
             if pid not in db.proposals:
                 return FakeResult(rowcount=0)
-            db.proposals[pid] = {"itinerary_id": cols[0], "status": cols[2], "payload": payload(cols[6]), "created": cols[7]}
+            db.proposals[pid] = {"itinerary_id": cols[0], "status": cols[2], "source": cols[3], "payload": payload(cols[6]),
+                                 "created": cols[7], "decided": cols[9]}
             return FakeResult()
 
         if sql.startswith("select payload from orbis_proposals where id"):
@@ -83,6 +85,22 @@ class FakeConn:
 
         if sql.startswith("delete from orbis_closures"):
             return FakeResult(rowcount=1 if db.closures.pop(params[0], None) else 0)
+
+        if sql.startswith("select status, count(*) from orbis_proposals"):
+            rows = [r for r in db.proposals.values() if r["source"] == params[0] and r["status"] in ("accepted", "declined")]
+            if "decided_at > %s" in sql:
+                rows = [r for r in rows if r["decided"] is not None and r["decided"] > params[1]]
+            counts = {}
+            for r in rows:
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+            return FakeResult(list(counts.items()))
+
+        if sql.startswith("insert into orbis_threshold_resets"):
+            db.resets[params[0]] = params[1]
+            return FakeResult()
+
+        if sql.startswith("select kind, reset_at from orbis_threshold_resets"):
+            return FakeResult(list(db.resets.items()))
 
         raise AssertionError(f"unexpected SQL {sql}")
 
@@ -131,6 +149,26 @@ def test_closures_round_trip(store):
 
     with pytest.raises(ClosureNotFound):
         store.delete_closure("c1")
+
+
+def test_decision_counts_and_resets(store):
+    def decided(pid, status, at, source="monitor_rain"):
+        return {**proposal(pid, status), "source": source, "decided_at": at}
+
+    store.add_proposal(decided("p1", "declined", "2026-11-03T08:00:00"))
+    store.add_proposal(decided("p2", "declined", "2026-11-03T09:00:00"))
+    store.add_proposal(decided("p3", "accepted", "2026-11-03T10:00:00"))
+    store.add_proposal(decided("p4", "declined", "2026-11-03T10:00:00", source="monitor_closure"))
+    store.add_proposal(proposal("p5"))  # pending: not a decision
+
+    assert store.decision_counts("monitor_rain") == {"accepted": 1, "declined": 2}
+    assert store.decision_counts("monitor_rain", "2026-11-03T08:00:00") == {"accepted": 1, "declined": 1}
+    assert store.decision_counts("monitor_fog") == {"accepted": 0, "declined": 0}
+
+    assert store.threshold_resets() == {}
+    store.set_threshold_reset("rain", "2026-11-03T09:30:00")
+    store.set_threshold_reset("rain", "2026-11-03T09:45:00")
+    assert store.threshold_resets() == {"rain": "2026-11-03T09:45:00"}
 
 
 def test_store_follows_the_itinerary_store():

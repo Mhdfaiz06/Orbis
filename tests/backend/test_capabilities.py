@@ -36,7 +36,8 @@ def test_unregistered_features_are_off(client):
         if path not in paths:
             assert features[name] is False, name
 
-    assert features["mode"] is False
+    # lakshmi-v1 registers /api/mode (merged on purpose, docs/webapp/1_INTEGRATION_AND_BUILD.md part B), so mode is on.
+    assert features["mode"] is True
 
 
 def _throwaway_app(*extra_paths):

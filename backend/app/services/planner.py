@@ -300,6 +300,24 @@ class PlannerService:
 
         return routes
 
+    def _traffic_notes(self, itinerary: Itinerary) -> list[str]:
+        """One plain warning per leg a traffic window slowed, when the provider can name the window (sim mode):
+        "Traffic x2.0 10:00-12:00 on the way to Mattupetty Dam"."""
+
+        describe = getattr(self.traffic_provider, "describe", None)
+        if describe is None:
+            return []
+        notes = []
+        for _day, route in sorted(itinerary.daily_routes.items()):
+            for visit in route.visits:
+                minutes = int(visit.travel_time_from_previous or 0)
+                if minutes <= 0:
+                    continue
+                window = describe(visit.arrival_time - timedelta(minutes=minutes))
+                if window:
+                    notes.append(f"{window} on the way to {visit.poi.name or visit.poi.id}")
+        return notes
+
     def _apply_traffic_to_plan(
         self,
         itinerary: Itinerary,
@@ -595,10 +613,14 @@ class PlannerService:
                 stage_hook=stage_hook,
             )
 
+            refresh = getattr(self.traffic_provider, "refresh", None)  # sim mode: re-read the simulator's windows
+            if refresh is not None:
+                plan_warnings += refresh()
             day_routes = self._day_routes(result.itinerary, origin, routed.matrix, routed.source)
             self._apply_traffic_to_plan(
                 result.itinerary, day_routes, origin, routed.matrix, routed.source, plan_warnings
             )
+            plan_warnings += self._traffic_notes(result.itinerary)
 
             for day_route in day_routes.values():
                 if day_route.warning and day_route.warning not in plan_warnings:

@@ -15,6 +15,14 @@ class TickIn(BaseModel):
     itinerary_ids: list[str] = Field(default_factory=list)
 
 
+class ThresholdResetIn(BaseModel):
+    """{"kind": "rain"} resets one kind; {} resets every kind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Optional[str] = None
+
+
 class SkippedOut(BaseModel):
     itinerary_id: str
     reason: str
@@ -56,6 +64,9 @@ class ProposalOut(BaseModel):
     preview_itinerary: ItineraryOut
     explanation: str
     explanation_source: Literal["deterministic", "llm"]
+    benefit: Optional[float] = None          # decision score (None on proposals made before the score existed)
+    cost: Optional[float] = None
+    decision_reason: Optional[str] = None
 
 
 class CheckOut(BaseModel):

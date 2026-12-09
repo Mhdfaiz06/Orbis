@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbis simulator · god mode</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --mute:#6b7280; --line:#e3e6eb; --accent:#2563eb; --bad:#b91c1c; --ok:#15803d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:24px; padding:14px 22px; background:var(--ink); color:#fff; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  #clock { font:600 26px/1 ui-monospace, Consolas, monospace; letter-spacing:.5px; }
+  #clockmeta { color:#cbd5e1; font-size:13px; }
+  #conn { margin-left:auto; font-size:12px; padding:3px 8px; border-radius:10px; background:#334155; }
+  #conn.down { background:var(--bad); }
+  #monitor { margin-left:auto; font-size:12px; color:#cbd5e1; }
+  #monitor.warn { color:#fca5a5; }
+  #monitor + #conn { margin-left:0; }
+  main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(320px, 1fr); gap:16px; padding:16px 22px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 10px; font-weight:600; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .row + .row { margin-top:8px; }
+  label { font-size:12px; color:var(--mute); display:flex; flex-direction:column; gap:2px; }
+  input, select, button { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+  input[type=time] { width:105px; }
+  input[type=range] { width:120px; padding:0; }
+  button { cursor:pointer; background:#eef2ff; border-color:#c7d2fe; }
+  button:hover { background:#e0e7ff; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.active { background:var(--ink); color:#fff; border-color:var(--ink); }
+  button.danger { background:#fee2e2; border-color:#fecaca; color:var(--bad); }
+  .scen { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .scen button { text-align:left; padding:8px 10px; }
+  .scen small { display:block; color:var(--mute); font-size:11px; margin-top:2px; }
+  ul.items { list-style:none; margin:0; padding:0; }
+  ul.items li { padding:4px 0; border-bottom:1px dashed var(--line); font-size:13px; }
+  ul.items li:last-child { border-bottom:0; }
+  .empty { color:var(--mute); font-style:italic; font-size:13px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:8px; background:#f1f5f9; margin-right:4px; }
+  .tag.rain,.tag.heavy_rain,.tag.storm { background:#dbeafe; }
+  .tag.high { background:#fee2e2; }
+  #log { max-height:320px; overflow:auto; font:12px/1.5 ui-monospace, Consolas, monospace; }
+  #log div { padding:2px 0; border-bottom:1px solid #f3f4f6; }
+  #log .t { color:var(--mute); }
+  #toast { position:fixed; bottom:16px; right:16px; padding:8px 12px; border-radius:6px; background:var(--ink); color:#fff; display:none; max-width:420px; }
+  #toast.err { background:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Orbis simulator</h1>
+  <div>
+    <div id="clock">--:--:--</div>
+    <div id="clockmeta">loading…</div>
+  </div>
+  <div class="row">
+    <button data-speed="1">1x</button>
+    <button data-speed="10">10x</button>
+    <button data-speed="60">60x</button>
+    <button id="pause">Pause</button>
+    <button data-jump="15">+15 min</button>
+    <button data-jump="60">+1 h</button>
+  </div>
+  <div class="row">
+    <input type="datetime-local" id="setnow" step="60">
+    <button id="setnowbtn">Set time</button>
+  </div>
+  <span id="monitor" title="Backend monitor (GET /api/monitor/status)">monitor: …</span>
+  <span id="conn">connecting</span>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>Scenarios</h2>
+      <div class="scen" id="scenarios"><span class="empty">loading…</span></div>
+    </section>
+
+    <section>
+      <h2>Weather</h2>
+      <div class="row">
+        <label>Date<input type="date" id="w-date"></label>
+        <label>From<input type="time" id="w-from" value="11:00"></label>
+        <label>To<input type="time" id="w-to" value="14:00"></label>
+        <label>Condition
+          <select id="w-cond">
+            <option>rain</option><option>heavy_rain</option><option>storm</option>
+            <option>cloudy</option><option>hot</option><option>clear</option>
+          </select>
+        </label>
+        <button class="primary" id="w-add">Add</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Traffic</h2>
+      <div class="row">
+        <label>From<input type="time" id="t-from" value="10:00"></label>
+        <label>To<input type="time" id="t-to" value="13:00"></label>
+        <label>Factor <span id="t-fval">2.0x</span><input type="range" id="t-factor" min="1" max="3" step="0.1" value="2"></label>
+        <button class="primary" id="t-add">Add</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Closure</h2>
+      <div class="row">
+        <label>Place<select id="c-poi" class="poi"></select></label>
+        <label>From<input type="time" id="c-from" value="10:00"></label>
+        <label>To<input type="time" id="c-to" value="18:00"></label>
+        <label>Reason<input id="c-reason" placeholder="landslide" maxlength="200"></label>
+        <button class="primary" id="c-add">Add</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Crowd</h2>
+      <div class="row">
+        <label>Place<select id="k-poi" class="poi"></select></label>
+        <label>From<input type="time" id="k-from" value="11:00"></label>
+        <label>To<input type="time" id="k-to" value="13:00"></label>
+        <label>Level<select id="k-level"><option>high</option><option>medium</option><option>low</option></select></label>
+        <button class="primary" id="k-add">Add</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Traveller</h2>
+      <div class="row">
+        <label>Itinerary id<input id="r-itin" value="demo"></label>
+        <label>Style<select id="r-style"><option>punctual</option><option>lingerer</option><option>slow_driver</option></select></label>
+        <button class="primary" id="r-start">Start</button>
+        <button class="danger" id="reset" style="margin-left:auto">Reset world</button>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Current world</h2>
+      <div id="world"><span class="empty">loading…</span></div>
+    </section>
+    <section>
+      <h2>Log</h2>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let state = null;          // last /sim/state
+let syncedAt = 0;          // performance.now() at last poll
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function toast(msg, err) { const t = $("toast"); t.textContent = msg; t.className = err ? "err" : ""; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 3500); }
+function clockDate() { return state ? state.clock.now.slice(0, 10) : new Date().toISOString().slice(0, 10); }
+function onDay(hhmm) { return `${clockDate()}T${hhmm}`; }
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = data.error || {};
+    const extra = (e.details && e.details.errors) ? " " + e.details.errors.map(x => `${x.loc.slice(-1)}: ${x.msg}`).join("; ") : "";
+    throw new Error((e.message || `HTTP ${r.status}`) + extra);
+  }
+  return data;
+}
+
+async function control(path, body, okMsg) {
+  try { render(await api(path, body ?? {})); if (okMsg) toast(okMsg); }
+  catch (e) { toast(e.message, true); }
+}
+
+// -- rendering ---------------------------------------------------------------
+function virtualNow() {
+  if (!state) return null;
+  const base = new Date(state.clock.now);   // naive ISO is parsed as local time
+  if (state.clock.paused) return base;
+  return new Date(base.getTime() + (performance.now() - syncedAt) * state.clock.speed);
+}
+function pad(n) { return String(n).padStart(2, "0"); }
+function tick() {
+  const n = virtualNow();
+  if (!n) return;
+  $("clock").textContent = `${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`;
+  $("clockmeta").textContent = `${n.toDateString()} · ${state.clock.speed}x${state.clock.paused ? " · paused" : ""}`;
+}
+
+function list(items, fmt) {
+  return items.length ? `<ul class="items">${items.map(i => `<li>${fmt(i)}</li>`).join("")}</ul>` : `<div class="empty">none</div>`;
+}
+function hm(iso) { return iso ? iso.slice(11, 16) : ""; }
+
+function render(s) {
+  state = s; syncedAt = performance.now(); tick();
+  document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("active", !s.clock.paused && Number(b.dataset.speed) === s.clock.speed));
+  $("pause").textContent = s.clock.paused ? "Resume" : "Pause";
+  $("pause").classList.toggle("active", s.clock.paused);
+  if (!$("w-date").value) $("w-date").value = clockDate();
+
+  $("world").innerHTML =
+    `<h2>Weather</h2>${list(s.weather, w => `<span class="tag ${esc(w.condition)}">${esc(w.condition)}</span>${esc(w.date)} ${esc(w.from)}–${esc(w.to)}`)}` +
+    `<h2 style="margin-top:10px">Traffic</h2>${list(s.traffic, t => `<span class="tag">x${t.factor}</span>${esc(t.from.slice(0,10))} ${hm(t.from)}–${hm(t.to)}`)}` +
+    `<h2 style="margin-top:10px">Closures</h2>${list(s.closures, c => `<span class="tag high">closed</span>${esc(c.poi_id)} ${hm(c.from_ts)}–${hm(c.to_ts)} ${c.reason ? "· " + esc(c.reason) : ""}`)}` +
+    `<h2 style="margin-top:10px">Crowd</h2>${list(s.crowd, c => `<span class="tag ${esc(c.level)}">${esc(c.level)}</span>${esc(c.poi_id)} ${hm(c.from)}–${hm(c.to)}`)}` +
+    `<h2 style="margin-top:10px">Travellers</h2>${list(s.travellers, t => {
+        const p = t.position || {};
+        const where = p.status === "at_stop" ? `at ${esc(p.poi_id)}` : p.status === "travelling" ? `→ ${esc(p.next_poi_id)} (eta ${hm(p.eta_next)})` : esc(p.status);
+        return `<span class="tag">${esc(t.style)}</span>${esc(t.itinerary_id)}: ${where} · ${p.minutes_behind ?? 0} min behind`;
+      })}`;
+
+  $("log").innerHTML = s.log.slice().reverse().map(e =>
+    `<div><span class="t">${esc(e.real_at.slice(11))} · sim ${esc(e.virtual_at.slice(5,16).replace("T"," "))}</span> ${esc(e.message)}</div>`).join("") || `<div class="empty">no actions yet</div>`;
+}
+
+async function poll() {
+  try { render(await api("/sim/state")); $("conn").textContent = "live"; $("conn").className = ""; }
+  catch (e) { $("conn").textContent = "simulator unreachable"; $("conn").className = "down"; }
+}
+
+let monitorStatus = null, monitorAt = 0;
+async function pollMonitor() {
+  try { monitorStatus = await api("/sim/monitor"); monitorAt = performance.now(); } catch (e) { monitorStatus = null; }
+  showMonitor();
+}
+function showMonitor() {
+  const el = $("monitor"), m = monitorStatus;
+  if (!m || !m.reachable) { el.textContent = "monitor: backend not reachable"; el.className = "warn"; return; }
+  let text = `monitor (${m.mode}${m.running ? "" : ", loop off"}): `;
+  if (m.seconds_since_last_tick == null) text += "not run yet";
+  else text += `last ran ${m.seconds_since_last_tick + Math.round((performance.now() - monitorAt) / 1000)} s ago · ${m.itineraries_checked} trip(s) · ${m.proposals_created} proposal(s)`;
+  if (m.last_error) text += ` · ${m.last_error}`;
+  el.textContent = text;
+  const kinds = Object.keys(m.thresholds || {});
+  el.title = "Backend monitor (GET /api/monitor/status)" + (kinds.length ? "
+Thresholds: " + kinds.map(k => {
+    const d = (m.decisions || {})[k] || {};
+    return `${k} ${m.thresholds[k]} (${d.accepted || 0} accepted, ${d.declined || 0} declined)`;
+  }).join(", ") : "");
+  el.className = (m.last_error || !m.running || m.mode !== "sim") ? "warn" : "";
+}
+
+// -- loaders -----------------------------------------------------------------
+async function loadScenarios() {
+  try {
+    const items = await api("/sim/scenarios");
+    $("scenarios").innerHTML = items.map(s => `<button data-scenario="${esc(s.name)}">${esc(s.name.replace(/_/g, " "))}<small>${esc(s.description)}</small></button>`).join("");
+  } catch (e) { $("scenarios").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+}
+async function loadPois() {
+  try {
+    const r = await api("/sim/pois");
+    const opts = r.pois.map(p => `<option value="${esc(p.poi_id)}">${esc(p.name || p.poi_id)}</option>`).join("");
+    document.querySelectorAll("select.poi").forEach(s => s.innerHTML = opts);
+    if (r.source !== "backend") toast("Backend not reachable: showing demo places.");
+  } catch (e) { toast(e.message, true); }
+}
+
+// -- wiring --------------------------------------------------------------------
+document.querySelectorAll("[data-speed]").forEach(b => b.onclick = () =>
+  control("/sim/control/clock", { speed: Number(b.dataset.speed), paused: false }));
+document.querySelectorAll("[data-jump]").forEach(b => b.onclick = () =>
+  control("/sim/control/clock", { jump_minutes: Number(b.dataset.jump) }));
+$("pause").onclick = () => control("/sim/control/clock", { paused: !(state && state.clock.paused) });
+$("setnowbtn").onclick = () => { const v = $("setnow").value; if (!v) return toast("Pick a date and time first.", true); control("/sim/control/clock", { now: v }); };
+
+$("w-add").onclick = () => control("/sim/control/weather",
+  { date: $("w-date").value, from: $("w-from").value, to: $("w-to").value, condition: $("w-cond").value }, "Weather window added");
+$("t-factor").oninput = () => $("t-fval").textContent = Number($("t-factor").value).toFixed(1) + "x";
+$("t-add").onclick = () => control("/sim/control/traffic",
+  { from: onDay($("t-from").value), to: onDay($("t-to").value), factor: Number($("t-factor").value) }, "Traffic window added");
+$("c-add").onclick = () => control("/sim/control/closure",
+  { poi_id: $("c-poi").value, from: onDay($("c-from").value), to: onDay($("c-to").value), reason: $("c-reason").value }, "Closure added");
+$("k-add").onclick = () => control("/sim/control/crowd",
+  { poi_id: $("k-poi").value, from: onDay($("k-from").value), to: onDay($("k-to").value), level: $("k-level").value }, "Crowd added");
+$("r-start").onclick = () => control("/sim/control/traveller",
+  { itinerary_id: $("r-itin").value.trim(), style: $("r-style").value }, "Traveller started");
+$("reset").onclick = () => { if (confirm("Reset the whole simulated world?")) control("/sim/control/reset", {}, "World reset"); };
+$("scenarios").onclick = (ev) => {
+  const b = ev.target.closest("[data-scenario]");
+  if (b) control(`/sim/control/scenario/${encodeURIComponent(b.dataset.scenario)}`, { itinerary_id: $("r-itin").value.trim() || null }, `Scenario ${b.dataset.scenario} applied`);
+};
+
+loadScenarios(); loadPois(); poll(); pollMonitor();
+setInterval(poll, 2000);
+setInterval(pollMonitor, 5000);
+setInterval(showMonitor, 1000);
+setInterval(tick, 250);
+</script>
+</body>
+</html>

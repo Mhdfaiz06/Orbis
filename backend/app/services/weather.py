@@ -177,4 +177,10 @@ def get_weather_provider(mode: str, mock_condition: WeatherCondition) -> Weather
     if mode == "mock":
         return MockWeatherProvider(mock_condition)
 
+    if mode == "sim":
+        from ..runtime.mode import get_runtime
+        from ..runtime.sim import SimWeather
+
+        return SimWeather(get_runtime().client)
+
     raise ValueError(f"Unknown WEATHER_MODE '{mode}'.")
