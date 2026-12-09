@@ -111,3 +111,21 @@ test("client: the backend has no /api/sim routes; simulator() talks to the simul
   await sim.state();
   equal(seen, ["GET http://sim.test:8100/sim/state"], "the simulator's own address, not the backend's");
 });
+
+test("client: place details, review list and review use the documented paths and the token header", async () => {
+  const seen: { url: string; method: string; headers: Record<string, string>; body: string | null }[] = [];
+  const api = createHttpRuntime(async (url, init) => {
+    seen.push({ url, method: init?.method ?? "GET", headers: (init?.headers ?? {}) as Record<string, string>, body: (init?.body as string) ?? null });
+    return json(200, {});
+  }, "http://test");
+  await api.getPlace("munnar 012");
+  await api.getPlaceReview();
+  await api.reviewPlace("munnar_012", { action: "approve" }, "tok");
+  equal(seen.map((s) => `${s.method} ${s.url.replace("http://test", "")}`), [
+    "GET /api/places/munnar%20012",
+    "GET /api/places/review",
+    "POST /api/places/munnar_012/review",
+  ], "paths");
+  equal(seen[2].headers["X-Monitor-Token"], "tok", "token header");
+  equal(seen[2].body, JSON.stringify({ action: "approve" }), "body");
+});

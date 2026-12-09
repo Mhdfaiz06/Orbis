@@ -62,6 +62,7 @@ class Settings:
     lunch_minutes: int
     traffic_provider: str = "osrm"
     google_maps_api_key: str = ""
+    tomtom_api_key: str = ""
     runtime_mode: str = "live"
     route_bonus: bool = False
 
@@ -80,6 +81,7 @@ def get_settings() -> Settings:
     poi_file = os.getenv("POI_DATA_FILE")
     traffic_provider = validate_provider_mode(os.getenv("TRAFFIC_PROVIDER", "osrm").strip())
     google_maps_api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+    tomtom_api_key = os.getenv("TOMTOM_API_KEY", "").strip()
     runtime_mode = os.getenv("RUNTIME_MODE", "live").strip().lower() or "live"
     route_bonus = os.getenv("ROUTE_BONUS", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -100,6 +102,7 @@ def get_settings() -> Settings:
         lunch_minutes=_int_env("LUNCH_MINUTES", 60),
         traffic_provider=traffic_provider,
         google_maps_api_key=google_maps_api_key,
+        tomtom_api_key=tomtom_api_key,
         runtime_mode=runtime_mode,
         route_bonus=route_bonus,
     )

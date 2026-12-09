@@ -60,3 +60,39 @@ alter table orbis_itinerary_stops enable row level security;
 alter table orbis_proposals enable row level security;
 alter table orbis_closures enable row level security;
 alter table orbis_threshold_resets enable row level security;
+
+-- Curated place details (backend/app/places, docs/webapp/6_PLACE_DETAILS_AND_TRAFFIC_PROMPT.md). Idempotent.
+create table if not exists orbis_place_curated (
+  poi_id text primary key,
+  payload jsonb not null,
+  requires_verification boolean not null default false,
+  completeness real not null default 0,
+  fetched_at timestamp not null,
+  expires_at timestamp not null);
+create table if not exists orbis_place_raw (
+  id bigserial primary key,
+  poi_id text not null,
+  source text not null,
+  payload jsonb not null,
+  fetched_at timestamp not null);
+create table if not exists orbis_place_review (
+  id bigserial primary key,
+  poi_id text not null,
+  action text not null,
+  fields jsonb not null default '{}'::jsonb,
+  note text not null default '',
+  at timestamp not null);
+create table if not exists orbis_api_usage_daily (
+  counter text not null,
+  day date not null,
+  count integer not null default 0,
+  primary key (counter, day));
+
+create index if not exists orbis_place_raw_poi on orbis_place_raw (poi_id);
+create index if not exists orbis_place_review_poi on orbis_place_review (poi_id);
+create index if not exists orbis_place_curated_review on orbis_place_curated (requires_verification, fetched_at);
+
+alter table orbis_place_curated enable row level security;
+alter table orbis_place_raw enable row level security;
+alter table orbis_place_review enable row level security;
+alter table orbis_api_usage_daily enable row level security;

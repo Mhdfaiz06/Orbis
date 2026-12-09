@@ -42,7 +42,7 @@ def _cache_entries() -> int:
         return 0
 
 
-def providers_payload(store: dict, region: str = "munnar") -> dict:
+def providers_payload(store: dict, region: str = "munnar", traffic_provider=None, usage_store=None) -> dict:
     from recommender import recommendation
 
     settings = get_settings()
@@ -133,9 +133,37 @@ def providers_payload(store: dict, region: str = "munnar") -> dict:
         details={"alns_iterations": settings.alns_iterations, "seed": settings.random_seed},
     ))
 
+    traffic = settings.traffic_provider
+    needs = {"google": "GOOGLE_MAPS_API_KEY", "tomtom": "TOMTOM_API_KEY"}.get(traffic)
+    missing = bool(needs) and not _configured(needs)
+    degraded = bool(getattr(traffic_provider, "degraded", False))
+    details = {"in_use": getattr(traffic_provider, "name", traffic), "degraded": degraded}
+    if usage_store is not None:
+        from datetime import date
+
+        try:
+            cap = int((os.getenv("TRAFFIC_DAILY_CAP") or "").strip() or 2000)
+        except ValueError:
+            cap = 2000
+        details.update({"requests_today": usage_store.usage_count("traffic", date.today().isoformat()), "daily_cap": cap})
+    providers.append(_provider(
+        "traffic", "Live traffic", "Scales planned drive times by live traffic (live / free-flow per leg).",
+        ["routing.traffic", "monitor.traffic"],
+        _choice("TRAFFIC_PROVIDER", traffic, ["osrm", "sim", "google", "tomtom", "learned"]),
+        fallback={"env": "", "current": "planned times (OSRM)", "options": []},
+        status="warning" if missing or degraded else "ok",
+        note=("osrm = no live traffic; google = Routes API; tomtom = TomTom Routing (free tier); learned = our own "
+              "observed drives." + (f" {needs} is not set, so osrm is used." if missing else "")
+              + (" Over TRAFFIC_DAILY_CAP today: planned times until tomorrow." if degraded else "")),
+        details=details,
+    ))
     return {"switching": "restart", "providers": providers}
 
 
 @router.get("/api/providers")
 def list_providers(request: Request):
-    return providers_payload(getattr(request.app.state, "store", {"kind": "memory", "warning": None}))
+    planner = getattr(request.app.state, "planner", None)
+    places = getattr(request.app.state, "places", None)
+    return providers_payload(getattr(request.app.state, "store", {"kind": "memory", "warning": None}),
+                             traffic_provider=getattr(planner, "traffic_provider", None),
+                             usage_store=getattr(places, "store", None))

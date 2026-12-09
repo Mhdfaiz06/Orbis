@@ -1232,3 +1232,70 @@
 .skeleton-wrap {
   padding: var(--space-2) 0;
 }
+
+/* curated place details in the stop sheet */
+.place-details {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-card);
+}
+
+.place-rows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.place-rows li {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+
+.place-rows .icon {
+  color: var(--color-sage-deep);
+}
+
+.place-link {
+  overflow-wrap: anywhere;
+}
+
+.place-shut {
+  color: var(--color-danger);
+  font-weight: var(--weight-medium);
+}
+
+.source-tag {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  background: var(--color-grey);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.place-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+.place-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+}
+
+.place-safety,
+.place-attribution {
+  margin: var(--space-2) 0 0;
+}
+
+.place-details .button {
+  margin-top: var(--space-2);
+}

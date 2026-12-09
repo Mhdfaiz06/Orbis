@@ -100,7 +100,7 @@ re-read every 15 s. Under the top bar, when the device is offline, a dark bar sa
 At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 
 - demo mode: every feature on;
-- an answer with `features`: the 15 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
+- an answer with `features`: the 16 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
 - 404 (old backend), an error, or an answer of the wrong shape: **every flag false**, the "fallback". The More screen
   says which one happened: "Reported by the server.", "The server did not say, so only the basic features are
   shown.", or "Demo data (?mock=1): every feature is on."
@@ -118,6 +118,7 @@ At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 | `results` | Insights card on More |
 | `learning` | the Learning card on More (`GET /api/learning/summary`: trips, events, share from simulation, last run) |
 | `discover` | the "Recommended for you" card under the day's stops and its sheet (proposed `GET /api/discover`; not on any branch yet, so off on a real server) |
+| `places` | the place details block in the stop sheet |
 | `split`, `traffic_google`, `agent`, `events` | not used by the app yet |
 
 A hidden feature never throws and never shows an empty card. Test: `app/tests/shell.mjs` "capabilities all false".
@@ -274,6 +275,15 @@ one-line reasons from the data (never invented numbers), up to two badges in pla
 "Hidden gem" badge on every fifth, and **Add to day N** (`POST .../edit {op: "insert_stop", position: "best"}`: the
 import). Places already in the trip are left out; an add that does not fit shows the server's reason under the card.
 Hidden on past trips.
+
+**Place details** (with `places`; `PlaceDetails.tsx`, `GET /api/places/{poi_id}`). At the top of a stop's sheet:
+today's hours for the stop's date ("Open 08:00–17:00", "Closed on Saturday" in red, or "Opening hours not known"),
+phone (tap to call, `tel:`), website (host shown, opens a new tab), rating ("4.6 of 5 from 31,000 reviews"), entry fee
+only with a source link (else "Entry fee not known"), a Book button only when a booking URL with a source exists, a
+red "Reported closed" badge for closed statuses, monsoon/safety notes, "Last checked YYYY-MM-DD", "still checking more
+sources" while enrichment is pending, and an "Unverified" tag with plain reasons when `requires_verification`. Every
+value has a small source tag (Google, OpenStreetMap, Wikidata, Official site, Example, AI-tagged, Checked); "Some
+details from Google Maps." when any field came from Google. A skeleton while loading; a plain line on error.
 
 **Wide screens** (1100 px and up): the day list on the left and the map on the right, the map sticky under the top
 bar.

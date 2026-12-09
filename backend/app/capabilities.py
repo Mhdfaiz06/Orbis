@@ -35,6 +35,7 @@ FEATURE_PATHS = {
     "events": "/api/events",
     "learning": "/api/learning/summary",
     "discover": "/api/discover",  # proposed for Meenakshi's v3 work; off until that route exists
+    "places": "/api/places/{poi_id}",
 }
 
 # `sim` is not a backend route any more (decision C1: the simulator is a separate service). It is on when the backend

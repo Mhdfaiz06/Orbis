@@ -118,6 +118,22 @@ await check("plan: success opens the Itinerary tab and saves to My trips", async
 
 const dayStops = (page, day) => page.getByTestId(`day-list-${day}`).getByTestId("stop-name").allTextContents();
 
+await check("itinerary: the stop sheet shows curated place details with sources; unknowns say so", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  const details = page.getByTestId("stop-sheet").getByTestId("place-details");
+  await details.waitFor();
+  assert.match(await details.getByTestId("place-hours").textContent(), /Open \d{2}:\d{2}–17:30\s*Example/);
+  assert.match(await details.getByTestId("place-phone").textContent(), /Phone not known/);
+  assert.equal(await details.getByTestId("place-website").locator("a").getAttribute("href"), "https://www.keralatourism.org");
+  assert.match(await details.getByTestId("place-rating").textContent(), /Not rated/);
+  assert.match(await details.getByTestId("place-fee").textContent(), /Entry fee not known/);
+  assert.equal(await details.getByTestId("place-booking").count(), 0, "no booking without a source URL");
+  await details.getByTestId("place-unverified").waitFor();
+  assert.match(await details.getByTestId("place-meta").textContent(), /Last checked \d{4}-\d{2}-\d{2}/);
+  await noOverflow(page);
+});
+
 await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
   await planTrip(page);
   await page.getByTestId("itinerary").waitFor();

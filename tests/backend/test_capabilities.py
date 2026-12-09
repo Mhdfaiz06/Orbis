@@ -8,7 +8,7 @@ from backend.app.capabilities import FEATURE_PATHS, registered_paths, router as 
 
 # events and learning added in integration-v2 (docs/webapp/4_CLAUDE_CODE_PROMPT.md step 1.5, docs/API_V2.md section 2)
 KEYS = {"mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google",
-        "groups", "agent", "events", "learning", "discover"}
+        "groups", "agent", "events", "learning", "discover", "places"}
 
 # tests/conftest.py (offline_simulator_probe) makes the simulator probe answer 'down' by default.
 
@@ -94,7 +94,7 @@ def test_route_inside_an_included_router_is_detected():
 def test_merged_server_reports_every_module_truthfully(client):
     features = client.get("/api/capabilities").json()["features"]
     for name in ("mode", "live", "reminders", "checkup", "nl_parse", "results", "split", "groups", "agent",
-                 "events", "learning"):
+                 "events", "learning", "places"):
         assert features[name] is True, name
     assert features["sim"] is False  # the simulator is not answering in tests
     assert features["push"] is False  # the route exists, but no VAPID keys: push is not set up

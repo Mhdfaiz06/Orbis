@@ -1,0 +1,29 @@
+{
+  "_comment": "TEST FIXTURE in the Google Places API (New) Place Details shape. Values are made up for tests; not real data.",
+  "id": "ChIJ_fixture_athirappilly",
+  "displayName": {"text": "Athirappilly Waterfalls", "languageCode": "en"},
+  "formattedAddress": "Athirappilly, Kerala 680721, India",
+  "location": {"latitude": 10.28520, "longitude": 76.56960},
+  "types": ["tourist_attraction", "hiking_area", "point_of_interest", "establishment"],
+  "primaryType": "tourist_attraction",
+  "nationalPhoneNumber": "0480 276 9888",
+  "internationalPhoneNumber": "+91 480 276 9888",
+  "websiteUri": "http://www.Athirappillyfalls.example.in/?utm_source=google",
+  "regularOpeningHours": {
+    "periods": [
+      {"open": {"day": 0, "hour": 8, "minute": 0}, "close": {"day": 0, "hour": 17, "minute": 0}},
+      {"open": {"day": 1, "hour": 8, "minute": 0}, "close": {"day": 1, "hour": 17, "minute": 0}},
+      {"open": {"day": 2, "hour": 8, "minute": 0}, "close": {"day": 2, "hour": 17, "minute": 0}},
+      {"open": {"day": 3, "hour": 8, "minute": 0}, "close": {"day": 3, "hour": 17, "minute": 0}},
+      {"open": {"day": 4, "hour": 8, "minute": 0}, "close": {"day": 4, "hour": 17, "minute": 0}},
+      {"open": {"day": 5, "hour": 8, "minute": 0}, "close": {"day": 5, "hour": 17, "minute": 0}},
+      {"open": {"day": 6, "hour": 8, "minute": 0}, "close": {"day": 6, "hour": 17, "minute": 0}}
+    ],
+    "weekdayDescriptions": ["Monday: 8:00 AM – 5:00 PM"]
+  },
+  "currentOpeningHours": {"openNow": true},
+  "rating": 4.6,
+  "userRatingCount": 31000,
+  "businessStatus": "OPERATIONAL",
+  "googleMapsUri": "https://maps.google.com/?cid=1"
+}

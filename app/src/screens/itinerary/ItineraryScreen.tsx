@@ -79,10 +79,10 @@ export default function ItineraryScreen({ features }: { features?: Partial<Recor
     );
   }
 
-  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} discover={!!features?.discover} />;
+  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} discover={!!features?.discover} places={!!features?.places} />;
 }
 
-function ItineraryView({ itinerary, editor, title, discover }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean }) {
+function ItineraryView({ itinerary, editor, title, discover, places }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean; places: boolean }) {
   const today = localToday();
   const [dayNumber, setDayNumber] = useState(() => initialDay(itinerary, today));
   const [mapSize, setMapSize] = useState<MapSize>("half");
@@ -178,6 +178,7 @@ function ItineraryView({ itinerary, editor, title, discover }: { itinerary: Itin
           visit={sheet.visit}
           day={sheet.day}
           index={sheet.index}
+          showPlace={places}
           onClose={() => setSheet(null)}
         />
       )}

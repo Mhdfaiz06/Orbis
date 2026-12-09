@@ -49,3 +49,11 @@ def offline_simulator_probe(monkeypatch):
     capabilities._sim_cache.clear()
     yield
     capabilities._sim_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def offline_places(monkeypatch):
+    """Place details never reach Google, Wikidata or Gemini in tests: no keys, no Wikidata client, no LLM."""
+    monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
+    monkeypatch.setenv("PLACES_LLM", "off")
+    monkeypatch.setenv("PLACES_WIKIDATA", "off")

@@ -26,6 +26,12 @@ from .events.store import make_event_store
 from .monitor.loop import MonitorLoop
 from .reminders.routes import ReminderDispatcher
 from .reminders.routes import router as reminders_router
+from .places.routes import router as places_router
+from .places.service import PlaceDetailsService
+from .places.llm import make_llm
+from .places.sources import GooglePlaces, Wikidata
+from .places.caps import DailyCap
+from .places.store import make_place_store
 from .push.routes import router as push_router
 from .push.service import make_push_service
 from .observability import TraceMiddleware, configure_trace_store
@@ -39,6 +45,34 @@ from .static_serving import frontend_built, mount_frontends
 from .traffic.providers import make_provider
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int((os.getenv(name) or "").strip() or default)
+    except ValueError:
+        return default
+
+
+def _poi_lookup(settings):
+    """poi_id -> the stored POI (data/<region>_pois.json); the region is the id's prefix (munnar_012 -> munnar)."""
+
+    from .services.poi_repository import POIDataError, load_region_pois
+
+    def lookup(poi_id: str) -> dict:
+        region = poi_id.rsplit("_", 1)[0] if "_" in poi_id else ""
+        if not region.replace("_", "").isalnum():
+            raise KeyError(poi_id)
+        try:
+            pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
+        except POIDataError:
+            raise KeyError(poi_id) from None
+        for poi in pois:
+            if poi.get("poi_id") == poi_id:
+                return poi
+        raise KeyError(poi_id)
+
+    return lookup
 
 
 def create_app() -> FastAPI:
@@ -59,7 +93,12 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     repository, store_kind, store_warning = make_repository()
-    traffic_provider = make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
+    # one store for request counters: Google Places, and the live traffic cap shared by Google and TomTom
+    usage_store = make_place_store(store_kind, os.getenv("DATABASE_URL"))
+    traffic_provider = make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key,
+                                     tomtom_api_key=settings.tomtom_api_key)
+    if hasattr(traffic_provider, "allow"):
+        traffic_provider.allow = DailyCap(usage_store, "traffic", _int_env("TRAFFIC_DAILY_CAP", 2000)).take
     app.state.store = {"kind": store_kind, "warning": store_warning}
     app.state.traffic_provider = traffic_provider
     app.state.planner = PlannerService(settings, repository, traffic_provider=traffic_provider)
@@ -93,6 +132,12 @@ def create_app() -> FastAPI:
     app.state.reminders.push = app.state.push
     app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
+    app.state.places = PlaceDetailsService(
+        _poi_lookup(settings), usage_store,
+        google=GooglePlaces(key) if (key := (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()) else None,
+        llm=make_llm(),
+        wikidata=Wikidata() if (os.getenv("PLACES_WIKIDATA") or "on").strip().lower() != "off" else None,
+    )
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization"],
@@ -109,6 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(learning_router)
     app.include_router(reminders_router)
     app.include_router(push_router)
+    app.include_router(places_router)
 
     if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead
         @app.get("/")

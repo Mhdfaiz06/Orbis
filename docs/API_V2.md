@@ -261,6 +261,43 @@ Owner: Meenakshi.
 
 The values above are placeholders for the format only. If the evaluation has not been run, answer `404 not_found` with the message `No evaluation results yet.`
 
+## 7b. Curated place details (integration-v2 / place-details-v1)
+
+`backend/app/places`, a six-stage conflation run on demand for one place (Low, Tekler and Cheah 2021: procurement,
+standardisation, taxonomy, matching, unification, verification). Sources: our stored OSM/Wikidata record, Wikidata
+(website, phone, coordinates), Google Places (New) Place Details (server side only, field mask limited to what is
+shown). Unknown values stay `null`; every field has provenance.
+
+`GET /api/places/{poi_id}` (rate limited per client):
+
+```json
+{"place": {"id": "munnar_012", "name": "...", "lat": 10.08, "lon": 77.06, "names_alt": [], "address": {"line": "...", "parts": {}},
+           "category": "natural_landscape", "subcategory": null, "phone": "+914865231516", "website": "https://...",
+           "opening_hours": {"periods": [{"day": "mon", "open": "08:00", "close": "17:00"}], "open_now": true, "special_days": [], "text": []},
+           "entry_fee": null, "booking": null, "rating": 4.6, "rating_count": 31000, "price_level": null, "status": "OPERATIONAL",
+           "maps_url": "https://maps.google.com/?cid=...", "tags": [], "safety": null, "accessibility": null, "monsoon_risk": null,
+           "source_ids": {"google": "ChIJ...", "wikidata": "Q..."},
+           "provenance": {"phone": {"source": "google", "fetched_at": "2026-12-10T09:00:00", "confidence": "source"}},
+           "conflicts": [{"field": "website", "chosen": "...", "chosen_source": "google", "other": "...", "other_source": "wikidata"}],
+           "match_log": [{"source": "google", "decision": "accept", "score": 0.93, "by": "rules", "distance_m": 21.4, "name_sim": 0.84}],
+           "requires_verification": false, "verification_reasons": [], "completeness": 0.8, "fetched_at": "2026-12-10T09:00:00"},
+ "stale": false, "enrichment": "done", "cache": "hit", "fetched_at": "2026-12-10T09:00:00", "expires_at": "2026-12-17T09:00:00"}
+```
+
+- `enrichment`: `done`, `pending` (still running after the 3 s budget; the answer is the cached or base record and the
+  run finishes in the background), `base_only` (no `GOOGLE_PLACES_API_KEY`), `cap_reached` (over `PLACES_DAILY_CAP`; a
+  cached record keeps being served).
+- `cache`: `hit`, `miss`, `stale` (an expired record served while a refresh runs), `none`.
+- `confidence` in provenance: `source`, `rule`, `llm` (zero-shot model, about 75% accurate), `verified` (reviewed).
+- `entry_fee` and `booking` appear only with a source URL (official website or web search, phase 4); Google has no fee.
+- Freshness: hours and status 7 days, contact/fee/booking 30 days, Google content at most 30 days.
+- Unknown `poi_id`: `404 not_found`. Too many requests: `429 rate_limited`.
+
+`POST /api/places/{poi_id}/refresh` (header `X-Monitor-Token`): re-run now. `GET /api/places/review`: records with
+`requires_verification`, each with `raw` source payloads and `reviews` (audit). `POST /api/places/{poi_id}/review`
+(token) `{"action": "approve" | "edit", "fields": {...}, "note": ""}`: approve marks fields `verified`; edit sets fields
+with source `review`. `GET /api/places/usage`: today's Google Places count and limit.
+
 ## 8. Endpoints that already exist (do not change)
 
 The app depends on these exactly as they are on `v1-complete`. Types are in `dashboard/src/types.ts`. Do not rename, remove or reshape anything here; add fields only.

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { isError, isFallback, ms, stageLabel, startMs, usedProvider, type Provider, type Span } from "./model";
 
 // Pipeline order: a request flows left to right through these.
-const ORDER = ["places", "ranking", "scheduler", "routing", "weather", "store", "monitor"];
+const ORDER = ["places", "ranking", "scheduler", "routing", "traffic", "weather", "store", "monitor"];
 
 interface Usage {
   calls: number;
