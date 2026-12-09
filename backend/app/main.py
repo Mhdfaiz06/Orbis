@@ -30,6 +30,7 @@ from .places.routes import router as places_router
 from .places.service import PlaceDetailsService
 from .places.llm import make_llm
 from .places.sources import GooglePlaces, Wikidata
+from .places.caps import DailyCap
 from .places.store import make_place_store
 from .push.routes import router as push_router
 from .push.service import make_push_service
@@ -44,6 +45,13 @@ from .static_serving import frontend_built, mount_frontends
 from .traffic.providers import make_provider
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int((os.getenv(name) or "").strip() or default)
+    except ValueError:
+        return default
 
 
 def _poi_lookup(settings):
@@ -85,7 +93,12 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     repository, store_kind, store_warning = make_repository()
-    traffic_provider = make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
+    # one store for request counters: Google Places, and the live traffic cap shared by Google and TomTom
+    usage_store = make_place_store(store_kind, os.getenv("DATABASE_URL"))
+    traffic_provider = make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key,
+                                     tomtom_api_key=settings.tomtom_api_key)
+    if hasattr(traffic_provider, "allow"):
+        traffic_provider.allow = DailyCap(usage_store, "traffic", _int_env("TRAFFIC_DAILY_CAP", 2000)).take
     app.state.store = {"kind": store_kind, "warning": store_warning}
     app.state.traffic_provider = traffic_provider
     app.state.planner = PlannerService(settings, repository, traffic_provider=traffic_provider)
@@ -120,7 +133,7 @@ def create_app() -> FastAPI:
     app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
     app.state.places = PlaceDetailsService(
-        _poi_lookup(settings), make_place_store(store_kind, os.getenv("DATABASE_URL")),
+        _poi_lookup(settings), usage_store,
         google=GooglePlaces(key) if (key := (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()) else None,
         llm=make_llm(),
         wikidata=Wikidata() if (os.getenv("PLACES_WIKIDATA") or "on").strip().lower() != "off" else None,

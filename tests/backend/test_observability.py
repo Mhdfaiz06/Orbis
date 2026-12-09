@@ -182,13 +182,15 @@ def test_providers_describe_the_pipeline_without_secrets(client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "sk-very-secret-value")
     monkeypatch.setenv("MONITOR_TOKEN", "tok-very-secret-value")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:pw-very-secret@db/x")
+    monkeypatch.setenv("TOMTOM_API_KEY", "tt-very-secret-value")
 
     body = client.get("/api/providers").json()
     text = str(body)
 
     assert body["switching"] == "restart"
     ids = [p["id"] for p in body["providers"]]
-    assert ids == ["ranking", "routing", "weather", "store", "monitor", "places", "scheduler"]
+    # "traffic" added in place-details-v1 (live traffic: TRAFFIC_PROVIDER, daily cap, degraded)
+    assert ids == ["ranking", "routing", "weather", "store", "monitor", "places", "scheduler", "traffic"]
     ranking = body["providers"][0]
     assert ranking["mode"] == {"env": "RECOMMENDER_MODE", "current": "canned", "options": ["live", "canned"]}
     assert ranking["details"]["api_key"] == "configured" and "recommend.llm" in ranking["stages"]

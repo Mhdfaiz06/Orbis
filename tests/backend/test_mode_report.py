@@ -4,7 +4,7 @@ from tests.backend.test_runtime import MORNING, FakeSim
 from tests.monitor.conftest import client  # noqa: F401 (fixture)
 
 FIELDS = {"mode", "modes", "sim_url", "sim_reachable", "clock", "weather", "traffic", "ai", "ai_wanted", "gps",
-          "sim_public_url"}
+          "sim_public_url", "traffic_provider_degraded"}
 
 
 def test_live_report_has_every_contract_field(client, monkeypatch):  # noqa: F811

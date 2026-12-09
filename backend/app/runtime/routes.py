@@ -57,6 +57,8 @@ def mode_report(request: Request, runtime: RuntimeState) -> dict:
         "ai_wanted": wanted,
         "gps": "simulator" if sim else "device",
         "sim_public_url": (os.getenv("SIM_PUBLIC_URL") or "").strip().rstrip("/") or runtime.sim_url,
+        # the live traffic provider hit its daily cap (or has no key): ETAs use planned times until tomorrow
+        "traffic_provider_degraded": bool(getattr(getattr(planner, "traffic_provider", None), "degraded", False)),
     })
     return out
 

@@ -81,3 +81,49 @@ def traffic_impacts(stored, snapshot: ConditionSnapshot, windows: list[TrafficWi
             break  # one impact per day: the first leg that breaks it
 
     return impacts
+
+
+LIVE_PROVIDERS = ("google", "tomtom")
+LIVE_MIN_FACTOR = 1.05  # under 5% slower is noise, not a reason to re-plan
+
+
+@dataclass(frozen=True)
+class LiveTrafficWindow(TrafficWindow):
+    """A per-leg window built from a live provider's answer (the leg's own departure minute)."""
+
+    provider: str = "live"
+
+    def text(self) -> str:
+        return f"Live traffic x{self.factor:.1f} ({self.provider.capitalize() if self.provider != 'tomtom' else 'TomTom'})"
+
+
+def live_windows(stored, provider, now: datetime, horizon: datetime) -> list[TrafficWindow]:
+    """Live mode: ask the provider (cached per 15 minutes) about every leg still ahead that departs between now and
+    the horizon; legs it reports at least 5% slower become windows, so traffic_impacts() treats them like the
+    simulator's. Legs without coordinates or a matrix entry are skipped (nothing is guessed)."""
+
+    itinerary = stored.itinerary
+    request = itinerary.trip_request
+    matrix = stored.travel_matrix or {}
+    start = getattr(stored, "start", None)
+    start_id = getattr(request, "start_location_id", None)
+    name = getattr(provider, "name", "live")
+    out: list[TrafficWindow] = []
+
+    for day, route in sorted(itinerary.daily_routes.items()):
+        day_date = request.start_date + timedelta(days=day - 1)
+        prev_id, depart = start_id, datetime.combine(day_date, request.daily_start_time)
+        prev_xy = (start.lat, start.lon) if start is not None else None
+        for visit in route.visits:
+            here = (visit.poi.location.latitude, visit.poi.location.longitude)
+            info = matrix.get((prev_id, visit.poi.id)) if prev_id is not None else None
+            ahead = visit.status not in (VisitStatus.COMPLETED, VisitStatus.SKIPPED)
+            if ahead and info is not None and prev_xy is not None and now <= depart < horizon \
+                    and info.travel_time_minutes > 0:
+                base = float(info.travel_time_minutes)
+                factor = provider.minutes(prev_xy, here, depart, base) / base
+                if factor >= LIVE_MIN_FACTOR:
+                    out.append(LiveTrafficWindow(depart - timedelta(seconds=30), depart + timedelta(seconds=30),
+                                                 round(factor, 2), provider=name))
+            prev_id, prev_xy, depart = visit.poi.id, here, visit.departure_time
+    return out

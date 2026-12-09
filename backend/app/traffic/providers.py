@@ -1,4 +1,9 @@
-"""Traffic-aware travel time providers (`osrm`, `sim`, `google`) and leg re-timing."""
+"""Traffic-aware travel time providers (`osrm`, `sim`, `google`, `tomtom`, `learned`) and leg re-timing.
+
+Live providers (Google Routes, TomTom Routing) share one daily request cap (`TRAFFIC_DAILY_CAP`, default 2000): they
+call `allow()` before every HTTP request (cache hits are free). Over the cap they answer the planned time, set
+`degraded`, and GET /api/mode reports `traffic_provider_degraded`.
+"""
 from __future__ import annotations
 
 import logging
@@ -10,6 +15,11 @@ from .ports import InMemoryLegStats, LegStats
 log = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+TOMTOM_ROUTE_URL = "https://api.tomtom.com/routing/1/calculateRoute/{a_lat},{a_lon}:{b_lat},{b_lon}/json"
+
+
+def _always() -> bool:
+    return True
 
 
 class OsrmProvider:
@@ -44,9 +54,12 @@ class GoogleProvider:
         api_key: str,
         http_post: Optional[Callable] = None,
         cache_minutes: int = 15,
+        allow: Callable[[], bool] = _always,
     ) -> None:
         self.key = api_key
         self.cache_minutes = cache_minutes
+        self.allow = allow
+        self.degraded = False
         self._cache: dict = {}
         if http_post is None:
             import httpx
@@ -68,6 +81,11 @@ class GoogleProvider:
         key = (round(a[0], 4), round(a[1], 4), round(b[0], 4), round(b[1], 4), bucket)
         if key in self._cache:
             return self._cache[key]
+        if self.key and not self.allow():
+            if not self.degraded:
+                log.warning("google traffic: daily cap reached; using the planned time until tomorrow")
+            self.degraded = True
+            return base
         try:
             if not self.key:
                 raise ValueError("missing GOOGLE_MAPS_API_KEY")
@@ -98,6 +116,70 @@ class GoogleProvider:
         return minutes
 
 
+class TomTomProvider:
+    """TomTom Routing API, traffic-aware: factor = live travel time / free-flow (no-traffic) time for the leg, applied
+    to our planned minutes. 15-minute bucket cache; any error or the daily cap gives the planned time and a warning.
+    We use only durations (and incident text in phase 4), never TomTom map tiles."""
+
+    name = "tomtom"
+
+    def __init__(self, api_key: str, http_get: Optional[Callable] = None, cache_minutes: int = 15,
+                 allow: Callable[[], bool] = _always, clock: Callable[[], datetime] = datetime.now) -> None:
+        self.key = api_key
+        self.cache_minutes = cache_minutes
+        self.allow = allow
+        self.clock = clock
+        self._cache: dict = {}
+        self.degraded = False
+        self.last_factor: Optional[float] = None
+        self.calls = 0
+        if http_get is None:
+            import httpx
+
+            def _default_get(url: str, params: dict) -> dict:
+                resp = httpx.get(url, params=params, timeout=8.0)
+                resp.raise_for_status()
+                return resp.json()
+
+            http_get = _default_get
+        self.get = http_get
+
+    def factor(self, a, b, depart: datetime) -> Optional[float]:
+        """live / free-flow for the leg at `depart` (cached per 15 minutes), or None when unknown."""
+        bucket = depart.replace(minute=depart.minute - depart.minute % self.cache_minutes, second=0, microsecond=0)
+        key = (round(a[0], 4), round(a[1], 4), round(b[0], 4), round(b[1], 4), bucket)
+        if key in self._cache:
+            return self._cache[key]
+        if not self.key:
+            log.warning("tomtom traffic: missing TOMTOM_API_KEY; using the planned time")
+            return None
+        if not self.allow():
+            if not self.degraded:
+                log.warning("tomtom traffic: daily cap reached; using the planned time until tomorrow")
+            self.degraded = True
+            return None
+        when = max(depart, self.clock() + timedelta(minutes=1))  # TomTom only accepts a departure in the future
+        params = {"key": self.key, "traffic": "true", "travelMode": "car", "routeType": "fastest",
+                  "computeTravelTimeFor": "all", "departAt": when.strftime("%Y-%m-%dT%H:%M:%S")}
+        url = TOMTOM_ROUTE_URL.format(a_lat=a[0], a_lon=a[1], b_lat=b[0], b_lon=b[1])
+        try:
+            self.calls += 1
+            summary = self.get(url, params)["routes"][0]["summary"]
+            live = float(summary["travelTimeInSeconds"])
+            free = float(summary.get("noTrafficTravelTimeInSeconds") or 0)
+            factor = round(live / free, 4) if free > 0 else None
+        except Exception as exc:
+            log.warning("tomtom traffic unavailable (%s); using the planned time", type(exc).__name__)
+            factor = None
+        self._cache[key] = factor
+        return factor
+
+    def minutes(self, a, b, depart: datetime, base: float) -> float:
+        f = self.factor(a, b, depart)
+        self.last_factor = f
+        return base * f if f is not None and f > 0 else base
+
+
 class LearnedProvider:
     """Traffic provider backed by aggregated historical leg ratios with fallback."""
 
@@ -125,14 +207,14 @@ class LearnedProvider:
         return self.fallback.minutes(a, b, depart, base)
 
 
-TRAFFIC_PROVIDERS = ("osrm", "sim", "google", "learned")
+TRAFFIC_PROVIDERS = ("osrm", "sim", "google", "tomtom", "learned")
 
 
 def validate_provider_mode(mode: str) -> str:
     """Normalize and validate `TRAFFIC_PROVIDER`, raising ValueError on unknown modes."""
     normalized = (mode or "osrm").lower()
     if normalized not in TRAFFIC_PROVIDERS:
-        raise ValueError(f"unknown TRAFFIC_PROVIDER {normalized!r}; use sim, osrm, google or learned")
+        raise ValueError(f"unknown TRAFFIC_PROVIDER {normalized!r}; use sim, osrm, google, tomtom or learned")
     return normalized
 
 
@@ -145,8 +227,10 @@ def make_provider(
     stats: Optional[LegStats] = None,
     fallback=None,
     min_samples: int = 5,
+    tomtom_api_key: str = "",
+    http_get: Optional[Callable] = None,
 ):
-    """Build a traffic provider for `osrm`, `sim`, `google`, or `learned` (falling back to OSRM)."""
+    """Build a traffic provider for `osrm`, `sim`, `google`, `tomtom` or `learned` (falling back to OSRM)."""
     normalized = validate_provider_mode(mode)
     if normalized == "sim":
         return SimProvider(sim_windows)
@@ -155,6 +239,11 @@ def make_provider(
             log.warning("TRAFFIC_PROVIDER=google without GOOGLE_MAPS_API_KEY; falling back to osrm")
             return OsrmProvider()
         return GoogleProvider(api_key, http_post)
+    if normalized == "tomtom":
+        if not tomtom_api_key:
+            log.warning("TRAFFIC_PROVIDER=tomtom without TOMTOM_API_KEY; falling back to osrm")
+            return OsrmProvider()
+        return TomTomProvider(tomtom_api_key, http_get)
     if normalized == "learned":
         return LearnedProvider(
             stats=stats if stats is not None else InMemoryLegStats(),

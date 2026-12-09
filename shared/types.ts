@@ -360,7 +360,7 @@ export interface ModeState {
   /** Virtual time in Simulation, real local time in Live; null when the simulator cannot be reached. */
   clock: string | null;
   weather: "live" | "mock";
-  traffic: "osrm" | "google" | "sim" | "learned";
+  traffic: "osrm" | "google" | "sim" | "learned" | "tomtom";
   ai: "gemini" | "offline";
   ai_wanted: "gemini" | "offline";
   gps: "device" | "simulator";
@@ -373,6 +373,8 @@ export interface ModeState {
   sim_reachable?: boolean | null;
   /** Set when the switch happened but something needs attention (simulator unreachable). */
   warning?: string;
+  /** The live traffic provider is over its daily cap (or failing): travel times are the planned ones. */
+  traffic_provider_degraded?: boolean;
 }
 
 export interface ModeRequest {

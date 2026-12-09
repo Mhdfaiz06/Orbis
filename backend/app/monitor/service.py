@@ -50,7 +50,7 @@ from .impact import (
     window_text,
 )
 from .store import MonitorStore
-from .traffic import TrafficImpact, traffic_impacts
+from .traffic import LIVE_PROVIDERS, TrafficImpact, live_windows, traffic_impacts
 from .triggers import PredictedDelayImpact, closing_soon, predicted_delay
 
 logger = logging.getLogger(__name__)
@@ -218,15 +218,23 @@ class MonitorService:
 
     def traffic_impacts(self, stored: StoredItinerary, snapshot: ConditionSnapshot,
                         now: datetime) -> tuple[list[Impact], list[str]]:
-        """Sim mode only: delay impacts from simulator traffic windows that break the plan, plus warnings (an
-        unreachable simulator means no traffic and a warning). Live mode reads nothing."""
+        """Delay impacts from traffic that break the plan, plus warnings. Sim mode: the simulator's traffic windows (an
+        unreachable simulator means no traffic and a warning). Live mode: the live provider (TRAFFIC_PROVIDER=google or
+        tomtom; cached, capped) is asked about the legs still ahead; other providers read nothing."""
 
+        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+        horizon = now + timedelta(hours=hours)
         if not self._sim():
-            return [], []
+            provider = getattr(self.planner, "traffic_provider", None)
+            if getattr(provider, "name", None) not in LIVE_PROVIDERS:
+                return [], []
+            windows = live_windows(stored, provider, now, horizon)
+            note = [] if not getattr(provider, "degraded", False) else [
+                "Live traffic is over today's request cap; travel times are the planned ones."]
+            return traffic_impacts(stored, snapshot, windows, now, horizon), note
 
         windows, warnings = read_windows(lambda: self.runtime.traffic().windows())
-        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
-        return traffic_impacts(stored, snapshot, windows, now, now + timedelta(hours=hours)), warnings
+        return traffic_impacts(stored, snapshot, windows, now, horizon), warnings
 
     def position_readings(self, itinerary_id: str) -> tuple[list[dict], list[str]]:
         """Read the traveller's latest position (sim: the simulator traveller; live: the phone stub, None for now) and
