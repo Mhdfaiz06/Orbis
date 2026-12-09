@@ -392,3 +392,7 @@ class SchedulingResult:
     replanned: bool = False
 
     message: str = ""
+
+    unmet_must_visit: list[dict] = field(
+        default_factory=list
+    )

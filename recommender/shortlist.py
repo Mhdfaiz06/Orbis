@@ -116,24 +116,36 @@ def _trip_weekdays(user_preferences: dict) -> set[int]:
 
 
 def _in_yearly_range(day: date, start: str, end: str) -> bool:
+    if len(start) == 10 and len(end) == 10:
+        return date.fromisoformat(start) <= day <= date.fromisoformat(end)
+
     here = (day.month, day.day)
     lo = tuple(int(x) for x in start.split("-"))
     hi = tuple(int(x) for x in end.split("-"))
     return lo <= here <= hi if lo <= hi else (here >= lo or here <= hi)
 
 
+def _closure_on_day(day: date, closures: list[dict]) -> Optional[dict]:
+    for closure in closures:
+        if _in_yearly_range(day, closure["from"], closure["to"]):
+            return closure
+    return None
+
+
 def seasonal_closure_reason(poi: dict, user_preferences: dict) -> Optional[str]:
-    """Why a seasonal closure (MM-DD ranges, may cross New Year) rules the place out for the trip dates, or None."""
+    """Why seasonal closures rule the place out for every trip day, or None if at least one trip day is open."""
 
     start = date.fromisoformat(user_preferences["start_date"])
     days = [start + timedelta(days=i) for i in range(max(1, user_preferences["number_of_days"]))]
+    closures = poi.get("seasonal_closures", [])
+    if not closures:
+        return None
 
-    for closure in poi.get("seasonal_closures", []):
-        hit = [d for d in days if _in_yearly_range(d, closure["from"], closure["to"])]
-
-        if hit:
-            reason = f" ({closure['reason']})" if closure.get("reason") else ""
-            return f"Closed {closure['from']} to {closure['to']}{reason}, on {hit[0].isoformat()}"
+    hits = [_closure_on_day(d, closures) for d in days]
+    if all(hits):
+        closure = hits[0]
+        reason = f" ({closure['reason']})" if closure.get("reason") else ""
+        return f"Closed {closure['from']} to {closure['to']}{reason}, on {days[0].isoformat()}"
 
     return None
 
@@ -146,7 +158,12 @@ def trip_day_fit(poi: dict, user_preferences: dict) -> tuple[bool, Optional[str]
     if closure:
         return False, closure
 
-    if _trip_weekdays(user_preferences) <= set(poi.get("closed_weekdays", [])):
+    start = date.fromisoformat(user_preferences["start_date"])
+    days = [start + timedelta(days=i) for i in range(max(1, user_preferences["number_of_days"]))]
+    closures = poi.get("seasonal_closures", [])
+    closed_weekdays = set(poi.get("closed_weekdays", []))
+
+    if all(_closure_on_day(d, closures) is not None or d.weekday() in closed_weekdays for d in days):
         return False, "Closed on every day of the trip"
 
     if not _fits_daily_window(poi, user_preferences):
@@ -156,11 +173,7 @@ def trip_day_fit(poi: dict, user_preferences: dict) -> tuple[bool, Optional[str]
 
 
 def fits_trip_days(poi: dict, user_preferences: dict) -> bool:
-    """Open on at least one trip day, for at least the visit duration inside the daily window.
-
-    A seasonal closure that touches any trip date rules the place out (conservative: the scheduler gets no
-    per-date closures from the shortlist).
-    """
+    """Open on at least one trip day, for at least the visit duration inside the daily window."""
 
     return trip_day_fit(poi, user_preferences)[0]
 

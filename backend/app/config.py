@@ -9,6 +9,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from .traffic.providers import validate_provider_mode
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 load_dotenv(REPO_ROOT / ".env")
@@ -58,6 +60,10 @@ class Settings:
     start_location: tuple[float, float]
     lunch_start: str
     lunch_minutes: int
+    traffic_provider: str = "osrm"
+    google_maps_api_key: str = ""
+    runtime_mode: str = "live"
+    route_bonus: bool = False
 
 
 def get_settings() -> Settings:
@@ -72,6 +78,10 @@ def get_settings() -> Settings:
         )
 
     poi_file = os.getenv("POI_DATA_FILE")
+    traffic_provider = validate_provider_mode(os.getenv("TRAFFIC_PROVIDER", "osrm").strip())
+    google_maps_api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+    runtime_mode = os.getenv("RUNTIME_MODE", "live").strip().lower() or "live"
+    route_bonus = os.getenv("ROUTE_BONUS", "").strip().lower() in ("1", "true", "yes", "on")
 
     return Settings(
         data_dir=Path(os.getenv("ORBIS_DATA_DIR", str(REPO_ROOT / "data"))),
@@ -88,4 +98,8 @@ def get_settings() -> Settings:
         start_location=(_float_env("START_LAT", DEFAULT_START[0]), _float_env("START_LON", DEFAULT_START[1])),
         lunch_start=os.getenv("LUNCH_START", "13:00").strip(),
         lunch_minutes=_int_env("LUNCH_MINUTES", 60),
+        traffic_provider=traffic_provider,
+        google_maps_api_key=google_maps_api_key,
+        runtime_mode=runtime_mode,
+        route_bonus=route_bonus,
     )

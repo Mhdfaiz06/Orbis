@@ -62,6 +62,9 @@ class LegOut(BaseModel):
     to_poi_id: str
     minutes: int
     km: float
+    base_minutes: Optional[int] = None
+    traffic_factor: float = 1.0
+    traffic_samples: Optional[int] = None
 
 
 class RouteOut(BaseModel):
@@ -136,6 +139,7 @@ class PlanResponse(BaseModel):
     rain_reserve: list[str]
     recommended: list[RecommendationOut]
     itinerary: ItineraryOut
+    unmet_must_visit: list[dict] = Field(default_factory=list)
 
 
 class DisruptionIn(BaseModel):

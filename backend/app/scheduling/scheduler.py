@@ -2,7 +2,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable, ContextManager, Iterator, Optional, Sequence
 
 from .models import (
@@ -19,6 +19,7 @@ from .travel import (
     build_travel_matrix,
 )
 from .constraints import (
+    check_visit_time_feasibility,
     validate_itinerary,
     validate_route,
 )
@@ -80,6 +81,25 @@ def _route_counts(itinerary: Itinerary) -> dict:
         str(day): len(route.visits)
         for day, route in itinerary.daily_routes.items()
     }
+
+
+def _unmet_reason(poi: POI, request: TripRequest) -> str:
+    trip_dates = [request.start_date + timedelta(days=i) for i in range(max(1, request.number_of_days))]
+    if all(not poi.is_open_on(d) for d in trip_dates):
+        return "closed on all days of the trip"
+    if poi.opening_windows:
+        open_fits = any(
+            check_visit_time_feasibility(
+                datetime.combine(d, request.daily_start_time),
+                poi,
+                replace(request, start_date=d, number_of_days=1),
+            )[0]
+            for d in trip_dates
+            if poi.is_open_on(d)
+        )
+        if not open_fits:
+            return "outside opening hours on all open days of the trip"
+    return "could not be scheduled on any day of the trip"
 
 
 def _day_request(request: TripRequest, day: int, route: Route) -> TripRequest:
@@ -344,6 +364,13 @@ def schedule_trip(
 
     feasible, violations = validate_itinerary(itinerary)
 
+    scheduled_all = {v.poi.id for r in itinerary.daily_routes.values() for v in r.visits}
+    unmet_must_visit = [
+        {"poi_id": poi.id, "reason": _unmet_reason(poi, request)}
+        for poi in poi_list
+        if (poi.is_mandatory or poi.id in request.must_visit) and poi.id not in scheduled_all
+    ]
+
     return SchedulingResult(
         itinerary=itinerary,
         feasible=feasible,
@@ -351,6 +378,7 @@ def schedule_trip(
         warnings=warnings,
         replanned=False,
         message="Itinerary scheduled successfully." if feasible else "Itinerary has constraint violations.",
+        unmet_must_visit=unmet_must_visit,
     )
 
 

@@ -10,6 +10,9 @@ from backend.app.scheduling.models import Disruption, Route, WeatherCondition
 from backend.app.scheduling.phase1.insertion import place_visit, rebuild_route
 from backend.app.scheduling.scheduler import improve_route_quality, replan_trip, schedule_trip
 from backend.app.scheduling.scoring import ScoringConfig, calculate_route_score, travel_share
+from backend.app.services.pipeline import to_scheduler_poi
+from recommender.models import Recommendation, ScoreBreakdown
+from recommender.shortlist import fits_trip_days
 from tests.v1_scheduler_fixtures import (
     START_DATE,
     day_route,
@@ -221,3 +224,96 @@ def test_travel_share_counts_driving_against_visit_time():
     travel = sum(v.travel_time_from_previous for v in route.visits)
 
     assert travel_share(route) == travel / (travel + 120)
+
+
+# V4 regression tests: part-trip seasonal closure and must-visit closure checks
+
+def test_part_trip_seasonal_closure_allows_open_days_and_blocks_closed_days():
+    from datetime import date
+
+    prefs = {
+        "start_date": "2026-12-10",
+        "number_of_days": 9,
+        "daily_start_time": "09:00",
+        "daily_end_time": "18:00",
+    }
+    seasonal_poi_dict = {
+        "poi_id": "p_season",
+        "name": "Seasonal Park",
+        "category": "nature",
+        "description": "Seasonal mountain park",
+        "latitude": 10.09,
+        "longitude": 77.06,
+        "visit_duration_minutes": 60,
+        "entry_cost": 0.0,
+        "indoor": False,
+        "outdoor": True,
+        "seasonal_closures": [{"from": "2026-12-15", "to": "2026-12-31", "reason": "winter closure"}],
+    }
+
+    assert fits_trip_days(seasonal_poi_dict, prefs)
+
+    rec = Recommendation(
+        poi_id="p_season",
+        name="Seasonal Park",
+        score_breakdown=ScoreBreakdown(
+            interest_match=3, category_match=2, must_visit=0,
+            poi_relevance=1, budget_match=1, weather_suitability=1,
+        ),
+        recommendation_score=8.0,
+        reason="test",
+        mandatory=False,
+    )
+    sched_poi = to_scheduler_poi(
+        seasonal_poi_dict,
+        rec,
+        start_date=date(2026, 12, 10),
+        number_of_days=9,
+    )
+    assert sched_poi.closed_dates == {date(2026, 12, d) for d in range(15, 19)}
+
+    others = [poi(k, 10.09 + i * 0.005, 77.06, duration=60, preference=5.0) for i, k in enumerate("abcd")]
+    # Trip Dec 14-15 (open Dec 14, closed Dec 15): can appear on Dec 14, cannot appear on Dec 15
+    req = request(start_date=date(2026, 12, 14), number_of_days=2)
+    result = schedule_trip([sched_poi] + others, req)
+    day1_ids = [v.poi.id for v in result.itinerary.daily_routes[1].visits]
+    day2_ids = [v.poi.id for v in result.itinerary.daily_routes[2].visits]
+    assert "p_season" in day1_ids
+    assert "p_season" not in day2_ids
+
+
+def test_must_visit_closed_all_days_is_not_scheduled_and_reported_unmet():
+    closed_every_day = replace(
+        poi("m_closed", 10.09, 77.06, duration=60, preference=9.0),
+        is_mandatory=True,
+        closed_dates={START_DATE, START_DATE + timedelta(days=1)},
+    )
+    others = [poi(k, 10.09 + i * 0.005, 77.06, duration=60, preference=5.0) for i, k in enumerate("abc")]
+    req = request(number_of_days=2, must_visit=["m_closed"])
+
+    result = schedule_trip([closed_every_day] + others, req)
+
+    all_ids = [v.poi.id for r in result.itinerary.daily_routes.values() for v in r.visits]
+    assert "m_closed" not in all_ids
+    assert result.unmet_must_visit == [
+        {"poi_id": "m_closed", "reason": "closed on all days of the trip"}
+    ]
+
+
+def test_must_visit_closed_day_one_only_is_scheduled_on_day_two():
+    closed_day1 = replace(
+        poi("m_day2", 10.09, 77.06, duration=60, preference=9.0),
+        is_mandatory=True,
+        closed_dates={START_DATE},
+    )
+    others = [poi(k, 10.09 + i * 0.005, 77.06, duration=60, preference=5.0) for i, k in enumerate("abc")]
+    req = request(number_of_days=2, must_visit=["m_day2"])
+
+    result = schedule_trip([closed_day1] + others, req)
+
+    day1_ids = [v.poi.id for v in result.itinerary.daily_routes[1].visits]
+    day2_ids = [v.poi.id for v in result.itinerary.daily_routes[2].visits]
+    assert "m_day2" not in day1_ids
+    assert "m_day2" in day2_ids
+    assert result.feasible, result.violations
+    assert result.unmet_must_visit == []

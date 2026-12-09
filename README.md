@@ -247,6 +247,16 @@ When planning a trip for multiple people, `merge_preferences(base, members)` com
 
 ---
 
+### Group split-and-meet (`backend/app/scheduling/group_split.py`)
+
+`plan_split_and_meet` splits a single day across independent `Subgroup` tracks and reconverges everyone at a common stop.
+
+- **Inputs**: `day_start`, `day_end`, `subgroups` (`Subgroup(id, members, wanted_poi_ids)` in priority order), `meet_candidates`, `meet_minutes`, `pois` (`poi_id -> POI` with duration, opening windows, operating days, and closed dates), a `travel_minutes(a, b)` lookup, and optional `must_end_together` / `origin_id`.
+- **Outputs**: `SplitPlan` containing `feasible`, `meet_poi_id`, `meet_start`, `meet_end`, `by_subgroup` (ordered `SplitVisit` stops), `waiting_minutes` per subgroup, and `violations` (reporting unknown or unfittable places rather than silently dropping them).
+- **Limits & fallback**: capped at **6 wanted places per subgroup** (`MAX_WANTED = 6`; extra items are flagged in `violations`), **1 meeting place per call** (chosen to minimise dropped stops, total wait time, and meeting start), and a **straight-line fallback** (Haversine × 1.4) when road times are missing.
+
+---
+
 ## Repository layout
 ```
 fetch_engine/   sources/ (osm, wikidata, google) · dedup · filters · enrichment/ · export · db · schema.sql · pipeline (CLI)
