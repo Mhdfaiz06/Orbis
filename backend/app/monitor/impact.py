@@ -52,6 +52,7 @@ class ConditionSnapshot:
     defaults: dict = field(default_factory=lambda: {"categories": {}})
     closures: list[dict] = field(default_factory=list)         # manual: {id, poi_id, from_ts, to_ts, reason, source}
     delay: Optional[dict] = None                               # {day, minutes, from_time: "HH:MM"}
+    lookahead_hours: Optional[int] = None                      # None: MONITOR_LOOKAHEAD_HOURS
 
 
 @dataclass
@@ -198,7 +199,10 @@ def analyse(itinerary: Itinerary, snapshot: ConditionSnapshot, now: datetime,
             lookahead_hours: Optional[int] = None) -> list[Impact]:
     """Impacts on future, not-yet-done stops starting within the look-ahead window, in visit order."""
 
-    horizon = now + timedelta(hours=config.lookahead_hours() if lookahead_hours is None else lookahead_hours)
+    if lookahead_hours is None:
+        lookahead_hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+
+    horizon = now + timedelta(hours=lookahead_hours)
     impacts: list[Impact] = []
 
     for day, route in sorted(itinerary.daily_routes.items()):

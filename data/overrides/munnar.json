@@ -4,129 +4,188 @@
   "places": [
     {
       "match": ["Eravikulam National Park", "Eravikulam", "Rajamala"],
-      "opening_windows": [["07:30", "16:00"]],
+      "opening_windows": [["08:00", "14:00"]],
+      "closed_weekdays": [],
       "entry_cost": 200,
       "visit_duration_minutes": 150,
-      "seasonal_closures": [],
-      "seasonal_closures_todo": "The park closes every year for the Nilgiri tahr calving season (usually around February-March); the exact dates are announced by the Kerala Forest Department each year. Add them here with source 'curated' and source_url only from that official notice.",
+      "seasonal_closures": [
+        {
+          "from": "02-01",
+          "to": "03-31",
+          "reason": "Nilgiri tahr calving season closure (reopens April 1)",
+          "source": "curated",
+          "source_url": "https://www.eravikulamnationalpark.in/landing/axRegister.php"
+        }
+      ],
       "rain": "avoid",
-      "source": "estimate"
+      "source": "https://www.eravikulamnationalpark.in/landing/axRegister.php",
+      "website": "https://www.eravikulamnationalpark.in/",
+      "note": "Verified from official portal: entry time 08:00-14:00, Indian adult entry fee Rs 200, annual calving closure Feb-Mar (Feb 1 to Apr 1), no weekly closed day when open (DTPC Idukki). visit_duration_minutes (150) remains an estimate."
     },
     {
       "match": ["Tea Museum", "KDHP Tea Museum", "Tata Tea Museum", "Munnar Tea Museum"],
-      "opening_windows": [["09:00", "17:00"]],
+      "opening_windows": [["09:00", "16:00"]],
       "closed_weekdays": [0],
       "visit_duration_minutes": 75,
-      "entry_cost": 125,
+      "entry_cost": 75,
       "indoor": true,
       "outdoor": false,
-      "source": "estimate"
+      "source": "https://plantations.kerala.gov.in/eng/index.php/blog-listing/kdhp1",
+      "website": "https://kdhptea.com/service/tea-museum/",
+      "note": "Verified from Plantation Directorate, Govt. of Kerala (09:00-16:00, closed Mondays, Indian adult fee Rs 75). KDHP page mentions a 30-min documentary plus factory demo and tasting, but total visit_duration_minutes (75) remains an estimate."
     },
     {
       "match": ["Mattupetty Dam", "Mattupetty"],
-      "opening_windows": [["09:00", "17:00"]],
+      "opening_windows": [["09:30", "17:00"]],
+      "closed_weekdays": [],
+      "entry_cost": 40,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "source": "https://www.dtpcidukki.com/destination/mattupetty-dam",
+      "website": "https://www.keralahydeltourism.com/articles/view/Sun-Moon-Valley-Boating-Centre-Mattupetty/1",
+      "note": "Hours (09:30-17:00, all days) verified from DTPC Idukki; optional boating extra (Rs 1080-2000). entry_cost (Rs 40) is specifically the KSEB Kerala Hydel Tourism Sun Moon Valley entry pass, not necessarily a general dam-road entry fee. visit_duration_minutes (60) remains an estimate."
     },
     {
       "match": ["Top Station"],
       "opening_windows": [["06:00", "18:00"]],
       "visit_duration_minutes": 90,
-      "source": "estimate"
+      "source": "estimate",
+      "note": "All fields remain estimates: opened official portals (dtpcidukki.com, theni.nic.in) do not publish Top Station viewpoint opening hours, weekly closures, or current Indian adult entry fees (a 2018 Onmanorama report noted a Rs 15 private Tamil Nadu-approved viewpoint fee, without hours)."
     },
     {
       "match": ["Echo Point"],
       "opening_windows": [["08:00", "18:00"]],
+      "entry_cost": 10,
       "visit_duration_minutes": 45,
-      "source": "estimate"
+      "source": "https://www.keralahydeltourism.com/articles/view/Echo-Point-Boating-Centre/1",
+      "note": "KSEB Kerala Hydel Tourism lists Rs 10 specifically as the Echo Point Boating Centre entry pass (pass slots 09:00-13:00 and 13:30-17:30; optional camera/boating extra), not necessarily a general attraction entry fee or general Echo Point hours. opening_windows (08:00-18:00), closed_weekdays, and visit_duration_minutes (45) remain estimates."
     },
     {
       "match": ["Kundala Lake", "Kundala Dam"],
-      "opening_windows": [["09:00", "17:30"]],
+      "opening_windows": [["09:00", "17:00"]],
+      "closed_weekdays": [],
+      "entry_cost": 0,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "source": "https://www.dtpcidukki.com/destination/kundala-dam",
+      "website": "https://www.keralahydeltourism.com/articles/view/Kundala-Dam-Trout-Lagoon-Boating-Centre-Kundala-Munnar/1",
+      "note": "General dam hours (09:00-17:00, all days) and no general dam entry fee (Rs 0) verified from DTPC Idukki. Separate KSEB Hydel Tourism Trout Lagoon Boating Centre lists a facility-specific Rs 10 entry pass (pass slots 09:00-13:00, 13:30-17:30) plus optional boating (Rs 400-1000). visit_duration_minutes (60) remains an estimate."
     },
     {
       "match": ["Blossom Park", "Blossom Hydel Park", "Hydel Park"],
       "opening_windows": [["09:00", "18:00"]],
+      "entry_cost": 80,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "source": "https://www.keralahydeltourism.com/articles/view/Hydel-Park-Munnar-Blossom-Park-/1",
+      "note": "KSEB Kerala Hydel Tourism lists Rs 80 (adult) / Rs 50 (child/student) specifically as the Hydel Park entry pass (hourly entry-pass booking slots run 09:15-20:15; camera/campfire/activities extra), without explicitly stating general park hours. opening_windows (09:00-18:00), closed_weekdays, and visit_duration_minutes (60) remain estimates."
     },
     {
       "match": ["Lockhart Tea Museum"],
       "visit_duration_minutes": 60,
       "entry_cost": 200,
-      "source": "estimate"
+      "source": "estimate",
+      "note": "All fields remain estimates: opened corporate/official pages (https://harrisonsmalayalam.com/products-and-services/tea/ and https://www.keralatourism.org/travelcare/postdetails/view/12981) confirm Lockhart Tea Museum/Factory but do not publish opening_windows, closed_weekdays, Indian adult entry_cost (200), or visit_duration_minutes (60)."
     },
     {
       "match": ["Mount Carmel Basilica"],
       "visit_duration_minutes": 30,
-      "source": "estimate"
+      "website": "https://www.mountcarmelbasilica.com/holy-mass",
+      "source": "estimate",
+      "note": "Official site (https://www.mountcarmelbasilica.com/holy-mass) publishes Holy Mass timings (Sun 07:30, 09:30, 16:00; Tue 07:00, 12:00, 17:00; Mon-Sat 07:00, 17:00) but not general tourist visitor access hours, closed_weekdays, or entry fee; Kerala Tourism and Incredible India also omit hours/fees. All scheduling fields and visit_duration_minutes (30) remain estimates."
     },
     {
       "match": ["C.S.I Christ Church"],
       "visit_duration_minutes": 30,
-      "source": "estimate"
+      "website": "https://www.keralatourism.org/kerala-article/2019/old-munnar-church/879",
+      "source": "estimate",
+      "note": "CSI Cochin Diocese homepage (https://csicochindiocese.org/, churches subpage blocked with Cloudflare 403), Kerala Tourism, and Incredible India (https://www.incredibleindia.gov.in/en/kerala/munnar/csi-church) confirm the 1910 church but do not publish general visitor hours, worship timings, closed_weekdays, or entry fee. All fields and visit_duration_minutes (30) remain estimates."
     },
     {
       "match": ["Munnar Temple"],
       "visit_duration_minutes": 30,
-      "source": "estimate"
+      "website": "https://www.keralatourism.org/1000festivals/index.php/preview/festival_info?fest_id=575",
+      "source": "estimate",
+      "note": "Kerala Tourism festival listing confirms Pranava Sree Subramanya Temple (Silent Valley, Munnar; Thaipooya festival Jan-Feb) but does not publish daily visitor access hours (distinct from pooja/darshan times), closed_weekdays, or entry fee. All fields and visit_duration_minutes (30) remain estimates."
     },
     {
       "match": ["Munnar Juma Masjid Munnar"],
       "visit_duration_minutes": 30,
-      "source": "estimate"
+      "source": "estimate",
+      "note": "All fields remain estimates: no dedicated official mosque website or DTPC/Kerala Tourism listing was found for general visitor access hours (distinct from congregational prayer times), closed_weekdays, entry fee, or visit_duration_minutes (30); https://keralastatewakfboard.in/ failed SSL hostname verification."
     },
     {
       "match": ["Pothamedu"],
       "visit_duration_minutes": 45,
-      "source": "estimate"
+      "website": "https://www.keralatourism.org/destination/pothamedu-idukki/207/",
+      "source": "estimate",
+      "note": "Official Kerala Tourism pages (https://www.keralatourism.org/destination/pothamedu-idukki/207/, https://www.keralatourism.org/munnar/pothamedu-munnar.php, and photo gallery 3063) confirm Pothamedu Viewpoint (~6 km from Munnar amidst tea, coffee, and cardamom plantations) without publishing opening_windows, closed_weekdays, entry_cost, or visit_duration_minutes; no dedicated DTPC Idukki listing exists. All scheduling fields and visit_duration_minutes (45) remain estimates."
     },
     {
       "match": ["Ponmudi Hanging Bridge"],
       "visit_duration_minutes": 40,
-      "source": "estimate"
+      "source": "estimate",
+      "note": "All fields remain estimates: no dedicated official listing on DTPC Idukki, Kerala Tourism, Kerala Hydel Tourism, KSEB, or idukki.nic.in was found for Ponmudi Hanging Bridge near Ponmudi Dam (Konnathady/Rajakkad belt in Idukki; distinct from Ponmudi Hills in Thiruvananthapuram on keralatourism.org and ecotourism.forest.kerala.gov.in/propertydetail/4). opening_windows, closed_weekdays, entry_cost, and visit_duration_minutes (40) are unverified estimates."
     },
     {
       "match": ["Kanthalloor Waterfalls"],
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "website": "https://www.keralatourism.org/responsible-tourism/packages/details/cascades-of-kanthalloor/32",
+      "source": "estimate",
+      "note": "Kerala Responsible Tourism (cascades-of-kanthalloor/32) identifies Kanthalloor Waterfalls in Kanthalloor village (~500 m downhill walk from the road; distinct from Irachilpara, Thoovanam, and Keezhanthoor waterfalls), notes peak monsoon flow and advises leaving before 17:00, and schedules an RT package visit 14:00-17:00 without publishing standalone attraction opening_windows, closed_weekdays, entry_cost, or visit_duration_minutes; no DTPC Idukki or Forest Ecotourism listing exists. All scheduling fields and visit_duration_minutes (60) remain estimates."
     },
     {
       "match": ["Lakkam Waterfalls"],
+      "opening_windows": [["08:00", "14:00"]],
+      "closed_weekdays": [],
+      "entry_cost": 50,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "website": "https://www.dtpcidukki.com/destination/lakkam-waterfalls",
+      "source": "https://ecotourism.forest.kerala.gov.in/propertydetail/359",
+      "note": "Two different official fee/timing schedules are published and should not be treated as equivalent: (1) Kerala Forest Department Ecotourism (https://ecotourism.forest.kerala.gov.in/propertydetail/359; API slotmasterdetailsbyid/359, 'Park Entry Pack -5 (Lakkom Falls Visit)' under Eravikulam National Park) lists Rs 50 Entry Fee per person, 08:00-14:00 (08:00 AM-02:00 PM), offdays=[], online_booking_status=0; (2) DTPC Idukki (https://www.dtpcidukki.com/destination/lakkam-waterfalls) lists Rs 20 per person and 10:00-19:00 (10:00 AM-07:00 PM) all days (offline booking), and Kerala Tourism Ecotourism (https://www.keralatourism.org/ecotourism/trekking-programs/eravikulam-eco-tourism/12) lists Rs 20 for Lakkom Waterfalls (distinct from nearby paid activities: Cascade Walk Rs 100 / 1 hr trek, Kurinji Trail Rs 290, and Lakkom Log House stay Rs 3000+). Confirm the currently applicable standalone entry fee and hours directly with the Forest Department (Eravikulam National Park / Wildlife Warden's Office, Munnar). visit_duration_minutes (60) and any seasonal closure remain estimates."
     },
     {
       "match": ["Anayirangal Dam"],
+      "opening_windows": [["09:00", "17:00"]],
+      "closed_weekdays": [],
+      "entry_cost": 30,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "source": "https://www.dtpcidukki.com/destination/anayirangal-dam",
+      "note": "DTPC Idukki lists Anayirangal Dam open all days 09:00 AM-05:00 PM with offline-only ticketing at Rs 30 (Adults) / Rs 10 (Kids). KSEB Hydel Tourism's separate Elephant Abode Boating Centre page (https://www.keralahydeltourism.com/articles/view/Anayirangal-dam-Elephant-Abode-Boating-Centre-/1) currently states boating facilities are temporarily unavailable. visit_duration_minutes (60) remains an estimate."
     },
     {
       "match": ["Carmelagiri Elephant Park"],
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "website": "https://carmelagirielephantparkmunnar.com/",
+      "source": "estimate",
+      "note": "Official site (https://carmelagirielephantparkmunnar.com/, about/activities/contact pages) confirms location on Mattuppetty Road, offline bookings only at the Munnar ticket counter, daily enquiry phone/WhatsApp slots, and per-activity session durations (Nature Ride 30 mins, Feeding 15 mins, Bathing 25 mins, Photography 20 mins), but does not publish park opening_windows, closed_weekdays, general entry_cost, or activity prices. All scheduling fields, entry_cost, and visit_duration_minutes (60) remain estimates."
     },
     {
       "match": ["Munnar Botanical Garden"],
+      "opening_windows": [["09:00", "21:00"]],
+      "entry_cost": 100,
       "visit_duration_minutes": 60,
-      "source": "estimate"
+      "website": "https://www.keralatourism.org/newsletter/news/2022/munnar-flower-show/2074",
+      "source": "https://www.dtpcidukki.com/tourism-centres",
+      "note": "DTPC Idukki Tourism Centres lists Botanical Garden (1 km from Munnar on Devikulam Road) with Timing 09 AM to 09 PM (09:00-21:00) and Ticket Rate Adults Rs 100 / Children Rs 50; Kerala Tourism (munnar-flower-show/2074) also confirms DTPC Government Botanical Garden 09:00-21:00. Separate optional Glass Watch Tower fees (Rs 250 adult / Rs 200 child, 09:00-20:30, 7 days a week per Onmanorama 2026-04-21 quoting garden in-charge) are excluded from general garden entry_cost. closed_weekdays (not explicitly stated on DTPC tourism-centres) and visit_duration_minutes (60) remain estimates."
     },
     {
       "match": ["Jeep Safari"],
       "visit_duration_minutes": 180,
-      "source": "estimate"
+      "website": "https://www.dtpcidukki.com/tour-packages",
+      "source": "estimate",
+      "note": "Multi-route, operator-dependent activity rather than a single gated attraction. DTPC Idukki Tour Packages lists one specific itinerary ('Sunrise Trip to Kolukkumala Offroad Jeep Safari', 03:00 am-09:30 am) without a standalone tariff, and regional KATPS/DTPC reporting (Onmanorama 2025-07-21) covers multiple distinct Idukki off-road routes (e.g., Suryanelli-Kolukkumalai 04:00/04:30 start with separate Rs 100 TN tea-factory entry, Munnar-Ponmudi-Nadukani loop). Package itinerary slots and third-party vehicle rates are not treated as general opening_windows or entry_cost; all fields and visit_duration_minutes (180) remain estimates."
     },
     {
       "match": ["Tiger Caves - Trekking to Nakshatrakuthu Waterfalls"],
+      "entry_cost": 360,
       "visit_duration_minutes": 180,
-      "source": "estimate"
+      "website": "https://mankulamnac.in/tariff.php",
+      "source": "https://ecotourism.forest.kerala.gov.in/searchlistpage/80",
+      "note": "entry_cost (360) is specifically the Kerala Forest Department Ecotourism 'Trekking to Nakshathrakuth' package fee (propertydetail/65, adult Rs 360, foreign Rs 600, student Rs 180, min 3 / max 5 persons, online_booking_status=0), NOT a general entry fee or a combined Tiger Cave/Hanging Bridge pass. Separate packages on the same portal (ecocenter 80 'Nakshathrakuth') are 'Tigercave Visit' (propertydetail/66: Rs 60 adult, Rs 120 foreign, Rs 30 student) and 'Hanging Bridge' (propertydetail/67: Rs 25). Legacy 2017 Mankulam NAC tariff (mankulamnac.in/tariff.php; Divisional Forest Officer, Mankulam) lists an older Rs 300/person rate with a Rs 500 minimum charge (Rs 500 single person) and supports visit_duration_minutes (180) as the maximum 3-hour trekking duration (separate Tiger Cave duration unpublished). opening_windows remains an estimate: Forest Ecotourism lists a 08:00-17:00 package operating schedule rather than general attraction hours, while mankulamnac.in lists a 08:00-15:00 trekking start window (tariff.php) and departure slots at 07:00, 07:30, 11:00, 11:30, 14:00, and 14:30 (destinations.php). closed_weekdays and seasonal closures remain estimates (propertydetail/65 lists offdays=[] while propertydetail/66 lists ['sunday']; seasonal closures are not published)."
     },
     {
       "match": ["Fun Forest"],
       "visit_duration_minutes": 90,
-      "source": "estimate"
+      "source": "estimate",
+      "note": "All fields remain estimates: no dedicated official website or DTPC Idukki / Kerala Tourism / KATPS fee and timing page was found for Fun Forest Adventure Park (Moolakadai, Munnar; secondary travel sites list modular per-activity rates rather than an official verified general tariff or gate hours). opening_windows, closed_weekdays, entry_cost, and visit_duration_minutes (90) remain unverified estimates."
     }
   ]
 }

@@ -1,0 +1,12 @@
+name: traffic_jam
+description: Heavy traffic from 10:00 to 13:00 (2.5x travel times) with a slow driver; arrivals slip behind the plan.
+steps:
+  - action: clock
+    time: "08:00"
+    speed: 60
+  - action: traveller
+    style: slow_driver
+  - action: traffic
+    from: "10:00"
+    to: "13:00"
+    factor: 2.5

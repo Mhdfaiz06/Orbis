@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL } from "../api";
+import { API_URL } from "@shared/api";
 import example from "./exampleTraces.json";
 import type { ProvidersResponse, Span } from "./model";
 
@@ -88,7 +88,8 @@ export function useTraces(example: boolean) {
       }
       loadProviders();
       try {
-        socket = new WebSocket(`${API_URL.replace(/^http/, "ws")}/ws/traces`);
+        // API_URL is "" when the console is served by the backend (same origin): use the page's own address.
+        socket = new WebSocket(`${(API_URL || window.location.origin).replace(/^http/, "ws")}/ws/traces`);
         socket.onopen = () => !closed && setConnection((c) => (c === "paused" ? c : "live"));
         socket.onmessage = (event) => {
           try {

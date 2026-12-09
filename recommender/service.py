@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
 
+from . import recorded
 from .canned import canned_recommendations
 from .models import POI, RecommendResponse
 from .recommendation import MODEL, get_recommendations
@@ -125,18 +126,100 @@ def generate(user_preferences, pois, mode=None, min_results=None, max_results=No
     if get_mode(mode) == "canned":
         return canned_recommendations(user_preferences, pois)
 
-    return get_recommendations(
+    saved = recorded.replay(user_preferences, pois)
+    if saved is not None:
+        return saved
+
+    result = get_recommendations(
         user_preferences, pois, min_results=min_results, max_results=max_results, stats=stats
     )
+    recorded.record(user_preferences, pois, result)
+    return result
 
 
-def recommend(user_preferences, pois, mode=None) -> RecommendResponse:
+def _validate_pois(pois, required_fields):
     if not pois:
         raise ValueError("No candidate POIs were provided.")
 
-    result = generate(user_preferences, pois, mode)
+    for poi in pois:
+        if not isinstance(poi, dict):
+            raise ValueError("Each POI must be a dictionary.")
 
-    return validate_recommendations(result, pois, user_preferences)
+        for field in required_fields:
+            if field not in poi:
+                raise ValueError(f"POI is missing required field '{field}'.")
+
+        if not isinstance(poi["poi_id"], str) or not poi["poi_id"].strip():
+            raise ValueError("POI 'poi_id' must be a non-empty string.")
+        if not isinstance(poi["name"], str) or not poi["name"].strip():
+            raise ValueError(f"POI {poi['poi_id']!r} is missing a valid 'name'.")
+        if not isinstance(poi["category"], str) or not poi["category"].strip():
+            raise ValueError(f"POI {poi['poi_id']!r} is missing a valid 'category'.")
+        for num in ("latitude", "longitude", "entry_cost", "visit_duration_minutes"):
+            if num in required_fields:
+                v = poi[num]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise ValueError(f"POI {poi['poi_id']!r} has invalid numeric '{num}'.")
+        for flag in ("indoor", "outdoor"):
+            if flag in required_fields and not isinstance(poi[flag], bool):
+                raise ValueError(f"POI {poi['poi_id']!r} has non-boolean '{flag}'.")
+
+
+def _contract_view(poi: dict) -> dict:
+    """Copy CONTRACT_FIELDS without inventing text when description is missing/None."""
+
+    view = {}
+    for key in CONTRACT_FIELDS:
+        if key == "description":
+            desc = poi.get("description")
+            if desc is not None and not isinstance(desc, str):
+                raise ValueError(f"POI {poi['poi_id']!r} 'description' must be a string or None.")
+            view[key] = desc or ""
+        else:
+            view[key] = poi[key]
+    return view
+
+
+def _validate_select_preferences(user_preferences) -> None:
+    if not isinstance(user_preferences, dict):
+        raise ValueError("User preferences must be a dictionary.")
+
+    for field in ("number_of_days", "budget", "daily_start_time", "daily_end_time", "weather_condition"):
+        if field not in user_preferences or user_preferences[field] is None:
+            raise ValueError(f"User preferences missing required field '{field}'.")
+
+    if isinstance(user_preferences["budget"], bool) or not isinstance(user_preferences["budget"], (int, float)) or user_preferences["budget"] <= 0:
+        raise ValueError("User budget must be greater than zero.")
+    if isinstance(user_preferences["number_of_days"], bool) or not isinstance(user_preferences["number_of_days"], int) or user_preferences["number_of_days"] < 1:
+        raise ValueError("number_of_days must be at least 1.")
+
+
+def recommend(user_preferences, pois, mode=None) -> RecommendResponse:
+    if not isinstance(user_preferences, dict):
+        raise ValueError("User preferences must be a dictionary.")
+
+    if "budget" in user_preferences:
+        budget = user_preferences["budget"]
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+            raise ValueError("User budget must be greater than zero.")
+
+    required = tuple(f for f in CONTRACT_FIELDS if f != "description")
+    _validate_pois(pois, required)
+
+    normalized_pois = [
+        {**poi, "description": (poi.get("description") or "")}
+        if not isinstance(poi.get("description"), str)
+        else poi
+        for poi in pois
+    ]
+    for original, norm in zip(pois, normalized_pois):
+        desc = original.get("description")
+        if desc is not None and not isinstance(desc, str):
+            raise ValueError(f"POI {original['poi_id']!r} 'description' must be a string or None.")
+
+    result = generate(user_preferences, normalized_pois, mode)
+
+    return validate_recommendations(result, normalized_pois, user_preferences)
 
 
 def slot_minutes(pois=None):
@@ -271,8 +354,9 @@ def _canned(user_preferences, view, hook, fallback_reason=None):
 def select(
     user_preferences, pois, mode=None, *, fallback=None, stage_hook=None, shortlist=True, use_cache=None
 ) -> Selection:
-    if not pois:
-        raise ValueError("No candidate POIs were provided.")
+    _validate_select_preferences(user_preferences)
+    required = tuple(f for f in CONTRACT_FIELDS if f != "description")
+    _validate_pois(pois, required)
 
     mode = get_mode(mode)
     fallback = get_fallback(fallback)
@@ -286,7 +370,7 @@ def select(
 
         s.output = selected.stats
 
-    view = [{key: poi[key] for key in CONTRACT_FIELDS} for poi in selected.pois]
+    view = [_contract_view(poi) for poi in selected.pois]
     minimum, maximum = result_limits(user_preferences, len(view), view)
     needed = visits_needed(user_preferences, view)
 

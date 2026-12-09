@@ -10,7 +10,37 @@ repomix-output.xml
 .route_cache/
 data/*_pois.json
 
-# Markdown docs stay local; only README.md and docs/CODE_NOTES.md are tracked
+# Markdown docs stay local except README.md and top-level docs/*.md; screenshots in docs/screens are tracked
 *.md
 !README.md
-!docs/CODE_NOTES.md
+!docs/*.md
+!docs/webapp/
+!docs/webapp/*.md
+!docs/screens/
+!docs/screens/*.png
+
+# From the agentic_ai prototype (origin/lakshmi-new): virtualenvs anywhere, env files, coverage, logs, OS files
+**/venv/
+**/.venv/
+**/env/
+.env.*
+!.env.example
+# Production front-end env files hold only VITE_API_URL= (same origin), no secrets
+!dashboard/.env.production
+!app/.env.production
+.coverage
+htmlcov/
+*.log
+.DS_Store
+Thumbs.db
+# OAuth client files must never be committed
+client_secret*.json
+
+# npm installs; the root package files are a local Supabase JS install, not part of the app
+node_modules/
+/package.json
+/package-lock.json
+
+# start-all.sh logs and process ids
+logs/
+*.pid

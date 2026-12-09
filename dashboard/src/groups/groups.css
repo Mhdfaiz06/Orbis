@@ -1,0 +1,150 @@
+/* Group trips (F4). Tokens from styles.css; 1px borders, radius <= 4px, no shadows. */
+
+.plan-mode {
+  margin-bottom: 4px;
+}
+
+.group-form .segmented {
+  flex-wrap: wrap;
+}
+
+.interest-pick {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.interest-pick .toggle.on {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.star {
+  border: 1px solid var(--teal-dark);
+  border-left: 0;
+  border-radius: 0 4px 4px 0;
+  background: var(--white);
+  color: var(--teal-dark);
+  padding: 0 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.star.on {
+  background: var(--mist);
+}
+
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--grey-200);
+  border-radius: 4px;
+  background: var(--white);
+  min-width: 0;
+}
+
+.members-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.members-head h2 {
+  font-size: 15px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.trip-code {
+  font-size: 16px;
+  letter-spacing: 2px;
+  border: 1px solid var(--teal-dark);
+  border-radius: 4px;
+  padding: 2px 8px;
+  color: var(--teal-dark);
+}
+
+.invite {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.invite input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.member-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--grey-200);
+  min-width: 0;
+}
+
+.member-list li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.member-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-line .small {
+  overflow-wrap: anywhere;
+}
+
+.fit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fit-bar {
+  flex: 0 0 120px;
+  height: 8px;
+  border: 1px solid var(--grey-200);
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--grey-50);
+}
+
+.fit-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--teal);
+}
+
+.fit-bar > span.is-warning {
+  background: var(--brick);
+}
+
+.warn-text {
+  color: var(--brick);
+  margin: 0;
+}
+
+.tag-fit {
+  border-color: var(--teal);
+  color: var(--teal-dark);
+  background: var(--mist);
+}

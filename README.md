@@ -12,6 +12,39 @@ Detailed per-module progress: **[PROGRESS.md](PROGRESS.md)**.
 
 ---
 
+## Repo layout and how to run
+
+One backend serves everything on one port: the API at `/api`, the traveller app at `/` and the operator console at
+`/console/`.
+
+| Folder | What it is |
+|---|---|
+| `backend/app/` | FastAPI backend: planner, editing and versions, monitor, group trips, `/api/capabilities`, static serving of both front ends |
+| `app/` | traveller web app (React, Vite, installable PWA): Plan, Itinerary, Trip, Group, More. Spec: [docs/APP_SPEC.md](docs/APP_SPEC.md) |
+| `dashboard/` | operator console (React, Vite), served at `/console/` |
+| `shared/` | TypeScript shared by both front ends: API clients, types, mocks for `?mock=1`, the edit logic, design tokens |
+| `recommender/`, `fetch_engine/`, `data/` | place ranking (Gemini or canned rules) and place data |
+| `tests/` | Python tests (`pytest -q`); the app's browser tests are in `app/tests/`, the console's in `dashboard/scripts/` |
+| `scripts/` | `start-demo`, `start-real`, `build-all` (PowerShell and bash) |
+| `docs/` | `RUNNING.md`, `PHONE_TESTING.md`, `APP_SPEC.md`, `API_V2.md`, `screens/` |
+
+```powershell
+pip install -r requirements.txt                                   # Python deps (a .venv is recommended)
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1     # build app/ and dashboard/ (bash: scripts/build-all.sh)
+powershell -ExecutionPolicy Bypass -File scripts\start-demo.ps1    # offline demo: memory store, mock weather, canned ranking
+powershell -ExecutionPolicy Bypass -File scripts\start-real.ps1    # real use: Supabase, live weather, Gemini (reads .env)
+```
+
+Then open `http://localhost:8000/` (app) and `http://localhost:8000/console/` (console). Without a backend, the app
+also runs on its own with demo data: `cd app && npm run dev`, then `http://localhost:5174/?mock=1`.
+
+- Settings, the two modes and how to check which store is in use: [docs/RUNNING.md](docs/RUNNING.md).
+- Phones (HTTPS tunnel, install, permissions): [docs/PHONE_TESTING.md](docs/PHONE_TESTING.md).
+- Tests: `pytest -q`; `cd app && npm run test:e2e` (all browser tests for the app); `cd dashboard && npm run test:unit
+  && npm run test:e2e`.
+
+---
+
 ## Status (2026-10-21)
 
 | Module | State |
@@ -166,6 +199,19 @@ python -m fetch_engine.pipeline --region munnar --osm-json export.json --out dat
 
 ---
 
+## Group Preference Merge (`recommender/group_merge.py`, Phase II M1)
+
+When planning a trip for multiple people, `merge_preferences(base, members)` combines each member's `MemberPreferences` with the shared `base` trip settings into a `MergedPreferences` result (`preferences`, `conflicts`, `weights`, and `neutral_members`):
+
+1. **Interests and preferred categories (frequency + tie-breaking):** Blank entries are ignored and duplicates inside a single person's list are counted only once. Items are then ranked by how many group members picked them (most popular first). If two items tie on frequency, the one that was seen first stays first.
+2. **Must-visit places and single-member conflicts:** All `must_visit` requests from members are combined into a single deduplicated list in first-seen order. In a multi-member group, if only one member requests a place, the place is still kept in the merged list and a conflict message is added to `conflicts` noting who requested it.
+3. **Group budget and budget conflicts:** If `base` includes an explicit `"budget"` (any non-`None` number, including `0`), that base budget takes priority. Otherwise, the lowest positive (`> 0`) member budget is multiplied by the group size (or `0.0` if no member gave a positive budget). Whenever members specify different positive budgets, a budget difference is reported in `conflicts`.
+4. **Accessibility:** `accessibility_required` becomes `True` if either `base` or at least one group member requires accessibility; otherwise it is `False`.
+5. **Neutral members:** A member who has neither `interests` nor `preferred_categories` (after trimming blanks) is identified as neutral (`is_neutral_member(...)` returns `True`, and their `member_id` is recorded in `neutral_members`). They still count in `group_size` without creating preference conflicts.
+6. **Preference weights:** Each interest and preferred category gets a weight equal to the fraction of group members who prefer it (`count / group_size`, rounded to 4 decimal places), stored in `weights["interests"]` and `weights["preferred_categories"]`. For example, if 2 out of 2 members share an interest, its weight is `1.0`.
+
+---
+
 ## Changes log
 
 ### 2026-10-21 (later) — road routing, start point, demo settings
@@ -198,6 +244,16 @@ python -m fetch_engine.pipeline --region munnar --osm-json export.json --out dat
 
 ### Earlier
 - Fetch engine (PR #3), Overpass resilience (PR #4), scheduler (TOPTW: Phase 1, ALNS, local search).
+
+---
+
+### Group split-and-meet (`backend/app/scheduling/group_split.py`)
+
+`plan_split_and_meet` splits a single day across independent `Subgroup` tracks and reconverges everyone at a common stop.
+
+- **Inputs**: `day_start`, `day_end`, `subgroups` (`Subgroup(id, members, wanted_poi_ids)` in priority order), `meet_candidates`, `meet_minutes`, `pois` (`poi_id -> POI` with duration, opening windows, operating days, and closed dates), a `travel_minutes(a, b)` lookup, and optional `must_end_together` / `origin_id`.
+- **Outputs**: `SplitPlan` containing `feasible`, `meet_poi_id`, `meet_start`, `meet_end`, `by_subgroup` (ordered `SplitVisit` stops), `waiting_minutes` per subgroup, and `violations` (reporting unknown or unfittable places rather than silently dropping them).
+- **Limits & fallback**: capped at **6 wanted places per subgroup** (`MAX_WANTED = 6`; extra items are flagged in `violations`), **1 meeting place per call** (chosen to minimise dropped stops, total wait time, and meeting start), and a **straight-line fallback** (Haversine × 1.4) when road times are missing.
 
 ---
 

@@ -513,6 +513,28 @@ textarea {
   font-size: 14px;
 }
 
+/* The agent: report a stop closed (live backend only). */
+.closure-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--grey-200);
+  border-bottom: 1px solid var(--grey-200);
+}
+
+.closure-form .field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.closure-form select,
+.closure-form input {
+  width: 100%;
+  min-width: 0;
+}
+
 .cond-day {
   display: flex;
   flex-direction: column;

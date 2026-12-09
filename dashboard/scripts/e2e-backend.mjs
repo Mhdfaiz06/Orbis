@@ -280,6 +280,96 @@ await test("backend: rain proposal, decline is not repeated", async (page) => {
   }
 });
 
+// 6b. Agent: report a stop closed from the conditions panel -> agent proposal -> accept -> the stop is gone.
+await test("backend: agent closure report, accept", async (page) => {
+  const itinerary = await openPlan(page);
+  const id = itinerary.itinerary_id;
+  const stop = itinerary.days[0].visits[1];
+  try {
+    const form = page.getByRole("form", { name: "Report a closure" });
+    await form.getByLabel("Report a closure").selectOption(stop.poi_id);
+    await form.getByLabel("Reason").fill("Landslide on the road");
+    await form.getByRole("button", { name: "Report closed" }).click();
+    const banner = page.getByRole("region", { name: "Suggested change" });
+    await banner.waitFor({ timeout: 30000 });
+    await banner.getByText("Nothing changes unless you accept.").waitFor();
+    const [proposal] = await (await fetch(`${API}/api/proposals?itinerary_id=${id}&status=pending`)).json();
+    assert.equal(proposal.source, "monitor_closure");
+    console.log(`      ${proposal.reason}: ${proposal.explanation}`);
+
+    await banner.getByRole("button", { name: "Accept" }).click();
+    await page.getByText("Version: v2").waitFor();
+    assert.ok(!(await dayStops(page, 1)).includes(stop.name), "the closed stop is gone");
+    const traces = await (await fetch(`${API}/api/traces?limit=2000`)).json();
+    assert.ok(traces.some((s) => s.stage === "agent.validate"), "the agent run is traced");
+  } finally {
+    const closures = await (await fetch(`${API}/api/conditions/closures?region=munnar`)).json();
+    for (const c of closures) await fetch(`${API}/api/conditions/closures/${c.id}`, { method: "DELETE" });
+  }
+});
+
+// 6c. Groups (P7): create -> join from the invite link in a second browser -> merged plan with fits and satisfaction.
+await test("backend: group trip, create, join in a second browser, merged plan", async (page) => {
+  await page.goto(BASE);
+  await page.getByRole("radio", { name: "With friends" }).click();
+  const create = page.getByRole("form", { name: "Create a group trip" });
+  await create.getByLabel("Your name").fill("Anna");
+  await create.getByRole("button", { name: "Create trip" }).click();
+  const code = (await page.getByLabel("Trip code").textContent()).trim();
+  assert.match(code, /^[A-Z2-9]{6}$/);
+  const link = await page.getByLabel("Invite link").inputValue();
+  assert.ok(link.includes(`trip=${code}`), "the invite link carries the code");
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 1200 } });
+  try {
+    const ravi = await other.newPage();
+    await ravi.goto(link);
+    const join = ravi.getByRole("form", { name: "Join a group trip" });
+    assert.equal(await join.getByLabel("Trip code").inputValue(), code, "the code is filled in from the link");
+    await join.getByLabel("Your name").fill("Ravi");
+    for (const off of ["Nature", "Viewpoint"]) await join.getByRole("button", { name: off, exact: true }).click();
+    for (const on of ["Religious", "Heritage"]) await join.getByRole("button", { name: on, exact: true }).click();
+    await join.getByRole("button", { name: "Star Religious" }).click();
+    await join.getByRole("button", { name: "Join trip" }).click();
+    await ravi.getByRole("region", { name: "Group" }).getByText("Anna").waitFor();
+    await ravi.screenshot({ path: `${OUT}backend-group-join-390.png`, fullPage: true });
+
+    // Anna sees Ravi within one poll, then plans for both.
+    await page.getByRole("region", { name: "Group" }).getByText("Ravi").waitFor({ timeout: 15000 });
+    const planned = page.waitForResponse((r) => r.url().endsWith(`/api/trips/${code}/plan`), { timeout: 90000 });
+    await page.getByRole("button", { name: "Plan for the group" }).click();
+    const response = await planned;
+    assert.equal(response.status(), 200, "group plan succeeded");
+    const body = await response.json();
+    await page.locator(".trip").waitFor();
+    assert.equal(body.group.party_size, 2);
+    for (const s of body.group.member_satisfaction) {
+      assert.ok(s.served || body.group.warnings.some((w) => w.includes(s.name)), `${s.name} has a match each day or a warning`);
+    }
+    await page.locator(".tag-fit").first().waitFor();
+    assert.ok((await page.locator(".tag-fit").allTextContents()).some((t) => /Fits .*(Anna|Ravi)/.test(t)));
+    await page.getByRole("region", { name: "Group" }).locator(".fit-row").first().waitFor();
+    await page.screenshot({ path: `${OUT}backend-group-plan-1280.png` });
+
+    // Tokens never come back in a GET.
+    const text = await (await fetch(`${API}/api/trips/${code}`)).text();
+    assert.ok(!text.includes("token"), "no token fields in GET /api/trips/{code}");
+
+    // Ravi's browser is told a group plan exists.
+    await ravi.getByRole("button", { name: "Plan again for the group" }).waitFor({ timeout: 15000 });
+  } finally {
+    await other.close();
+  }
+});
+
+await test("backend: wrong trip code is a plain message", async (page) => {
+  await page.goto(`${BASE}?trip=ZZZZZZ`);
+  const join = page.getByRole("form", { name: "Join a group trip" });
+  await join.getByLabel("Your name").fill("Mia");
+  await join.getByRole("button", { name: "Join trip" }).click();
+  await join.getByText("No trip has the code ZZZZZZ").waitFor();
+});
+
 // 7. Pipeline page, live: the plan's request and flow, providers, a new request streamed in, pause/resume.
 await test("backend: pipeline shows live requests", async (page) => {
   await openPlan(page);

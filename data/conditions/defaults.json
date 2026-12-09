@@ -1,11 +1,10 @@
 {
   "version": 1,
   "source": "estimate",
-  "note": "Category defaults used when a place has no curated value. Every value here is an ESTIMATE from general knowledge, not checked against a source; the UI must label them as estimates. Categories use the recommender vocabulary (historical, nature, religious, museum, adventure, wildlife, shopping, viewpoint, beach, leisure).",
+  "note": "Category defaults and season notes are ESTIMATES from general knowledge and not verified against a visitor-count source. Calendar holidays (2026 and 2027), restricted holidays (2026 and 2027), and school vacations (academic year 2026-27) are verified from cited Government of Kerala notifications (their 'crowd_level' tag remains an ORBiS operational classification). Within 'calendar.holidays', 'gazette_status' distinguishes 'public_office_holiday' from 'sunday_festival_listed_in_go' and 'second_saturday_festival_listed_in_go'; 'calendar.restricted_holidays' holds community-specific Restricted Holidays separately so they are not treated as statewide public holidays.",
   "todo": [
-    "Verify crowd windows per category against visitor data (e.g. Google popular times summaries noted by hand, tourism office counts) and replace 'estimate' with the source.",
-    "Add movable Kerala holidays for the trip year (Onam, Vishu, Deepavali, Eid, Easter, Christmas season) from the Kerala government holiday list, with its URL.",
-    "Confirm Kerala school vacation dates for the academic year from the General Education Department calendar."
+    "Verify crowd windows and queue_minutes per category against visitor data (e.g. Google popular times summaries noted by hand, tourism office counts) and replace 'estimate' with the source.",
+    "Refresh Kerala public holidays for 2028+ and General Education Department school vacations for 2027-28+ once the respective official notifications are published."
   ],
   "categories": {
     "viewpoint": {
@@ -41,14 +40,572 @@
   },
   "calendar": {
     "holidays": [
-      { "date": "2026-11-01", "name": "Kerala Piravi", "crowd_level": "medium", "source": "estimate" },
-      { "date": "2026-12-25", "name": "Christmas", "crowd_level": "high", "source": "estimate" },
-      { "date": "2027-01-01", "name": "New Year's Day", "crowd_level": "high", "source": "estimate" },
-      { "date": "2027-01-26", "name": "Republic Day", "crowd_level": "high", "source": "estimate" }
+      {
+        "date": "2026-01-02",
+        "year": 2026,
+        "name": "Mannam Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-01-26",
+        "year": 2026,
+        "name": "Republic Day",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-02-15",
+        "year": 2026,
+        "name": "Mahasivarathri",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-03-20",
+        "year": 2026,
+        "name": "Id-ul-Fitr (Ramzan)*",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-04-02",
+        "year": 2026,
+        "name": "Maundy Thursday",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-04-03",
+        "year": 2026,
+        "name": "Good Friday",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-04-05",
+        "year": 2026,
+        "name": "Easter",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-04-14",
+        "year": 2026,
+        "name": "Dr. B. R. Ambedkar Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-04-15",
+        "year": 2026,
+        "name": "Vishu",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-05-01",
+        "year": 2026,
+        "name": "May Day",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-05-27",
+        "year": 2026,
+        "name": "Id-ul-Ad'ha (Bakrid)*",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-06-25",
+        "year": 2026,
+        "name": "Muharram*",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-12",
+        "year": 2026,
+        "name": "Karkadaka Vavu",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-15",
+        "year": 2026,
+        "name": "Independence Day",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-25",
+        "year": 2026,
+        "name": "First Onam / Milad-i-Sherif* (Birthday of Prophet Muhammed)",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-26",
+        "year": 2026,
+        "name": "Thiruvonam",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-27",
+        "year": 2026,
+        "name": "Third Onam",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-28",
+        "year": 2026,
+        "name": "Fourth Onam / Sree Narayana Guru Jayanthi / Ayyankali Jayanthi",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-09-04",
+        "year": 2026,
+        "name": "Sreekrishna Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-09-21",
+        "year": 2026,
+        "name": "Sree Narayana Guru Samadhi Day",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-10-02",
+        "year": 2026,
+        "name": "Gandhi Jayanthi",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-10-20",
+        "year": 2026,
+        "name": "Mahanavami",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-10-21",
+        "year": 2026,
+        "name": "Vijayadasami",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-11-08",
+        "year": 2026,
+        "name": "Deepavali",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-12-25",
+        "year": 2026,
+        "name": "Christmas",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31)",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2027-01-02",
+        "year": 2027,
+        "name": "Mannam Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-01-26",
+        "year": 2027,
+        "name": "Republic Day",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-03-06",
+        "year": 2027,
+        "name": "Maha Sivarathri",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-03-10",
+        "year": 2027,
+        "name": "Id-ul-Fitr (Ramzan)*",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-03-25",
+        "year": 2027,
+        "name": "Maundy Thursday",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-03-26",
+        "year": 2027,
+        "name": "Good Friday",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-03-28",
+        "year": 2027,
+        "name": "Easter",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-04-14",
+        "year": 2027,
+        "name": "Dr. B. R. Ambedkar Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-04-15",
+        "year": 2027,
+        "name": "Vishu",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-05-01",
+        "year": 2027,
+        "name": "May Day",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-05-17",
+        "year": 2027,
+        "name": "Id-ul-Ad'ha (Bakrid)*",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-06-15",
+        "year": 2027,
+        "name": "Muharram*",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-02",
+        "year": 2027,
+        "name": "Karkadaka Vavu",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-14",
+        "year": 2027,
+        "name": "Milad-i-Sherif (Birthday of Prophet Muhammed)",
+        "crowd_level": "high",
+        "gazette_status": "second_saturday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-15",
+        "year": 2027,
+        "name": "Independence Day",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-24",
+        "year": 2027,
+        "name": "Sreekrishna Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-28",
+        "year": 2027,
+        "name": "Ayyan Kali Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-11",
+        "year": 2027,
+        "name": "First Onam",
+        "crowd_level": "high",
+        "gazette_status": "second_saturday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-12",
+        "year": 2027,
+        "name": "Thiruvonam",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-13",
+        "year": 2027,
+        "name": "Third Onam",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-14",
+        "year": 2027,
+        "name": "Fourth Onam",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-15",
+        "year": 2027,
+        "name": "Sree Narayana Guru Jayanthi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-22",
+        "year": 2027,
+        "name": "Sree Narayana Guru Samadhi",
+        "crowd_level": "medium",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-10-02",
+        "year": 2027,
+        "name": "Gandhi Jayanthi",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-10-09",
+        "year": 2027,
+        "name": "Mahanavami",
+        "crowd_level": "high",
+        "gazette_status": "second_saturday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-10-10",
+        "year": 2027,
+        "name": "Vijayadasami",
+        "crowd_level": "high",
+        "gazette_status": "sunday_festival_listed_in_go",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-10-28",
+        "year": 2027,
+        "name": "Deepavali",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-12-25",
+        "year": 2027,
+        "name": "Christmas",
+        "crowd_level": "high",
+        "gazette_status": "public_office_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 pp. 181-182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      }
+    ],
+    "restricted_holidays": [
+      {
+        "date": "2026-03-04",
+        "year": 2026,
+        "name": "Ayya Vaikunda Swami Jayanthi",
+        "community": "Nadar Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31), Kerala Gazette Extraordinary No. 3845",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2026-08-28",
+        "year": 2026,
+        "name": "Avani Avittom",
+        "community": "Brahmin Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31), Kerala Gazette Extraordinary No. 3845",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf",
+        "note": "Coincides with Fourth Onam (public_office_holiday) in 2026."
+      },
+      {
+        "date": "2026-09-17",
+        "year": 2026,
+        "name": "Vishwakarma day",
+        "community": "Vishwakarma Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 14/2025/GAD (2025-10-31), Kerala Gazette Extraordinary No. 3845",
+        "source": "https://gad.kerala.gov.in/sites/default/files/inline-files/public-holidays-2026_0.pdf"
+      },
+      {
+        "date": "2027-03-04",
+        "year": 2027,
+        "name": "Ayya Vaikunda Swami Jayanthi",
+        "community": "Nadar Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 p. 182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-08-17",
+        "year": 2027,
+        "name": "Avani Avittom",
+        "community": "Brahmin Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 p. 182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      },
+      {
+        "date": "2027-09-17",
+        "year": 2027,
+        "name": "Vishwakarma Day",
+        "community": "Vishwakarma Community",
+        "gazette_status": "restricted_holiday",
+        "order": "G.O.(P) No. 22/2026/GAD (2026-10-01), Kerala Gazette Extraordinary No. 2800 (2026-10-18); cross-checked with DIARY-2027 p. 182",
+        "source": "https://kppha.in/uploads/downloads/Govt%20of%20Keralam%20-%20Public%20Holidays%20-2027.pdf"
+      }
     ],
     "school_vacations": [
-      { "from": "12-24", "to": "01-01", "name": "Christmas holidays", "source": "estimate" },
-      { "from": "04-01", "to": "05-31", "name": "Summer vacation", "source": "estimate" }
+      {
+        "from": "08-22",
+        "to": "08-30",
+        "name": "Onam vacation (2026-27 academic year)",
+        "academic_year": "2026-27",
+        "year": 2026,
+        "order": "Director of General Education Academic Calendar 2026-27 (KER Ch. VII Rule 5 & GO(MS) 100/2025/GEDN standing footer dated 2025-05-31)",
+        "source": "https://generaleducation.kerala.gov.in/calendar",
+        "note": "Verified on page_3.png (August 2026 sheet, titled വിദ്യാഭ്യാസ കലണ്ടർ 2026-27): First Term exam begins 2026-08-13, schools close 2026-08-21, Aug 22-30 marked vacation (Thiruvonam 2026-08-26), reopen 2026-08-31. Also matches live unversioned KITE PDF (CreationDate 2026-06-02)."
+      },
+      {
+        "from": "12-19",
+        "to": "12-27",
+        "name": "Christmas vacation (2026-27 academic year)",
+        "academic_year": "2026-27",
+        "year": 2026,
+        "order": "Director of General Education Academic Calendar 2026-27 (KER Ch. VII Rule 5 & GO(MS) 100/2025/GEDN standing footer dated 2025-05-31)",
+        "source": "https://generaleducation.kerala.gov.in/calendar",
+        "note": "Verified on page_7.png (December 2026 sheet, titled വിദ്യാഭ്യാസ കലണ്ടർ 2026-27): Second Term exam begins 2026-12-09, schools close 2026-12-18, Dec 19-27 marked vacation, reopen 2026-12-28. Also matches live unversioned KITE PDF (CreationDate 2026-06-02)."
+      },
+      {
+        "from": "04-01",
+        "to": "05-31",
+        "name": "Summer vacation (2026-27 academic year closing)",
+        "academic_year": "2026-27",
+        "year": 2027,
+        "order": "Director of General Education Academic Calendar 2026-27 (KER Ch. VII Rule 5 & GO(MS) 100/2025/GEDN standing footer dated 2025-05-31)",
+        "source": "https://generaleducation.kerala.gov.in/calendar",
+        "note": "Verified on page_10.png (March 2027), page_11.png (April 2027), and page_12.png (May 2027) sheets (titled വിദ്യാഭ്യാസ കലണ്ടർ 2026-27): schools close for mid-summer vacation on 2027-03-31, with April and May 2027 marked vacation; 2026-27 reopening was 2026-06-01, while 2027-28 reopening awaits the 2027-28 calendar."
+      }
     ],
     "season_notes": [
       { "months": [6, 7, 8], "note": "South-west monsoon: heavy rain, landslide risk on hill roads", "source": "estimate" },

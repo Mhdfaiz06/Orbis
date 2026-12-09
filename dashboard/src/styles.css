@@ -1,16 +1,18 @@
-/* Orbis day planner. Palette, type and rules: docs/DESIGN.md. Light theme only. */
+/* Orbis day planner (operator console). Light theme only. Colours follow design/design-tokens.json since
+   integration-v2 (docs/webapp/2_DESIGN.md); the variable names are the console's old ones: "teal-dark" is now
+   sage-deep, "teal" is sage, "mist" is sage-soft. The console keeps IBM Plex. */
 
 :root {
-  --ink: #17252a;
-  --teal-dark: #2b7a78;
-  --teal: #3aafa9;
-  --mist: #def2f1;
-  --white: #feffff;
-  --grey-50: #f3f5f5;
-  --grey-200: #d6dbdc;
-  --grey-500: #7b8587;
-  --grey-700: #4a5456;
-  --brick: #a8432f;
+  --ink: #1f2a1c;
+  --teal-dark: #4b5a36;
+  --teal: #8b9a6e;
+  --mist: #e4e9d8;
+  --white: #ffffff;
+  --grey-50: #f7f2eb;
+  --grey-200: #ddd3c4;
+  --grey-500: #7d7568;
+  --grey-700: #4f493f;
+  --brick: #b3382c;
 
   --sans: "IBM Plex Sans", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;

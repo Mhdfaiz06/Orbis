@@ -1,0 +1,1429 @@
+{
+  "alns_iterations": 30,
+  "alns_tuning": {
+    "chosen_alns_iterations": 300,
+    "n_trials": 5,
+    "rationale": "Smallest budget within 1% of peak score (76.23) and value (71.60) without plateau overhead.",
+    "rows": [
+      {
+        "feasible_rate": 1.0,
+        "iterations": 30,
+        "mean_score": 75.4413,
+        "mean_stops": 11.2,
+        "mean_travel_minutes": 157.8,
+        "mean_value": 70.8,
+        "n_trials": 5
+      },
+      {
+        "feasible_rate": 1.0,
+        "iterations": 100,
+        "mean_score": 75.4709,
+        "mean_stops": 11.2,
+        "mean_travel_minutes": 156.8,
+        "mean_value": 70.8,
+        "n_trials": 5
+      },
+      {
+        "feasible_rate": 1.0,
+        "iterations": 300,
+        "mean_score": 76.2329,
+        "mean_stops": 11.2,
+        "mean_travel_minutes": 157.6,
+        "mean_value": 71.6,
+        "n_trials": 5
+      },
+      {
+        "feasible_rate": 1.0,
+        "iterations": 1000,
+        "mean_score": 76.2329,
+        "mean_stops": 11.2,
+        "mean_travel_minutes": 157.6,
+        "mean_value": 71.6,
+        "n_trials": 5
+      }
+    ],
+    "seed": 0
+  },
+  "headlines": {
+    "repair_feasible_pct": 100.0,
+    "repair_stability_pct": 90.9,
+    "repair_value_retained_pct": 92.0,
+    "scratch_stability_pct": 90.3
+  },
+  "n_trials": 30,
+  "poi_source": "recommender/data/pois.json",
+  "ranking_ablation": {
+    "note": "The recorded live fixture was generated against the untracked 190-POI OSM/Wikidata Munnar export with cached OSRM road times, whereas the offline harness uses the tracked 14-POI recommender/data/pois.json pool (with data/overrides/munnar.json) and Haversine x1.4 travel times; POI IDs and candidate pools therefore differ.",
+    "offline": {
+      "candidate_pool": 14,
+      "days": 3,
+      "feasible": true,
+      "label": "Offline Canned Ranking (recommender/data/pois.json)",
+      "plan_value": 83.0,
+      "recommender_mode": "canned",
+      "shortlisted": 14,
+      "stops": 12,
+      "travel_minutes": 145
+    },
+    "recorded": {
+      "candidate_pool": 190,
+      "days": 3,
+      "feasible": true,
+      "label": "Recorded Live Ranking (docs/examples/plan_response_munnar_3day.json)",
+      "plan_value": 120.0,
+      "recommender_mode": "live",
+      "shortlisted": 52,
+      "stops": 16,
+      "travel_minutes": 283
+    }
+  },
+  "recommender_mode": "canned",
+  "routing_mode": "haversine",
+  "seed": 0,
+  "summary": {
+    "repair": {
+      "count": 30,
+      "feasible": {
+        "count": 30,
+        "rate": 1.0,
+        "true_count": 30
+      },
+      "stability": {
+        "max": 0.9231,
+        "mean": 0.9094,
+        "median": 0.9091,
+        "min": 0.8889,
+        "std": 0.0099
+      },
+      "stops_after": {
+        "max": 12.0,
+        "mean": 10.3,
+        "median": 10.0,
+        "min": 9.0,
+        "std": 1.1188
+      },
+      "stops_before": {
+        "max": 13.0,
+        "mean": 11.1667,
+        "median": 11.0,
+        "min": 9.0,
+        "std": 1.2341
+      },
+      "stops_delta": {
+        "max": 0.0,
+        "mean": -0.8667,
+        "median": -1.0,
+        "min": -1.0,
+        "std": 0.3457
+      },
+      "travel_after": {
+        "max": 200.0,
+        "mean": 147.5333,
+        "median": 146.5,
+        "min": 124.0,
+        "std": 14.4907
+      },
+      "travel_before": {
+        "max": 170.0,
+        "mean": 154.8667,
+        "median": 155.0,
+        "min": 125.0,
+        "std": 11.8256
+      },
+      "travel_delta": {
+        "max": 67.0,
+        "mean": -7.3333,
+        "median": -6.0,
+        "min": -41.0,
+        "std": 18.0561
+      },
+      "value_after": {
+        "max": 75.0,
+        "mean": 65.1333,
+        "median": 66.5,
+        "min": 53.0,
+        "std": 7.205
+      },
+      "value_before": {
+        "max": 80.0,
+        "mean": 70.8333,
+        "median": 73.0,
+        "min": 58.0,
+        "std": 7.7863
+      },
+      "value_delta": {
+        "max": -1.0,
+        "mean": -5.7,
+        "median": -5.5,
+        "min": -8.0,
+        "std": 1.664
+      },
+      "value_retained": {
+        "max": 0.9848,
+        "mean": 0.9197,
+        "median": 0.9138,
+        "min": 0.8904,
+        "std": 0.0211
+      }
+    },
+    "repair_vs_scratch": {
+      "count": 30,
+      "stability_diff": {
+        "max": 0.1,
+        "mean": 0.0059,
+        "median": 0.0,
+        "min": 0.0,
+        "std": 0.0226
+      },
+      "stops_diff": {
+        "max": 1.0,
+        "mean": -0.1333,
+        "median": 0.0,
+        "min": -1.0,
+        "std": 0.5713
+      },
+      "travel_diff": {
+        "max": 47.0,
+        "mean": 6.0333,
+        "median": 0.0,
+        "min": -27.0,
+        "std": 18.0793
+      },
+      "value_diff": {
+        "max": 2.0,
+        "mean": -1.1,
+        "median": 0.0,
+        "min": -7.0,
+        "std": 2.6438
+      }
+    },
+    "scratch": {
+      "count": 30,
+      "feasible": {
+        "count": 30,
+        "rate": 1.0,
+        "true_count": 30
+      },
+      "stability": {
+        "max": 0.9231,
+        "mean": 0.9035,
+        "median": 0.9091,
+        "min": 0.8,
+        "std": 0.0246
+      },
+      "stops_after": {
+        "max": 12.0,
+        "mean": 10.4333,
+        "median": 11.0,
+        "min": 9.0,
+        "std": 1.1943
+      },
+      "stops_before": {
+        "max": 13.0,
+        "mean": 11.1667,
+        "median": 11.0,
+        "min": 9.0,
+        "std": 1.2341
+      },
+      "stops_delta": {
+        "max": 0.0,
+        "mean": -0.7333,
+        "median": -1.0,
+        "min": -1.0,
+        "std": 0.4498
+      },
+      "travel_after": {
+        "max": 176.0,
+        "mean": 141.5,
+        "median": 144.0,
+        "min": 102.0,
+        "std": 16.3047
+      },
+      "travel_before": {
+        "max": 170.0,
+        "mean": 154.8667,
+        "median": 155.0,
+        "min": 125.0,
+        "std": 11.8256
+      },
+      "travel_delta": {
+        "max": 33.0,
+        "mean": -13.3667,
+        "median": -7.5,
+        "min": -54.0,
+        "std": 22.9805
+      },
+      "value_after": {
+        "max": 76.0,
+        "mean": 66.2333,
+        "median": 65.5,
+        "min": 53.0,
+        "std": 8.2783
+      },
+      "value_before": {
+        "max": 80.0,
+        "mean": 70.8333,
+        "median": 73.0,
+        "min": 58.0,
+        "std": 7.7863
+      },
+      "value_delta": {
+        "max": 0.0,
+        "mean": -4.6,
+        "median": -5.0,
+        "min": -8.0,
+        "std": 2.4439
+      },
+      "value_retained": {
+        "max": 1.0,
+        "mean": 0.9341,
+        "median": 0.931,
+        "min": 0.8904,
+        "std": 0.0344
+      }
+    }
+  },
+  "trials": [
+    {
+      "closed_poi_id": "munnar_001",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 154,
+        "travel_before": 170,
+        "travel_delta": -16,
+        "value_after": 69.0,
+        "value_before": 76.0,
+        "value_delta": -7.0,
+        "value_retained": 0.907895
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": 27,
+        "value_diff": -7.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 127,
+        "travel_before": 170,
+        "travel_delta": -43,
+        "value_after": 76.0,
+        "value_before": 76.0,
+        "value_delta": 0.0,
+        "value_retained": 1.0
+      },
+      "trial": 0
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": -19,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 158,
+        "travel_before": 145,
+        "travel_delta": 13,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "trial": 1
+    },
+    {
+      "closed_poi_id": "munnar_010",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 160,
+        "travel_before": 169,
+        "travel_delta": -9,
+        "value_after": 66.0,
+        "value_before": 73.0,
+        "value_delta": -7.0,
+        "value_retained": 0.90411
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 160,
+        "travel_before": 169,
+        "travel_delta": -9,
+        "value_after": 66.0,
+        "value_before": 73.0,
+        "value_delta": -7.0,
+        "value_retained": 0.90411
+      },
+      "trial": 2
+    },
+    {
+      "closed_poi_id": "munnar_004",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 155,
+        "travel_delta": -11,
+        "value_after": 75.0,
+        "value_before": 79.0,
+        "value_delta": -4.0,
+        "value_retained": 0.949367
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 155,
+        "travel_delta": -11,
+        "value_after": 75.0,
+        "value_before": 79.0,
+        "value_delta": -4.0,
+        "value_retained": 0.949367
+      },
+      "trial": 3
+    },
+    {
+      "closed_poi_id": "munnar_008",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 150,
+        "travel_delta": -1,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.1,
+        "stops_diff": -1,
+        "travel_diff": 47,
+        "value_diff": -3.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.8,
+        "stops_after": 10,
+        "stops_before": 10,
+        "stops_delta": 0,
+        "travel_after": 102,
+        "travel_before": 150,
+        "travel_delta": -48,
+        "value_after": 64.0,
+        "value_before": 68.0,
+        "value_delta": -4.0,
+        "value_retained": 0.941176
+      },
+      "trial": 4
+    },
+    {
+      "closed_poi_id": "munnar_014",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 169,
+        "travel_delta": -20,
+        "value_after": 72.0,
+        "value_before": 80.0,
+        "value_delta": -8.0,
+        "value_retained": 0.9
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": 32,
+        "value_diff": -3.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 117,
+        "travel_before": 169,
+        "travel_delta": -52,
+        "value_after": 75.0,
+        "value_before": 80.0,
+        "value_delta": -5.0,
+        "value_retained": 0.9375
+      },
+      "trial": 5
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": -19,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 158,
+        "travel_before": 145,
+        "travel_delta": 13,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "trial": 6
+    },
+    {
+      "closed_poi_id": "munnar_004",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 10,
+        "stops_before": 10,
+        "stops_delta": 0,
+        "travel_after": 159,
+        "travel_before": 169,
+        "travel_delta": -10,
+        "value_after": 67.0,
+        "value_before": 73.0,
+        "value_delta": -6.0,
+        "value_retained": 0.917808
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 1,
+        "travel_diff": 36,
+        "value_diff": 2.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 123,
+        "travel_before": 169,
+        "travel_delta": -46,
+        "value_after": 65.0,
+        "value_before": 73.0,
+        "value_delta": -8.0,
+        "value_retained": 0.890411
+      },
+      "trial": 7
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 155,
+        "travel_delta": -6,
+        "value_after": 74.0,
+        "value_before": 79.0,
+        "value_delta": -5.0,
+        "value_retained": 0.936709
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.076923,
+        "stops_diff": 0,
+        "travel_diff": -27,
+        "value_diff": -2.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.846154,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 176,
+        "travel_before": 155,
+        "travel_delta": 21,
+        "value_after": 76.0,
+        "value_before": 79.0,
+        "value_delta": -3.0,
+        "value_retained": 0.962025
+      },
+      "trial": 8
+    },
+    {
+      "closed_poi_id": "munnar_013",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 150,
+        "travel_delta": -1,
+        "value_after": 64.0,
+        "value_before": 68.0,
+        "value_delta": -4.0,
+        "value_retained": 0.941176
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 150,
+        "travel_delta": -1,
+        "value_after": 64.0,
+        "value_before": 68.0,
+        "value_delta": -4.0,
+        "value_retained": 0.941176
+      },
+      "trial": 9
+    },
+    {
+      "closed_poi_id": "munnar_003",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 124,
+        "travel_before": 125,
+        "travel_delta": -1,
+        "value_after": 69.0,
+        "value_before": 76.0,
+        "value_delta": -7.0,
+        "value_retained": 0.907895
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": -11,
+        "value_diff": -7.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 135,
+        "travel_before": 125,
+        "travel_delta": 10,
+        "value_after": 76.0,
+        "value_before": 76.0,
+        "value_delta": 0.0,
+        "value_retained": 1.0
+      },
+      "trial": 10
+    },
+    {
+      "closed_poi_id": "munnar_004",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 134,
+        "travel_before": 145,
+        "travel_delta": -11,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": -10,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 145,
+        "travel_delta": -1,
+        "value_after": 53.0,
+        "value_before": 58.0,
+        "value_delta": -5.0,
+        "value_retained": 0.913793
+      },
+      "trial": 11
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.888889,
+        "stops_after": 9,
+        "stops_before": 9,
+        "stops_delta": 0,
+        "travel_after": 200,
+        "travel_before": 133,
+        "travel_delta": 67,
+        "value_after": 65.0,
+        "value_before": 66.0,
+        "value_delta": -1.0,
+        "value_retained": 0.984848
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 34,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.888889,
+        "stops_after": 9,
+        "stops_before": 9,
+        "stops_delta": 0,
+        "travel_after": 166,
+        "travel_before": 133,
+        "travel_delta": 33,
+        "value_after": 65.0,
+        "value_before": 66.0,
+        "value_delta": -1.0,
+        "value_retained": 0.984848
+      },
+      "trial": 12
+    },
+    {
+      "closed_poi_id": "munnar_003",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 154,
+        "travel_before": 155,
+        "travel_delta": -1,
+        "value_after": 72.0,
+        "value_before": 79.0,
+        "value_delta": -7.0,
+        "value_retained": 0.911392
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 8,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 146,
+        "travel_before": 155,
+        "travel_delta": -9,
+        "value_after": 72.0,
+        "value_before": 79.0,
+        "value_delta": -7.0,
+        "value_retained": 0.911392
+      },
+      "trial": 13
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "trial": 14
+    },
+    {
+      "closed_poi_id": "munnar_012",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 168,
+        "travel_before": 170,
+        "travel_delta": -2,
+        "value_after": 69.0,
+        "value_before": 76.0,
+        "value_delta": -7.0,
+        "value_retained": 0.907895
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": 0,
+        "value_diff": -7.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 168,
+        "travel_before": 170,
+        "travel_delta": -2,
+        "value_after": 76.0,
+        "value_before": 76.0,
+        "value_delta": 0.0,
+        "value_retained": 1.0
+      },
+      "trial": 15
+    },
+    {
+      "closed_poi_id": "munnar_003",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 145,
+        "travel_delta": -1,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": -2,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 146,
+        "travel_before": 145,
+        "travel_delta": 1,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "trial": 16
+    },
+    {
+      "closed_poi_id": "munnar_001",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 10,
+        "stops_before": 10,
+        "stops_delta": 0,
+        "travel_after": 128,
+        "travel_before": 169,
+        "travel_delta": -41,
+        "value_after": 68.0,
+        "value_before": 73.0,
+        "value_delta": -5.0,
+        "value_retained": 0.931507
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 1,
+        "travel_diff": 3,
+        "value_diff": 2.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 125,
+        "travel_before": 169,
+        "travel_delta": -44,
+        "value_after": 66.0,
+        "value_before": 73.0,
+        "value_delta": -7.0,
+        "value_retained": 0.90411
+      },
+      "trial": 17
+    },
+    {
+      "closed_poi_id": "munnar_010",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 137,
+        "travel_before": 155,
+        "travel_delta": -18,
+        "value_after": 75.0,
+        "value_before": 79.0,
+        "value_delta": -4.0,
+        "value_retained": 0.949367
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": -5,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 142,
+        "travel_before": 155,
+        "travel_delta": -13,
+        "value_after": 75.0,
+        "value_before": 79.0,
+        "value_delta": -4.0,
+        "value_retained": 0.949367
+      },
+      "trial": 18
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "trial": 19
+    },
+    {
+      "closed_poi_id": "munnar_003",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 164,
+        "travel_before": 165,
+        "travel_delta": -1,
+        "value_after": 69.0,
+        "value_before": 76.0,
+        "value_delta": -7.0,
+        "value_retained": 0.907895
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": 29,
+        "value_diff": -7.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 135,
+        "travel_before": 165,
+        "travel_delta": -30,
+        "value_after": 76.0,
+        "value_before": 76.0,
+        "value_delta": 0.0,
+        "value_retained": 1.0
+      },
+      "trial": 20
+    },
+    {
+      "closed_poi_id": "munnar_001",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "trial": 21
+    },
+    {
+      "closed_poi_id": "munnar_001",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 10,
+        "stops_before": 10,
+        "stops_delta": 0,
+        "travel_after": 128,
+        "travel_before": 169,
+        "travel_delta": -41,
+        "value_after": 68.0,
+        "value_before": 73.0,
+        "value_delta": -5.0,
+        "value_retained": 0.931507
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 1,
+        "travel_diff": 3,
+        "value_diff": 2.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 125,
+        "travel_before": 169,
+        "travel_delta": -44,
+        "value_after": 66.0,
+        "value_before": 73.0,
+        "value_delta": -7.0,
+        "value_retained": 0.90411
+      },
+      "trial": 22
+    },
+    {
+      "closed_poi_id": "munnar_003",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 154,
+        "travel_before": 155,
+        "travel_delta": -1,
+        "value_after": 72.0,
+        "value_before": 79.0,
+        "value_delta": -7.0,
+        "value_retained": 0.911392
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 8,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 146,
+        "travel_before": 155,
+        "travel_delta": -9,
+        "value_after": 72.0,
+        "value_before": 79.0,
+        "value_delta": -7.0,
+        "value_retained": 0.911392
+      },
+      "trial": 23
+    },
+    {
+      "closed_poi_id": "munnar_007",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 144,
+        "travel_before": 150,
+        "travel_delta": -6,
+        "value_after": 61.0,
+        "value_before": 68.0,
+        "value_delta": -7.0,
+        "value_retained": 0.897059
+      },
+      "trial": 24
+    },
+    {
+      "closed_poi_id": "munnar_010",
+      "repair": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 10,
+        "stops_before": 11,
+        "stops_delta": -1,
+        "travel_after": 134,
+        "travel_before": 169,
+        "travel_delta": -35,
+        "value_after": 72.0,
+        "value_before": 80.0,
+        "value_delta": -8.0,
+        "value_retained": 0.9
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": -1,
+        "travel_diff": 0,
+        "value_diff": -3.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.909091,
+        "stops_after": 11,
+        "stops_before": 11,
+        "stops_delta": 0,
+        "travel_after": 134,
+        "travel_before": 169,
+        "travel_delta": -35,
+        "value_after": 75.0,
+        "value_before": 80.0,
+        "value_delta": -5.0,
+        "value_retained": 0.9375
+      },
+      "trial": 25
+    },
+    {
+      "closed_poi_id": "munnar_001",
+      "repair": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.916667,
+        "stops_after": 11,
+        "stops_before": 12,
+        "stops_delta": -1,
+        "travel_after": 139,
+        "travel_before": 145,
+        "travel_delta": -6,
+        "value_after": 54.0,
+        "value_before": 58.0,
+        "value_delta": -4.0,
+        "value_retained": 0.931034
+      },
+      "trial": 26
+    },
+    {
+      "closed_poi_id": "munnar_014",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 152,
+        "travel_before": 169,
+        "travel_delta": -17,
+        "value_after": 65.0,
+        "value_before": 73.0,
+        "value_delta": -8.0,
+        "value_retained": 0.890411
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 37,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 115,
+        "travel_before": 169,
+        "travel_delta": -54,
+        "value_after": 65.0,
+        "value_before": 73.0,
+        "value_delta": -8.0,
+        "value_retained": 0.890411
+      },
+      "trial": 27
+    },
+    {
+      "closed_poi_id": "munnar_013",
+      "repair": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 155,
+        "travel_before": 155,
+        "travel_delta": 0,
+        "value_after": 74.0,
+        "value_before": 79.0,
+        "value_delta": -5.0,
+        "value_retained": 0.936709
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 10,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.923077,
+        "stops_after": 12,
+        "stops_before": 13,
+        "stops_delta": -1,
+        "travel_after": 145,
+        "travel_before": 155,
+        "travel_delta": -10,
+        "value_after": 74.0,
+        "value_before": 79.0,
+        "value_delta": -5.0,
+        "value_retained": 0.936709
+      },
+      "trial": 28
+    },
+    {
+      "closed_poi_id": "munnar_013",
+      "repair": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 150,
+        "travel_delta": -1,
+        "value_after": 64.0,
+        "value_before": 68.0,
+        "value_delta": -4.0,
+        "value_retained": 0.941176
+      },
+      "repair_vs_scratch": {
+        "stability_diff": 0.0,
+        "stops_diff": 0,
+        "travel_diff": 0,
+        "value_diff": 0.0
+      },
+      "scratch": {
+        "feasible": true,
+        "stability": 0.9,
+        "stops_after": 9,
+        "stops_before": 10,
+        "stops_delta": -1,
+        "travel_after": 149,
+        "travel_before": 150,
+        "travel_delta": -1,
+        "value_after": 64.0,
+        "value_before": 68.0,
+        "value_delta": -4.0,
+        "value_retained": 0.941176
+      },
+      "trial": 29
+    }
+  ],
+  "weather_mode": "mock"
+}

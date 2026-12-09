@@ -1,0 +1,17 @@
+name: landslide_closure
+description: A landslide closes Top Station for the day and slows the hill road; the monitor must always propose for a high-severity closure.
+steps:
+  - action: clock
+    time: "08:00"
+    speed: 60
+  - action: traveller
+    style: punctual
+  - action: closure
+    poi_id: top_station
+    from: "10:00"
+    to: "20:00"
+    reason: landslide on the approach road
+  - action: traffic
+    from: "11:00"
+    to: "16:00"
+    factor: 2.0

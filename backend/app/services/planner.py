@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -26,9 +26,10 @@ from ..scheduling import (
     validate_itinerary,
 )
 from ..scheduling.constraints import after_lunch
-from ..scheduling.phase1.insertion import rebuild_route, update_route_totals
+from ..scheduling.phase1.insertion import place_visit, rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
 from ..scheduling.phase2.destroy import DestroyConfig
+from ..traffic.providers import make_provider, retime_legs
 from .itinerary_store import ItineraryRepository, StoredItinerary
 from .pipeline import (
     parse_hhmm,
@@ -69,6 +70,7 @@ class PlanOutcome:
     feasible: bool
     violations: list[str]
     warnings: list[str]
+    unmet_must_visit: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -225,14 +227,26 @@ def compute_changes(day: int, before: Route, after: Route) -> list[Change]:
     return changes
 
 
-def shortlist_candidates(selection, lookup: dict[str, dict], scheduled: list, trip_budget: float) -> list:
+def shortlist_candidates(
+    selection,
+    lookup: dict[str, dict],
+    scheduled: list,
+    trip_budget: float,
+    start_date=None,
+    number_of_days=None,
+) -> list:
     """Scheduler POIs for every place the edit loop may use: recommended + reserve + the rest of the shortlist."""
 
     by_id = {p.id: p for p in scheduled}
 
     for poi_id in selection.shortlist_ids + selection.reserve_ids:
         if poi_id not in by_id and poi_id in lookup:
-            by_id[poi_id] = to_scheduler_poi(lookup[poi_id], shortlist_recommendation(lookup[poi_id], trip_budget))
+            by_id[poi_id] = to_scheduler_poi(
+                lookup[poi_id],
+                shortlist_recommendation(lookup[poi_id], trip_budget),
+                start_date=start_date,
+                number_of_days=number_of_days,
+            )
 
     return list(by_id.values())
 
@@ -250,10 +264,21 @@ def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
 
 
 class PlannerService:
-    def __init__(self, settings: Settings, repository: ItineraryRepository, router: Optional[Router] = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        repository: ItineraryRepository,
+        router: Optional[Router] = None,
+        traffic_provider=None,
+    ) -> None:
         self.settings = settings
         self.repository = repository
         self.router = router or get_router(settings.routing_mode)
+        self.traffic_provider = (
+            traffic_provider
+            if traffic_provider is not None
+            else make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
+        )
 
     def _day_routes(self, itinerary: Itinerary, start: Point, matrix, source: str, days=None) -> dict[int, DayRoute]:
         """Geometry + legs per day; legs read from the same matrix the scheduler used."""
@@ -275,6 +300,155 @@ class PlannerService:
 
         return routes
 
+    def _traffic_notes(self, itinerary: Itinerary) -> list[str]:
+        """One plain warning per leg a traffic window slowed, when the provider can name the window (sim mode):
+        "Traffic x2.0 10:00-12:00 on the way to Mattupetty Dam"."""
+
+        describe = getattr(self.traffic_provider, "describe", None)
+        if describe is None:
+            return []
+        notes = []
+        for _day, route in sorted(itinerary.daily_routes.items()):
+            for visit in route.visits:
+                minutes = int(visit.travel_time_from_previous or 0)
+                if minutes <= 0:
+                    continue
+                window = describe(visit.arrival_time - timedelta(minutes=minutes))
+                if window:
+                    notes.append(f"{window} on the way to {visit.poi.name or visit.poi.id}")
+        return notes
+
+    def _apply_traffic_to_plan(
+        self,
+        itinerary: Itinerary,
+        day_routes: dict[int, DayRoute],
+        origin: Point,
+        matrix,
+        source: str,
+        plan_warnings: list[str],
+    ) -> None:
+        """Apply traffic provider per day (Approach A), propagating times and dropping non-anchors if needed."""
+        any_day_changed = False
+        request = itinerary.trip_request
+
+        for day, route in sorted(itinerary.daily_routes.items()):
+            day_route = day_routes[day]
+            if not route.visits:
+                continue
+
+            day_date = request.start_date + timedelta(days=day - 1)
+            day_request = replace(request, start_date=day_date, number_of_days=1)
+            coords = {
+                START_ID: (origin.lat, origin.lon),
+                **{v.poi.id: (v.poi.location.latitude, v.poi.location.longitude) for v in route.visits},
+            }
+            working_visits = list(route.visits)
+            dropped_any = False
+            placed: list[Visit] = []
+            legs: list[dict] = []
+            day_matrix = dict(matrix)
+
+            while working_visits:
+                placed = []
+                legs = []
+                day_matrix = dict(matrix)
+                current_time = datetime.combine(day_date, day_request.daily_start_time)
+                failed: Optional[tuple[int, Visit, dict]] = None
+
+                for idx, old_visit in enumerate(working_visits):
+                    prev_id = START_ID if idx == 0 else placed[-1].poi.id
+                    info = get_travel_info(matrix, prev_id, old_visit.poi.id)
+                    base_min = info.travel_time_minutes
+                    leg_in = {
+                        "from_poi_id": prev_id,
+                        "to_poi_id": old_visit.poi.id,
+                        "minutes": base_min,
+                        "km": round(info.distance_km, 2),
+                    }
+                    retimed = retime_legs([leg_in], coords, current_time, self.traffic_provider)[0]
+                    adj_min = retimed["minutes"]
+                    day_matrix[(prev_id, old_visit.poi.id)] = replace(info, travel_time_minutes=adj_min)
+
+                    visit, failure = place_visit(
+                        None if idx == 0 else prev_id,
+                        current_time,
+                        old_visit.poi,
+                        day_request,
+                        day_matrix,
+                    )
+                    if visit is None:
+                        failed = (idx, old_visit, failure)
+                        break
+
+                    visit.status = getattr(old_visit, "status", VisitStatus.PLANNED)
+                    visit.locked = bool(getattr(old_visit, "locked", False) or old_visit.poi.is_locked)
+                    visit.added_by = getattr(old_visit, "added_by", "planner")
+                    placed.append(visit)
+                    legs.append(retimed)
+                    current_time = visit.departure_time
+
+                if failed is None:
+                    break
+
+                fail_idx, fail_visit, failure = failed
+                droppable = [
+                    (i, v)
+                    for i, v in enumerate(working_visits)
+                    if not (
+                        v.poi.is_mandatory
+                        or v.poi.id in day_request.must_visit
+                        or v.locked
+                        or v.poi.is_locked
+                    )
+                ]
+                if droppable:
+                    drop_idx, drop_visit = min(
+                        droppable,
+                        key=lambda iv: (
+                            iv[1].poi.preference_score,
+                            0 if iv[1].poi.id == fail_visit.poi.id else 1,
+                            -iv[0],
+                        ),
+                    )
+                else:
+                    drop_idx, drop_visit = fail_idx, fail_visit
+
+                working_visits.pop(drop_idx)
+                dropped_any = True
+                plan_warnings.append(
+                    f"Dropped {drop_visit.poi.name} on day {day} due to traffic delays ({failure['message']})."
+                )
+
+            if not working_visits and dropped_any:
+                placed = []
+                legs = []
+
+            any_time_changed = dropped_any or any(
+                leg["minutes"] != leg["base_minutes"] for leg in legs
+            )
+            if not any_time_changed:
+                day_route.legs = legs
+                continue
+
+            new_route = Route(visits=placed)
+            update_route_totals(new_route, request.group_size)
+            new_route.score = calculate_route_score(new_route)
+            itinerary.daily_routes[day] = new_route
+            any_day_changed = True
+
+            if dropped_any:
+                stops = [origin] + [
+                    Point(v.poi.id, v.poi.location.latitude, v.poi.location.longitude) for v in placed
+                ]
+                rebuilt = self.router.day_route(stops, day_matrix, source)
+                rebuilt.legs = legs
+                day_routes[day] = rebuilt
+            else:
+                day_route.legs = legs
+
+        if any_day_changed:
+            _recalculate_totals(itinerary)
+
     def _alns_config(self) -> ALNSConfig:
         return ALNSConfig(
             max_iterations=self.settings.alns_iterations,
@@ -292,19 +466,30 @@ class PlannerService:
         region: str,
         start: Optional[tuple[float, float]] = None,
         include_lunch: bool = True,
+        exclude_ids: Optional[set[str]] = None,
+        boosts: Optional[dict[str, float]] = None,
+        trip_code: Optional[str] = None,
+        save: bool = True,
     ) -> PlanOutcome:
+        """`exclude_ids`: places nobody may visit (a group's "avoid"). `boosts`: poi_id -> preference boost on a 0-1
+        scale (a group's fairness re-plan); a boosted place the recommender did not rank is added as a candidate.
+        `save=False` builds the plan without storing it (the group planner stores only the plan it keeps)."""
+
         mode = get_mode(self.settings.recommender_mode)
         user = preferences.model_dump()
+        exclude_ids = set(exclude_ids or ())
+        boosts = {k: v for k, v in (boosts or {}).items() if k not in exclude_ids}
 
         with trace() as trace_id:
             with span("request.received", input={"region": region, "preferences": user}) as s:
                 s.output = {"recommender_mode": mode}
 
             with span("fetch.pois", component="data", input={"region": region}) as s:
-                poi_data = self._load_pois(region)
+                poi_data = [p for p in self._load_pois(region) if p["poi_id"] not in exclude_ids]
                 s.output = {
                     "count": len(poi_data),
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
+                    "excluded": sorted(exclude_ids),
                 }
 
             def recommender_span(name, input):
@@ -333,13 +518,40 @@ class PlannerService:
                 plan_warnings.append("Live recommender failed; the offline canned ranking was used.")
 
             with span("adapter") as s:
-                pois = to_scheduler_pois(recommendations.recommended_places, poi_data)
                 request = to_trip_request(preferences)
+                pois = to_scheduler_pois(
+                    recommendations.recommended_places,
+                    poi_data,
+                    start_date=request.start_date,
+                    number_of_days=request.number_of_days,
+                )
 
                 lookup = {p["poi_id"]: p for p in poi_data}
+                ranked_ids = {p.id for p in pois}
+
+                for poi_id in boosts:
+                    if poi_id not in ranked_ids and poi_id in lookup:
+                        pois.append(
+                            to_scheduler_poi(
+                                lookup[poi_id],
+                                reserve_recommendation(lookup[poi_id], preferences.budget),
+                                start_date=request.start_date,
+                                number_of_days=request.number_of_days,
+                            )
+                        )
+
+                for p in pois:
+                    if p.id in boosts:
+                        p.preference_score += boosts[p.id] * 10  # recommendation scores are 0-10
+
                 recommended_ids = {p.id for p in pois}
                 reserve = [
-                    to_scheduler_poi(lookup[poi_id], reserve_recommendation(lookup[poi_id], preferences.budget))
+                    to_scheduler_poi(
+                        lookup[poi_id],
+                        reserve_recommendation(lookup[poi_id], preferences.budget),
+                        start_date=request.start_date,
+                        number_of_days=request.number_of_days,
+                    )
                     for poi_id in selection.shortlist.reserve_ids
                     if poi_id not in recommended_ids
                 ]
@@ -359,10 +571,18 @@ class PlannerService:
                     "reserve_only": [p.id for p in reserve],
                     "category_capped": selection.capped_ids,
                     "per_day_budget": request.budget,
+                    "boosted": boosts,
                 }
 
             origin = Point(START_ID, *(start or self.settings.start_location))
-            candidates = shortlist_candidates(selection, lookup, pois + reserve, preferences.budget)
+            candidates = shortlist_candidates(
+                selection,
+                lookup,
+                pois + reserve,
+                preferences.budget,
+                start_date=request.start_date,
+                number_of_days=request.number_of_days,
+            )
             points = [origin] + [Point(p.id, p.location.latitude, p.location.longitude) for p in candidates]
 
             with span(
@@ -393,7 +613,14 @@ class PlannerService:
                 stage_hook=stage_hook,
             )
 
+            refresh = getattr(self.traffic_provider, "refresh", None)  # sim mode: re-read the simulator's windows
+            if refresh is not None:
+                plan_warnings += refresh()
             day_routes = self._day_routes(result.itinerary, origin, routed.matrix, routed.source)
+            self._apply_traffic_to_plan(
+                result.itinerary, day_routes, origin, routed.matrix, routed.source, plan_warnings
+            )
+            plan_warnings += self._traffic_notes(result.itinerary)
 
             for day_route in day_routes.values():
                 if day_route.warning and day_route.warning not in plan_warnings:
@@ -408,12 +635,14 @@ class PlannerService:
 
             stored = StoredItinerary(
                 itinerary_id=new_id(),
+                trip_code=trip_code,
                 region=region,
                 preferences=user,
                 itinerary=result.itinerary,
                 pois=pois + reserve,
                 reasons={
                     **{p.id: reserve_recommendation(lookup[p.id], preferences.budget).reason for p in reserve},
+                    **{pid: "Added so every member of the group has a stop they like." for pid in boosts},
                     **{r.poi_id: r.reason for r in recommendations.recommended_places},
                 },
                 trip_budget=preferences.budget,
@@ -434,11 +663,12 @@ class PlannerService:
                 points=points,
             )
 
-            with span("store.save", input={"source": "plan"}) as s:
-                s.output = {"version": self.repository.save(
-                    stored, source="plan",
-                    summary=f"Planned {len(result.itinerary.daily_routes)} day(s) in {region}",
-                )}
+            if save:
+                with span("store.save", input={"source": "plan"}) as s:
+                    s.output = {"version": self.repository.save(
+                        stored, source="plan",
+                        summary=f"Planned {len(result.itinerary.daily_routes)} day(s) in {region}",
+                    )}
 
             with span("response") as s:
                 s.output = {
@@ -460,6 +690,7 @@ class PlannerService:
             feasible=not violations,
             violations=violations,
             warnings=stored.warnings,
+            unmet_must_visit=list(result.unmet_must_visit),
         )
 
     # replan

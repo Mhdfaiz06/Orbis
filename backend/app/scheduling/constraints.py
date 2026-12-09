@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
@@ -626,11 +627,12 @@ def validate_itinerary(
     itinerary: Itinerary,
 ) -> tuple[bool, list[str]]:
     violations: list[str] = []
+    per_day_request = replace(itinerary.trip_request, must_visit=[])
 
     for day, route in itinerary.daily_routes.items():
         feasible, route_violations = validate_route(
             route,
-            itinerary.trip_request,
+            per_day_request,
         )
 
         if not feasible:
@@ -639,6 +641,17 @@ def validate_itinerary(
                     f"Day {day}: {violation}"
                     for violation in route_violations
                 ]
+            )
+
+    scheduled_ids = {
+        visit.poi.id
+        for route in itinerary.daily_routes.values()
+        for visit in route.visits
+    }
+    for mandatory_id in itinerary.trip_request.must_visit:
+        if mandatory_id not in scheduled_ids:
+            violations.append(
+                f"Mandatory POI {mandatory_id} is missing from the itinerary."
             )
 
     return (

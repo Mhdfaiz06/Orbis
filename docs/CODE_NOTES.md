@@ -3467,3 +3467,47 @@ replanner is gone (proposals are dry runs of the backend's own scheduler); the v
   global `.error` banner style that would otherwise apply.
 - The dashboard stops polling proposals when the backend answers 404 for the plan (e.g. after a restart with the
   in-memory store) and says so once.
+
+## Agent: environmental updates (v1-complete)
+
+- `agentic_ai/` is Lakshmi Krishna V R's LangGraph prototype (origin/lakshmi-new), rebuilt on the real services. It
+  keeps the node names, the state keys and `/environmental-update`. Routes are mounted in `backend/app/main.py`:
+  `POST /api/agent/environmental-update` (alias `/environmental-update`) and `GET /api/agent/graph`.
+- Graph: impact_analyzer -> constraint_generator -> apply_constraints -> replanner -> validator -> notify.
+  - The replanner is `backend.app.monitor.graph.run_check(..., dry_run=True, lookahead_hours=<rest of trip>)`.
+  - The agent's validator checks the result before `notify` stores it as a pending proposal.
+  - An invalid plan becomes `rejected` and is not stored.
+  - Every node is an `agent.*` span inside the request's trace.
+- Places are resolved by poi_id or exact (case-insensitive) name against the region's verified list. An unknown or
+  ambiguous name is a 422. Agent closures are stored with `source: "agent"`; a repeat with the same window is not
+  added again; `status: "open"` deletes the agent's closures for that place. Reported rain sets the monitor's mock
+  forecast, so it is accepted only with `WEATHER_MODE=mock`.
+- Monitor change: `ConditionSnapshot.lookahead_hours`, `MonitorService.snapshot(..., lookahead_hours)` and
+  `run_check(..., lookahead_hours)` override `MONITOR_LOOKAHEAD_HOURS` for one check. Without them, nothing changes.
+- Dashboard: "Report a closure" in the conditions panel (live backend only, `EditBackend.reportClosure`), stage
+  labels for `agent.*` on the Pipeline page, and `agent.*` stages on the monitor provider.
+- Tests: `tests/agentic_ai/test_agent.py` (16, offline); Playwright "backend: agent closure report, accept".
+  Demo: `python -m agentic_ai.demo`.
+
+## Groups (P7, v1-complete)
+
+- `recommender/group.py` (pure):
+  - `check_member_prefs` (≤5 interests, ≤2 starred, pace relaxed|balanced|packed, budget > 0)
+  - `merge_preferences`: weights where a star counts 2, normalised; the slowest pace sets the day hours; the minimum budget per person × party size; must-visits as a union with warnings; avoid as a union and a hard exclusion
+  - `fits` (category or interest word), `member_satisfaction` (per day, `served` = ≥1 match every day), `fairness_boosts` (+0.3)
+- `backend/app/groups/`:
+  - `store.py`: InMemory and Postgres `orbis_trips`/`orbis_members` (Postgres not run live)
+  - `service.py`:
+    - codes from an unambiguous alphabet; tokens stored only as SHA-256 hashes
+    - a merged plan with up to 2 fairness re-plans (shortlist boosts first, region capped at 10); keeps the best plan and stores only that one
+  - `routes.py`: section 4 routes; 404 for an unknown code, 401 for a bad token, 422 for bad preferences
+- `PlannerService.plan` takes `exclude_ids`, `boosts` (0–1 scale, ×10 on the 0–10 scores; an unranked boosted place is added as a candidate), `trip_code` and `save`. `VisitOut` is unchanged; group responses add `fits` per visit and a `group` block.
+- Dashboard `src/groups/`:
+  - "Just me / With friends" switch; create or join (`?trip=CODE` fills the code)
+  - membership kept in localStorage
+  - Members panel with invite link, preferences and satisfaction bars
+  - trip polled every 10 s, with "new plan / plan changed" banners
+  - "Fits Anna, Ravi" chips through `FitsContext`
+  - live backend only (no mock)
+- Known gap: suggestions and edits do not yet respect a group's "avoid" list (only the plan does).
+- Tests: `tests/recommender/test_group.py`, `tests/backend/test_groups_api.py` (23); Playwright "backend: group trip …" and "wrong trip code".

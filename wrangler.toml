@@ -1,0 +1,6 @@
+# Cloudflare Pages project for the traveller app (docs/DEPLOYMENT.md). Deploy with scripts/deploy-pages.ps1, which
+# builds app/ with VITE_API_URL from the environment and runs `wrangler pages deploy`. No secrets here: the only build
+# variable, VITE_API_URL, is public by design (it is baked into the JavaScript).
+name = "orbis-app"
+pages_build_output_dir = "app/dist"
+compatibility_date = "2026-12-01"

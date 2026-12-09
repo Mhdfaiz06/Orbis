@@ -17,7 +17,9 @@ from typing import Callable, Optional
 from ..conditions.data import load_calendar, load_climate, load_defaults, poi_meta
 from ..conditions.itinerary import fetch_forecast
 from ..conditions.models import Forecast
+from ..conditions.weather import WeatherFetchError
 from ..observability import new_id, span
+from ..runtime.sim import SimUnavailable
 from ..conditions.evaluate import weather_windows
 from ..scheduling.edit_ops import apply_edit, day_request, shift_for_delay, try_insert_in_day
 from ..scheduling.models import VisitStatus
@@ -31,6 +33,7 @@ from ..services.itinerary_store import (
     payload_to_dict,
 )
 from ..services.planner import PlannerService, ReplanError, compute_changes
+from ..services.traffic import read_windows, retime_with_traffic, traffic_matrix
 from . import config
 from .explain import explain
 from .impact import (
@@ -47,10 +50,16 @@ from .impact import (
     window_text,
 )
 from .store import MonitorStore
+from .traffic import TrafficImpact, traffic_impacts
+from .triggers import PredictedDelayImpact, closing_soon, predicted_delay
 
 logger = logging.getLogger(__name__)
 
-REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other"}
+REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other", "delay": "other"}
+
+
+class ForecastUnavailable(RuntimeError):
+    """The forecast could not be fetched or is too old to trust: the check is skipped with a warning."""
 
 
 class ProposalStateError(ValueError):
@@ -98,6 +107,24 @@ def protected_ids(stored: StoredItinerary) -> set[str]:
     return out
 
 
+def _merge_crowd(metas: dict[str, dict], rows: list[dict]) -> None:
+    """Add simulator crowd rows ({poi_id, from, to, level}) to each place's crowd_profile for that weekday."""
+
+    weekdays = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+    for row in rows:
+        meta = metas.get(row.get("poi_id"))
+
+        if meta is None:
+            continue
+
+        start, end = datetime.fromisoformat(row["from"]), datetime.fromisoformat(row["to"])
+        until = f"{end:%H:%M}" if end.date() == start.date() else "23:59"
+        meta["crowd_profile"] = list(meta.get("crowd_profile", [])) + [
+            {"level": row["level"], "from": f"{start:%H:%M}", "to": until, "days": weekdays[start.weekday()],
+             "source": row.get("source", "sim")}]
+
+
 def conditions_hook(name: str, input=None):
     """The conditions package's stage hook signature, as a span."""
 
@@ -113,6 +140,9 @@ class MonitorService:
         self.validator: Optional[Callable[[Candidate, ConditionSnapshot, list[ImpactGroup], datetime], list[str]]] = None
         self.llm: Optional[Callable[[str], str]] = None
         self.mock_rain: dict[date, list[tuple[time, time]]] = {}
+        self.runtime = None  # runtime.mode.RuntimeState, set by RuntimeState.attach (sim mode reads the simulator)
+        self._not_worth: dict[tuple[str, str], dict] = {}
+        self._positions: dict[str, list[dict]] = {}  # itinerary_id -> last traveller positions (oldest first)
         self._defaults: Optional[dict] = None
         self._calendar = None
 
@@ -136,6 +166,13 @@ class MonitorService:
         point = stored.start
         lat, lon = (point.lat, point.lon) if point else (
             stored.pois[0].location.latitude, stored.pois[0].location.longitude)
+
+        if self._sim():
+            with conditions_hook("conditions.fetch", {"dates": [d.isoformat() for d in dates]}) as s:
+                forecast = self.runtime.forecast().forecast(lat, lon, dates, today)
+                s.output = {"sources": {d.isoformat(): "sim" for d in sorted(forecast.source_by_date)}}
+            return forecast
+
         return fetch_forecast(lat, lon, dates, today=today, stage_hook=conditions_hook,
                               climate=load_climate(stored.region), mock_rain=self.mock_rain)
 
@@ -144,15 +181,86 @@ class MonitorService:
 
         defaults, calendar = self._condition_data()
         metas = {row["poi_id"]: poi_meta(row, defaults) for row in self.planner._load_pois(stored.region)}
-        return defaults, calendar, metas, self.store.list_closures(stored.region)
+        closures = self.store.list_closures(stored.region)
 
-    def snapshot(self, stored: StoredItinerary, now: datetime, delay: Optional[dict] = None) -> ConditionSnapshot:
+        if self._sim():
+            # Simulator closures and crowd join the manual ones; impact.py and graph.py are unchanged.
+            closures = closures + self.runtime.closures().list(stored.region)
+            _merge_crowd(metas, self.runtime.crowd().list())
+
+        return defaults, calendar, metas, closures
+
+    def _sim(self) -> bool:
+        return self.runtime is not None and self.runtime.is_sim
+
+    def snapshot(self, stored: StoredItinerary, now: datetime, delay: Optional[dict] = None,
+                 lookahead_hours: Optional[int] = None) -> ConditionSnapshot:
+        """`lookahead_hours` overrides MONITOR_LOOKAHEAD_HOURS for this check (the agent looks at the whole trip)."""
+
         defaults, calendar, metas, closures = self.condition_inputs(stored)
-        horizon = now + timedelta(hours=config.lookahead_hours())
+        horizon = now + timedelta(hours=config.lookahead_hours() if lookahead_hours is None else lookahead_hours)
         dates = [d for d in trip_dates(stored.itinerary) if now.date() <= d <= horizon.date()]
-        forecast = self.forecast(stored, dates, now.date()) if dates else Forecast()
+
+        try:
+            forecast = self.forecast(stored, dates, now.date()) if dates else Forecast()
+        except WeatherFetchError as e:
+            raise ForecastUnavailable(f"Forecast unavailable: {e}") from e
+
+        fetched_at = getattr(forecast, "fetched_at", None)  # set by a caching provider; fresh fetches have none
+        max_age = timedelta(hours=config.stale_forecast_hours())
+
+        if fetched_at is not None and config.local_now() - fetched_at > max_age:
+            age = (config.local_now() - fetched_at).total_seconds() / 3600
+            raise ForecastUnavailable(f"Forecast is stale ({age:.1f} h old, limit {config.stale_forecast_hours():g} h).")
+
         return ConditionSnapshot(forecast=forecast, calendar=calendar, metas=metas, defaults=defaults,
-                                 closures=closures, delay=delay)
+                                 closures=closures, delay=delay, lookahead_hours=lookahead_hours)
+
+    def traffic_impacts(self, stored: StoredItinerary, snapshot: ConditionSnapshot,
+                        now: datetime) -> tuple[list[Impact], list[str]]:
+        """Sim mode only: delay impacts from simulator traffic windows that break the plan, plus warnings (an
+        unreachable simulator means no traffic and a warning). Live mode reads nothing."""
+
+        if not self._sim():
+            return [], []
+
+        windows, warnings = read_windows(lambda: self.runtime.traffic().windows())
+        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+        return traffic_impacts(stored, snapshot, windows, now, now + timedelta(hours=hours)), warnings
+
+    def position_readings(self, itinerary_id: str) -> tuple[list[dict], list[str]]:
+        """Read the traveller's latest position (sim: the simulator traveller; live: the phone stub, None for now) and
+        return the remembered readings, oldest first. A reading with the same `at` as the last one is not added."""
+
+        if self.runtime is None:
+            return list(self._positions.get(itinerary_id, [])), []
+
+        try:
+            position = self.runtime.positions().latest(itinerary_id)
+        except SimUnavailable as e:
+            return list(self._positions.get(itinerary_id, [])), [f"Traveller position unavailable ({e})."]
+
+        readings = self._positions.setdefault(itinerary_id, [])
+
+        if position:
+            if not readings or position.get("at") is None or readings[-1].get("at") != position.get("at"):
+                readings.append(dict(position))
+                del readings[:-config.POSITION_READINGS]
+
+        return list(readings), []
+
+    def trigger_impacts(self, stored: StoredItinerary, snapshot: ConditionSnapshot,
+                        now: datetime) -> tuple[list[Impact], list[str]]:
+        """Closing-soon and predicted-delay impacts (monitor/triggers.py), plus warnings."""
+
+        readings, warnings = self.position_readings(stored.itinerary_id)
+        hours = snapshot.lookahead_hours if snapshot.lookahead_hours is not None else config.lookahead_hours()
+        behind = (readings[-1].get("minutes_behind") or 0) if readings else 0
+        predicted = predicted_delay(stored.itinerary, snapshot, readings, now)
+        covered = {i.poi_id for i in predicted}
+        soon = [i for i in closing_soon(stored.itinerary, snapshot, now, now + timedelta(hours=hours), int(behind))
+                if i.poi_id not in covered]
+        return predicted + soon, warnings
 
     # lifecycle
 
@@ -176,7 +284,61 @@ class MonitorService:
 
         return pending
 
-    def skip_reason(self, itinerary_id: str, sig: str, now: datetime) -> Optional[str]:
+    # decision score (section 5B)
+
+    def decision_stats(self, kind: str) -> dict:
+        """{accepted, declined}: decided proposals of this kind on every itinerary, since the kind's last reset."""
+
+        since = self.store.threshold_resets().get(kind)
+        return self.store.decision_counts(SOURCE_BY_KIND.get(kind, kind), since)
+
+    def threshold_for(self, kind: str) -> float:
+        """The net score a proposal of this kind needs: the base threshold, scaled by (1 + decline rate) once the
+        kind has LEARN_MIN_DECISIONS decisions (5 declines of 5 double it)."""
+
+        base = config.decision_threshold()
+        stats = self.decision_stats(kind)
+        decided = stats["accepted"] + stats["declined"]
+
+        if decided < config.LEARN_MIN_DECISIONS:
+            return round(base, 2)
+
+        return round(base * (1 + stats["declined"] / decided), 2)
+
+    def reset_thresholds(self, kind: Optional[str] = None, now: Optional[datetime] = None) -> list[str]:
+        """Decisions made before now stop counting for `kind` (every kind when None); returns the kinds reset."""
+
+        now = now or config.local_now()
+        kinds = [kind] if kind else list(config.KIND_WEIGHTS)
+
+        for k in kinds:
+            self.store.set_threshold_reset(k, _iso(now))
+
+        return kinds
+
+    def learning_status(self) -> dict:
+        """{"thresholds": {kind: T}, "decisions": {kind: {accepted, declined}}} for every kind in KIND_WEIGHTS."""
+
+        decisions = {k: self.decision_stats(k) for k in config.KIND_WEIGHTS}
+        return {"thresholds": {k: self.threshold_for(k) for k in config.KIND_WEIGHTS}, "decisions": decisions}
+
+    def remember_not_worth(self, itinerary_id: str, version: int, sig: str, kind: str, scored: dict) -> None:
+        """Remember a 'not worth it' result so the loop does not replan the same thing every minute."""
+
+        self._not_worth[(itinerary_id, sig)] = {"version": version, "kind": kind,
+                                                "threshold": self.threshold_for(kind), "score": scored}
+
+    def skip_reason(self, itinerary_id: str, sig: str, now: datetime,
+                    poi_ids: Optional[list[str]] = None) -> Optional[str]:
+        known = self._not_worth.get((itinerary_id, sig))
+
+        if known is not None:
+            same_plan = known["version"] == self.repository.head(itinerary_id)
+
+            if same_plan and known["threshold"] == self.threshold_for(known["kind"]):
+                s = known["score"]
+                return f"not worth it: benefit {s['benefit']:g} - cost {s['cost']:g} = {s['net']:g} < {s['threshold']:g}"
+
         recent = now - timedelta(hours=config.dedup_hours())
 
         for p in self.store.list_proposals(itinerary_id):
@@ -188,6 +350,17 @@ class MonitorService:
 
             if p["status"] in ("pending", "accepted") and datetime.fromisoformat(p["created_at"]) >= recent:
                 return "already proposed"
+
+        if poi_ids:
+            # Two triggers on one stop (e.g. rain, then a delay the traveller reported): the monitor does not replace
+            # a pending proposal the traveller asked for on the same plan version, so they never take turns.
+            head = self.repository.head(itinerary_id)
+
+            for p in self.store.list_proposals(itinerary_id, "pending"):
+                covered = {i["poi_id"] for i in p.get("impacts", [])}
+
+                if p.get("source") == "user_delay" and p["base_version"] == head and covered & set(poi_ids):
+                    return f"already proposed: pending delay proposal {p['id']} covers these stops"
 
         return None
 
@@ -342,6 +515,34 @@ class MonitorService:
         changes = [_change_dict(c) for c in compute_changes(day, route, result.route)]
         return Candidate(derived, changes, _delta(itinerary, derived.itinerary), list(result.warnings))
 
+    def _traffic_retime(self, stored: StoredItinerary, groups: list[ImpactGroup]) -> Candidate:
+        """Traffic delay: re-time the day with the slowed legs (the scheduler drops a stop that no longer fits)."""
+
+        legs = {(leg.day, leg.from_id, leg.to_id): leg for g in groups for i in g.impacts
+                if isinstance(i, TrafficImpact) for leg in i.legs}
+        legs = list(legs.values())
+        routes, warnings = retime_with_traffic(stored.itinerary, stored.travel_matrix, legs)
+
+        if not routes:
+            raise ReplanError("; ".join(warnings) or "The day cannot be re-timed for traffic.")
+
+        updated = from_dicts(payload_to_dict(stored), assets_to_dict(stored))
+        changes = []
+
+        for day, route in sorted(routes.items()):
+            changes += [_change_dict(c) for c in compute_changes(day, stored.itinerary.daily_routes[day], route)]
+            updated.itinerary.daily_routes[day] = route
+
+        _recalculate(updated.itinerary)
+        derived = self._derive(stored, updated.itinerary, warnings)
+
+        if derived.start is not None:  # the route legs show the slowed minutes too
+            derived.day_routes.update(self.planner._day_routes(
+                derived.itinerary, derived.start, traffic_matrix(stored.travel_matrix, legs),
+                derived.routing.get("source", "haversine"), set(routes)))
+
+        return Candidate(derived, changes, _delta(stored.itinerary, derived.itinerary), warnings)
+
     def _derive(self, stored: StoredItinerary, itinerary, warnings: list[str]) -> StoredItinerary:
         from ..services.editing import EditService
 
@@ -351,8 +552,14 @@ class MonitorService:
                 delay: Optional[dict] = None, snapshot: Optional[ConditionSnapshot] = None) -> Candidate:
         """Attempt 1 for rain: weather-window repair (P1 edit ops). Later attempts and other kinds: backend replan."""
         try:
+            predicted = next((i for g in groups for i in g.impacts if isinstance(i, PredictedDelayImpact)), None)
+
             if delay is not None:
                 candidate = self._shift(stored, delay)
+            elif predicted is not None and predicted.delay:
+                candidate = self._shift(stored, predicted.delay)
+            elif groups and all(isinstance(i, TrafficImpact) for g in groups for i in g.impacts):
+                candidate = self._traffic_retime(stored, groups)
             elif attempt == 1 and all(g.kind == "rain" for g in groups):
                 candidate = self._weather_repair(stored, groups, snapshot)
             else:
@@ -390,7 +597,7 @@ class MonitorService:
         return problems
 
     def make_proposal(self, stored: StoredItinerary, groups: list[ImpactGroup], candidate: Candidate,
-                      sig: str, now: datetime, region_names: set[str]) -> dict:
+                      sig: str, now: datetime, region_names: set[str], scored: Optional[dict] = None) -> dict:
         impacts: list[Impact] = [i for g in groups for i in g.impacts]
         arrivals = {
             v.poi.id: v.arrival_time
@@ -411,7 +618,13 @@ class MonitorService:
         preview = candidate.preview
         preview.summary = summary
 
+        if scored is not None:
+            text = f"{text.rstrip()} Why now: {scored['decision_reason']}"
+
         return {
+            "benefit": None if scored is None else scored["benefit"],
+            "cost": None if scored is None else scored["cost"],
+            "decision_reason": None if scored is None else scored["decision_reason"],
             "id": f"p_{new_id()}",
             "itinerary_id": stored.itinerary_id,
             "base_version": stored.version,

@@ -1,0 +1,433 @@
+// Detailed screen checks at 390 x 844 against ?mock=1 (npm run test:e2e:flow). Starts its own Vite dev server, needs no
+// backend. Each check uses a fresh browser context (empty localStorage) unless it says otherwise; any console error
+// fails the check. Screenshots go to app/screenshots/ (git-ignored).
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import { returningUser } from "./helpers.mjs";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SHOTS = fileURLToPath(new URL("../screenshots/", import.meta.url));
+const PORT = 5185;
+export const BASE = `http://localhost:${PORT}/?mock=1`;
+const PHONE = { width: 390, height: 844 };
+const ONLY = process.argv[2] ?? "";
+
+mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ root: ROOT, server: { port: PORT, strictPort: true }, logLevel: "error" });
+await server.listen();
+const browser = await chromium.launch();
+let passed = 0;
+let failed = 0;
+
+async function check(name, fn, { viewport = PHONE } = {}) {
+  if (ONLY && !name.includes(ONLY)) return;
+  const context = await browser.newContext({ viewport });
+  await returningUser(context);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await fn(page, context);
+    assert.deepEqual(errors, [], "no console errors");
+    passed += 1;
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    failed += 1;
+    console.log(`FAIL  ${name}\n    ${String(e.message).split("\n").join("\n    ")}`);
+    await page.screenshot({ path: `${SHOTS}fail-${name.replace(/\W+/g, "-")}.png` }).catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+
+async function tab(page, id) {
+  await page.getByTestId(`tab-${id}`).click();
+  await page.locator(`.tab[aria-current="page"][data-testid="tab-${id}"]`).waitFor();
+}
+
+async function noOverflow(page) {
+  const { s, c } = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, c: document.documentElement.clientWidth }));
+  assert.ok(s <= c, `no horizontal scroll (${s} > ${c})`);
+}
+
+/** Plan the example trip through the form; returns when the Itinerary tab shows it. */
+async function planTrip(page) {
+  await page.goto(BASE);
+  await page.getByTestId("plan-submit").click();
+  await page.getByTestId("planning").waitFor();
+  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+}
+
+// ---------- 5.1 Plan ----------
+
+await check("plan: plain-language box fills the form, shows missing and assumptions", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("nl-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives");
+  await page.getByTestId("nl-fill").click();
+  await page.getByTestId("nl-result").waitFor();
+  assert.equal(await page.getByTestId("nl-source").textContent(), "Rules");
+  assert.match(await page.getByTestId("nl-missing").textContent(), /how many people/);
+  assert.match(await page.getByTestId("nl-assumptions").textContent(), /Budget taken as rupees/);
+  assert.equal(await page.getByTestId("field-days").inputValue(), "3");
+  assert.equal(await page.getByTestId("field-budget").inputValue(), "20000");
+  assert.match(await page.getByTestId("field-start-date").inputValue(), /-12-19$/);
+  assert.ok(await page.locator(".field.needs-attention").filter({ has: page.getByTestId("field-group-size") }).count(), "People highlighted");
+  assert.equal(await page.getByTestId("field-interests").locator('[aria-pressed="true"]').count(), 2, "tea and waterfalls");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}plan-nl-filled-390.png`, fullPage: true });
+});
+
+await check("plan: empty sentence is a plain error; invalid form is not sent", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("nl-text").fill("   x");
+  await page.getByTestId("nl-text").fill("");
+  assert.ok(await page.getByTestId("nl-fill").isDisabled(), "Fill disabled when empty");
+  await page.getByTestId("field-budget").fill("0");
+  await page.getByTestId("plan-submit").click();
+  await page.getByText("Enter a budget above zero.").waitFor();
+  assert.equal(await page.getByTestId("planning").count(), 0, "not planning");
+});
+
+await check("plan: progress screen with stages, Cancel keeps the form", async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("field-budget").fill("12345");
+  await page.getByTestId("plan-submit").click();
+  await page.getByTestId("planning").waitFor();
+  assert.equal(await page.getByTestId("planning-stage").textContent(), "Finding places");
+  await page.screenshot({ path: `${SHOTS}planning-390.png` });
+  await page.getByTestId("planning-cancel").click();
+  await page.getByTestId("planning").waitFor({ state: "detached" });
+  assert.match(await page.getByTestId("plan-error").textContent(), /cancelled/);
+  assert.equal(await page.getByTestId("field-budget").inputValue(), "12345", "values kept");
+});
+
+await check("plan: success opens the Itinerary tab and saves to My trips", async (page) => {
+  await planTrip(page);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
+  assert.equal(saved.length, 1, "one trip saved");
+  assert.equal(saved[0].kind, "solo");
+  assert.match(saved[0].title, /^Munnar · /);
+});
+
+// ---------- 5.2 Itinerary ----------
+
+const dayStops = (page, day) => page.getByTestId(`day-list-${day}`).getByTestId("stop-name").allTextContents();
+
+await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("itinerary").waitFor();
+  assert.equal(await page.locator('[data-testid^="day-tab-"]').count(), 3, "three days");
+  await page.getByTestId("trip-map").waitFor();
+  assert.equal((await dayStops(page, 1)).length, 4, "day 1 has 4 stops");
+  await page.getByTestId("day-tab-2").click();
+  assert.equal((await dayStops(page, 2)).length, 6, "day 2 has 6 stops");
+  await page.getByTestId("map-hide").click();
+  assert.equal(await page.getByTestId("trip-map").count(), 0, "map hidden");
+  await page.getByTestId("map-bigger").click();
+  await page.getByTestId("trip-map").waitFor();
+  await noOverflow(page);
+  await page.getByRole("button", { name: "Smaller map" }).click();
+  await page.getByTestId("day-tab-1").click();
+  await page.waitForTimeout(800); // tiles
+  await page.screenshot({ path: `${SHOTS}itinerary-390.png` });
+});
+
+await check("itinerary: replace a stop with a suggestion, then undo", async (page) => {
+  await planTrip(page);
+  const before = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("stop-sheet").waitFor();
+  await page.getByTestId("action-replace").click();
+  await page.getByTestId("suggestions-sheet").waitFor();
+  await page.getByTestId("add-suggestion").first().waitFor();
+  await page.screenshot({ path: `${SHOTS}replace-sheet-390.png` });
+  const name = (await page.getByTestId("suggestions-sheet").locator(".suggestion .stop-name").first().textContent()).trim();
+  await page.getByTestId("add-suggestion").first().click();
+  await page.getByTestId("suggestions-sheet").waitFor({ state: "detached" });
+  await page.getByTestId("snackbar").filter({ hasText: `Added ${name}` }).waitFor();
+  assert.ok((await dayStops(page, 1)).includes(name), "suggestion added");
+  assert.ok(!(await dayStops(page, 1)).includes(before[0]), "first stop replaced");
+  await page.getByTestId("undo").click();
+  await page.waitForFunction((n) => ![...document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]')].some((e) => e.textContent === n), name);
+});
+
+await check("itinerary: remove without replacing, move down, change duration", async (page) => {
+  await planTrip(page);
+  const before = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").nth(1).click();
+  await page.getByTestId("action-remove").click();
+  await page.getByTestId("leave-removed").click();
+  await page.getByTestId("suggestions-sheet").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 3);
+  assert.ok(!(await dayStops(page, 1)).includes(before[1]), "removed");
+  await page.getByTestId("snackbar").getByTestId("undo").waitFor();
+
+  const now = await dayStops(page, 1);
+  await page.getByTestId("day-list-1").getByTestId("move-down").first().click();
+  await page.waitForFunction((first) => document.querySelector('[data-testid="day-list-1"] [data-testid="stop-name"]').textContent !== first, now[0]);
+  assert.equal((await dayStops(page, 1))[1], now[0], "first stop moved down");
+
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("action-duration").click();
+  await page.getByTestId("duration-select").selectOption("120");
+  await page.getByTestId("duration-save").click();
+  await page.getByTestId("day-list-1").locator(".stop-meta").first().filter({ hasText: "2 h" }).waitFor();
+});
+
+await check("itinerary: history preview and restore", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  await page.getByTestId("action-remove").click();
+  await page.getByTestId("leave-removed").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 3);
+  await page.getByTestId("open-history").click();
+  await page.getByTestId("history-sheet").waitFor();
+  await page.getByTestId("version-1").locator(".version-button").click();
+  await page.getByTestId("version-preview").waitFor();
+  assert.match(await page.getByTestId("version-preview").textContent(), /Added/);
+  await page.screenshot({ path: `${SHOTS}history-sheet-390.png` });
+  await page.getByTestId("restore-version").click();
+  await page.getByTestId("history-sheet").waitFor({ state: "detached" });
+  await page.getByTestId("snackbar").filter({ hasText: "Restored version 1" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="day-list-1"] [data-testid="stop-name"]').length === 4);
+});
+
+await check("itinerary: a change made elsewhere shows the reload dialog (409)", async (page) => {
+  await planTrip(page);
+  await page.evaluate(() => window.orbisDemo.remoteEdit());
+  await page.getByTestId("day-list-1").getByTestId("move-down").first().click();
+  await page.getByTestId("conflict-dialog").waitFor();
+  await page.getByTestId("conflict-dialog").getByRole("button", { name: "Reload" }).click();
+  await page.getByTestId("conflict-dialog").waitFor({ state: "detached" });
+});
+
+// ---------- 5.3 Trip ----------
+
+async function startScenario(page, name) {
+  await tab(page, "trip");
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId(`sim-start-${name}`).click();
+  await page.getByTestId("sim-log").filter({ hasText: `scenario ${name} started` }).waitFor({ timeout: 10000 });
+}
+
+await check("trip: next stop, live lateness and the Navigate link", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("next-stop-name").waitFor();
+  await page.getByTestId("minutes-behind").waitFor();
+  const href = await page.getByTestId("navigate").getAttribute("href");
+  assert.match(href, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=[\d.]+,[\d.]+&travelmode=driving$/);
+  assert.equal(await page.getByTestId("navigate").getAttribute("target"), "_blank");
+  assert.equal(await page.getByTestId("share-location").count(), 0, "no location toggle while the simulator supplies position");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}trip-390.png` });
+});
+
+await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "rain_at_noon");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  assert.match(await page.getByTestId("proposal").first().textContent(), /Rain expected/);
+  await page.getByTestId("proposal").first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}proposal-390.png` });
+  await page.getByTestId("proposal-apply").first().click();
+  await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor();
+  await page.getByTestId("undo").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor({ state: "detached" });
+});
+
+await check("trip: simulator drawer: speed, jump, rain and closure tiles, log, key field", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("sim-time").filter({ hasText: "paused" }).waitFor();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("sim-speed-60").click();
+  await page.getByTestId("sim-speed-60").and(page.locator('[aria-pressed="true"]')).waitFor();
+  await page.getByTestId("sim-pause").click();
+  await page.getByTestId("sim-pause").filter({ hasText: "Resume" }).waitFor();
+  await page.getByTestId("sim-jump-input").fill(await page.getByTestId("sim-jump-input").inputValue().then((v) => v.slice(0, 11) + "10:15"));
+  await page.getByTestId("sim-jump").click();
+  await page.getByTestId("sim-clock-now").filter({ hasText: "10:15" }).waitFor();
+  await page.getByTestId("sim-time").filter({ hasText: "10:15" }).waitFor();
+
+  await page.getByTestId("sim-tile-rain").click();
+  await page.getByTestId("sim-rain-add").click();
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  await page.getByTestId("sim-tile-closure").click();
+  await page.getByTestId("sim-closure-add").click();
+  await page.getByTestId("sim-log").filter({ hasText: "closed (Landslide)" }).waitFor();
+  await page.getByTestId("sim-log").filter({ hasText: "rain on" }).waitFor();
+  await page.getByTestId("sim-monitor").filter({ hasText: "Monitor last ran" }).waitFor();
+  assert.equal(await page.getByTestId("sim-panel-link").count(), 0, "no panel link in the demo (no simulator address)");
+  await page.locator(".sim-key summary").click();
+  await page.getByTestId("sim-key").fill("team-key");
+  await page.getByTestId("sim-key-save").click();
+  assert.equal(await page.evaluate(() => localStorage.getItem("orbis.sim.key")), "team-key", "key kept on this device");
+
+  await page.getByTestId("sim-reset").click();
+  await page.getByTestId("sim-reset-dialog").getByRole("button", { name: "Reset world" }).click();
+  await page.getByTestId("sim-log").filter({ hasText: "world reset" }).waitFor();
+  await noOverflow(page);
+});
+
+await check("trip: decline a closure proposal with a note", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "landslide_closure");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  assert.match(await page.getByTestId("proposal").first().textContent(), /A place is closed/);
+  await page.getByTestId("proposal-decline").first().click();
+  await page.getByTestId("decline-sheet").locator("textarea").fill("We will go anyway");
+  await page.getByTestId("decline-confirm").click();
+  await page.getByTestId("no-proposals").waitFor();
+  await page.getByTestId("snackbar").filter({ hasText: "Declined" }).waitFor();
+});
+
+await check("trip: running late, notifications and check-up", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("running-late").click();
+  await page.getByTestId("late-30").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Everything still fits" }).waitFor();
+
+  await startScenario(page, "rain_at_noon");
+  await page.getByTestId("notification").filter({ hasText: "Rain expected from 12:00" }).waitFor({ timeout: 15000 });
+  await page.getByTestId("checkup").filter({ hasText: "Rain expected on day 1" }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: `${SHOTS}simulator-390.png`, fullPage: true });
+});
+
+// ---------- 5.4 Group ----------
+
+await check("group: create a trip, share link, plan together opens the itinerary", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-name").fill("Ravi");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-view").waitFor();
+  const code = (await page.getByTestId("trip-code").textContent()).trim();
+  assert.match(code, /^[A-Z2-9]{6}$/, "six-character code");
+  assert.ok((await page.getByTestId("invite-link").inputValue()).endsWith(`?mock=1&trip=${code}`), "invite link keeps mock and has the code");
+  assert.equal(await page.getByTestId("member").count(), 1);
+  await page.getByTestId("plan-together").click();
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout: 10000 });
+  await page.getByTestId("itinerary").waitFor();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
+  assert.equal(saved[0].kind, "group");
+  assert.equal(saved[0].trip_code, code);
+});
+
+await check("group: ?trip=CODE opens the join form; joining shows the members", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-mode-join").click();
+  const code = (await page.getByTestId("demo-code").locator(".mono").textContent()).trim();
+  await page.goto(`${BASE}&trip=${code}`);
+  await page.locator('.tab[aria-current="page"][data-testid="tab-group"]').waitFor();
+  assert.equal(await page.getByTestId("group-code").inputValue(), code, "code filled from the link");
+  await page.getByTestId("group-name").fill("Meera");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-view").waitFor();
+  await page.getByTestId("member").nth(1).waitFor();
+  assert.deepEqual((await page.getByTestId("member").locator("strong").allTextContents()), ["Anna", "Meera"]);
+  assert.equal(await page.getByTestId("plan-together").count(), 0, "only the organiser plans");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}group-390.png`, fullPage: true });
+});
+
+await check("group: a wrong code is a plain message", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "group");
+  await page.getByTestId("group-mode-join").click();
+  await page.getByTestId("group-name").fill("Sam");
+  await page.getByTestId("group-code").fill("zzzz zz");
+  await page.getByTestId("group-submit").click();
+  await page.getByTestId("group-error").filter({ hasText: "No trip has the code ZZZZZZ" }).waitFor();
+});
+
+// ---------- 5.5 More and 5.6 My trips ----------
+
+await check("my trips: the trip reopens after a reload; Remove asks first and keeps the server copy", async (page) => {
+  await planTrip(page);
+  await page.reload();
+  await page.getByTestId("itinerary").waitFor();
+  await tab(page, "more");
+  await page.getByTestId("my-trip").first().waitFor(); // the More tab loads on first open (code splitting)
+  assert.equal(await page.getByTestId("my-trip").count(), 1);
+  assert.match(await page.getByTestId("my-trip").textContent(), /open now/);
+  await page.getByTestId("remove-trip").click();
+  await page.getByTestId("remove-trip-dialog").getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await page.getByTestId("my-trip").count(), 1, "Cancel keeps it");
+  await page.getByTestId("remove-trip").click();
+  await page.getByTestId("remove-trip-dialog").getByRole("button", { name: "Remove" }).click();
+  await page.getByTestId("my-trip").waitFor({ state: "detached" });
+  await tab(page, "itinerary");
+  await page.getByTestId("empty-state").waitFor();
+});
+
+await check("my trips: a trip the server no longer has offers removal", async (page) => {
+  await page.goto(BASE);
+  await page.evaluate(() => {
+    localStorage.setItem("orbis.trips.v1", JSON.stringify([{ itinerary_id: "gone123", title: "Munnar · old", created_at: "2026-11-01T10:00:00Z", kind: "solo" }]));
+    localStorage.setItem("orbis.trips.last", "gone123");
+  });
+  await page.reload();
+  await tab(page, "itinerary");
+  await page.getByTestId("trip-missing").filter({ hasText: "no longer on the server" }).waitFor();
+  await page.getByTestId("forget-missing").click();
+  await page.getByTestId("empty-state").waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1")).length), 0);
+});
+
+// Doc 2 section 6: tapping the other segment switches at once (spinner, then a toast); no confirm dialog any more.
+await check("more: mode switch with a toast; Live shows the location toggle and sends a position", async (page, context) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 10.0889, longitude: 77.0595 });
+  await planTrip(page);
+  await tab(page, "more");
+  assert.equal(await page.getByTestId("mode-now").textContent(), "Simulation");
+  await page.getByTestId("mode-switch").getByTestId("mode-live").click();
+  await page.getByTestId("mode-toast").filter({ hasText: "Live mode." }).waitFor();
+  await page.getByTestId("mode-now").filter({ hasText: "Live" }).waitFor();
+  await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+  assert.equal(await page.locator(".shell.is-simulation").count(), 0, "orange line gone");
+  await tab(page, "trip");
+  await page.getByTestId("share-toggle").check();
+  await page.getByTestId("share-location").filter({ hasText: "Position sent 1 time" }).waitFor({ timeout: 10000 });
+  assert.equal(await page.getByTestId("simulator").count(), 0, "no simulator in Live");
+});
+
+await check("more: install, permissions, push not set up, insights placeholder, server facts", async (page) => {
+  await page.goto(BASE);
+  await tab(page, "more");
+  await page.getByTestId("install").waitFor();
+  await page.getByTestId("permission-location").waitFor();
+  await page.getByTestId("push-note").filter({ hasText: "not set up on this server" }).waitFor();
+  await page.getByTestId("insights").filter({ hasText: "Example values" }).waitFor();
+  assert.ok(await page.getByTestId("insights").locator("table").count() >= 2, "two result sections");
+  await page.getByTestId("health").filter({ hasText: "Working" }).waitFor();
+  assert.equal(await page.getByTestId("console-link").count(), 0, "no console link in demo mode");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}more-390.png`, fullPage: true });
+});
+
+// ---------- wide screens ----------
+
+await check("wide: every screen fits at 1280 px", async (page) => {
+  await planTrip(page);
+  for (const id of ["itinerary", "trip", "group", "more", "plan"]) {
+    await tab(page, id);
+    await noOverflow(page);
+  }
+  await tab(page, "itinerary");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${SHOTS}itinerary-1280.png` });
+}, { viewport: { width: 1280, height: 800 } });
+
+await browser.close();
+await server.close();
+console.log(`\n${passed} passed, ${failed} failed. Screenshots: ${SHOTS}`);
+if (failed > 0) process.exitCode = 1;

@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 
 import { Est, FlagBadges } from "../edit/Badges";
-import { estimateLabel } from "../edit/labels";
-import type { DrawerState, Editor } from "../edit/useEditor";
-import { categoryLabel, rupees } from "../format";
-import type { Suggestion } from "../types";
+import { estimateLabel } from "@shared/editor/labels";
+import type { DrawerState, Editor } from "@shared/editor/useEditor";
+import { categoryLabel, rupees } from "@shared/format";
+import type { Suggestion } from "@shared/types";
 
 interface Props {
   drawer: DrawerState;

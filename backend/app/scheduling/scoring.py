@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -50,6 +51,9 @@ class ScoringConfig:
     travel_share_cap: float = DAILY_TRAVEL_SHARE_CAP
 
     time_multiplier: Optional[TimeMultiplier] = None
+
+    route_bonus: Optional[bool] = None
+    co_visits: Optional[dict[tuple[str, str], int]] = None
 
 
 # basic metrics
@@ -215,6 +219,34 @@ def calculate_visit_reward(
     )
 
 
+def _route_bonus_enabled(config: ScoringConfig) -> bool:
+    if config.route_bonus is not None:
+        return bool(config.route_bonus)
+
+    return os.getenv("ROUTE_BONUS", "").strip().lower() == "true"
+
+
+def calculate_route_bonus(
+    route: Route,
+    config: Optional[ScoringConfig] = None,
+) -> float:
+    """Tie-breaker bonus for adjacent (a, b) stop pairs in co_visits when ROUTE_BONUS is enabled."""
+
+    if config is None:
+        config = ScoringConfig()
+
+    if not _route_bonus_enabled(config) or not config.co_visits:
+        return 0.0
+
+    bonus = 0.0
+    for prev_visit, next_visit in zip(route.visits, route.visits[1:]):
+        count = config.co_visits.get((prev_visit.poi.id, next_visit.poi.id), 0)
+        if count > 0:
+            bonus += min(0.1, 0.02 * math.log1p(count))
+
+    return bonus
+
+
 # route score
 
 def calculate_route_score(
@@ -299,6 +331,10 @@ def calculate_route_score(
         - weights.long_leg * long_legs
         - weights.travel_share * share_excess
     )
+
+    bonus = calculate_route_bonus(route, config)
+    if bonus:
+        score += bonus
 
     return score
 

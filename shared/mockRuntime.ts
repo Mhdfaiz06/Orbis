@@ -1,0 +1,665 @@
+// Offline answers for every v2 runtime endpoint (docs/API_V2.md sections 2-7), for `?mock=1`. Shapes follow the
+// contract's examples. `simulator()` returns an offline stand-in for the simulator service (simulatorApi.ts, the same
+// calls and shapes as simulator/server.py): a virtual clock (paused at start, so demo runs repeat exactly), weather,
+// traffic, closures, crowd, travellers, scenarios and a log. What the real monitor would notice a minute later (rain,
+// a closure, a scenario) becomes a proposal at once, in MockBackend's normal proposal list, so Apply, Decline and Undo
+// work.
+import { fromMinutes, toMinutes } from "./format";
+import type { MockBackend } from "./mock";
+import { parseTripText } from "./nlParse";
+import { ApiError, type RuntimeApi } from "./runtimeApi";
+import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimScenario, SimState, SimulatorApi, SimWeatherWindow } from "./simulatorApi";
+import type {
+  AppNotification,
+  Capabilities,
+  CheckupItem,
+  Day,
+  DiscoverItem,
+  DispatchResult,
+  LearningSummary,
+  FeatureName,
+  Health,
+  Itinerary,
+  LiveState,
+  ModeRequest,
+  ModeState,
+  MonitorStatus,
+  NlParseResult,
+  OkResult,
+  PositionReport,
+  PushKey,
+  PushSubscriptionBody,
+  Results,
+  Visit,
+} from "./types";
+
+export const FEATURES: FeatureName[] = [
+  "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
+  "events", "learning", "discover",
+];
+
+/** `?mock=1`: every feature on. */
+export const ALL_FEATURES_ON: Capabilities = {
+  version: 2,
+  features: Object.fromEntries(FEATURES.map((f) => [f, true])) as Record<FeatureName, boolean>,
+};
+
+/** The simulator's four scenarios (simulator/scenarios/*.yaml), with their descriptions. */
+export const MOCK_SCENARIOS: SimScenario[] = [
+  { name: "landslide_closure", description: "A landslide closes a stop on the trip day. The monitor should propose dropping or replacing it." },
+  { name: "lingerer_delay", description: "The traveller stays too long at a stop and falls behind. The monitor should propose a shorter day." },
+  { name: "rain_at_noon", description: "A clear morning, then rain from 12:00 to 15:00 on the trip day. The monitor should propose moving outdoor stops." },
+  { name: "traffic_jam", description: "Heavy traffic from 08:00 to 20:00 makes drives 80% slower. The monitor should re-time the day." },
+];
+export type MockScenarioName = "landslide_closure" | "lingerer_delay" | "rain_at_noon" | "traffic_jam";
+const RAINY = new Set(["rain", "heavy_rain", "storm"]);
+const MAX_LOG = 50;
+/** Plain words for suggestion flag codes on Discover cards; codes without a word are not shown. */
+const FLAG_TEXT: Record<string, string> = { indoor: "Indoor", outdoor: "Outdoor", closes_soon: "Closes soon", peak: "Busy at peak hours", rain_risk: "Rain risk", seasonal: "Seasonal" };
+const AT_STOP_KM = 0.3;
+const ROAD_FACTOR = 1.4;
+const MIN_PER_KM = 1.8;
+const MAX_NOTIFICATIONS = 50;
+
+/** What the offline world holds (the same facts the simulator's state reports). */
+type MockEvent =
+  | { type: "rain"; date: string; from: string; to: string; condition: string }
+  | { type: "closure"; id: string; poi_id: string; from: string; to: string; reason: string }
+  | { type: "traffic"; factor: number; from: string; to: string }
+  | { type: "crowd"; id: string; poi_id: string; level: SimCrowdLevel; from: string; to: string };
+
+// ---------- virtual clock (local time, no zone: "2026-12-19T09:30:00") ----------
+
+interface Clock {
+  date: string;
+  minutes: number;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function parseClock(value: string): Clock | null {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2})?$/.exec(value.trim());
+  if (!m || +m[2] > 23 || +m[3] > 59) return null;
+  return { date: m[1], minutes: +m[2] * 60 + +m[3] };
+}
+
+const formatClock = (c: Clock, seconds = true) => `${c.date}T${fromMinutes(c.minutes)}${seconds ? ":00" : ""}`;
+
+function addMinutes(c: Clock, minutes: number): Clock {
+  const [y, mo, d] = c.date.split("-").map(Number);
+  const t = new Date(Date.UTC(y, mo - 1, d, 0, c.minutes + minutes));
+  return { date: `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`, minutes: t.getUTCHours() * 60 + t.getUTCMinutes() };
+}
+
+function deviceNow(): Clock {
+  const t = new Date();
+  return { date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, minutes: t.getHours() * 60 + t.getMinutes() };
+}
+
+function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+// ---------- the mock ----------
+
+export interface MockRuntimeOptions {
+  /** YYYY-MM-DD used by nlParse to add a missing year; default: the device's date. */
+  today?: string;
+  /** Delay per call in ms (default 60); tests pass 0. */
+  latencyMs?: number;
+}
+
+export class MockRuntime implements RuntimeApi {
+  private mode: ModeState["mode"] = "sim";
+  private aiWanted: ModeState["ai_wanted"] = "offline";
+  private clock: Clock | null = null;
+  private speed = 1;
+  private paused = true;
+  private syncedAt = Date.now();
+  private events: MockEvent[] = [];
+  private travellers = new Map<string, string>(); // itinerary id -> style
+  private log: SimLogEntry[] = [];
+  private ids = 0;
+  private trafficFactor = 1;
+  private lateMinutes = 0;
+  private position: PositionReport | null = null;
+  private monitorTicks = 0;
+  private readonly notifications: AppNotification[] = [];
+  private readonly reminded = new Set<string>();
+
+  /** `backendOf` returns the MockBackend holding the current plan (the app makes a new one per plan). */
+  constructor(
+    private readonly backendOf: () => MockBackend,
+    private readonly options: MockRuntimeOptions = {},
+  ) {}
+
+  // ----- helpers -----
+
+  private async wait() {
+    const ms = this.options.latencyMs ?? 60;
+    if (ms > 0) await new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+  }
+
+  private plan(): Itinerary {
+    return this.backendOf().current();
+  }
+
+  private requirePlan(itineraryId: string): Itinerary {
+    const plan = this.plan();
+    if (plan.itinerary_id !== itineraryId) throw new ApiError("not_found", "This trip is not on the server.", 404);
+    return plan;
+  }
+
+  private now(): Clock {
+    if (this.mode === "live") return deviceNow();
+    return this.simNow();
+  }
+
+  /** The virtual clock: starts on the trip's first day at 09:00, paused; runs at `speed` once resumed. */
+  private simNow(): Clock {
+    if (!this.clock) {
+      this.clock = { date: this.plan().days[0]?.date ?? deviceNow().date, minutes: 9 * 60 };
+      this.syncedAt = Date.now();
+    }
+    if (!this.paused) {
+      const minutes = Math.floor(((Date.now() - this.syncedAt) / 60000) * this.speed);
+      if (minutes > 0) {
+        this.clock = addMinutes(this.clock, minutes);
+        this.syncedAt += (minutes * 60000) / this.speed;
+      }
+    }
+    return this.clock;
+  }
+
+  private today(): string {
+    return this.options.today ?? deviceNow().date;
+  }
+
+  private notify(kind: string, title: string, body: string, severity: AppNotification["severity"], poiId: string | null) {
+    this.notifications.push({
+      id: this.notifications.length + 1,
+      at: formatClock(this.now(), false),
+      kind,
+      title,
+      body,
+      severity,
+      poi_id: poiId,
+      sim: this.mode === "sim" ? 1 : 0,
+    });
+  }
+
+  private nameOf(plan: Itinerary, poiId: string): { name: string; day: number } | null {
+    for (const d of plan.days) {
+      const v = d.visits.find((x) => x.poi_id === poiId);
+      if (v) return { name: v.name, day: d.day };
+    }
+    return null;
+  }
+
+  private dayOfDate(plan: Itinerary, date: string): Day | undefined {
+    return plan.days.find((d) => d.date === date);
+  }
+
+  // ----- capabilities and mode -----
+
+  async getCapabilities(): Promise<Capabilities> {
+    await this.wait();
+    return JSON.parse(JSON.stringify(ALL_FEATURES_ON)) as Capabilities;
+  }
+
+  private modeState(): ModeState {
+    const sim = this.mode === "sim";
+    return {
+      mode: this.mode,
+      clock: formatClock(this.now()),
+      weather: "mock",
+      traffic: sim ? "sim" : "osrm",
+      ai: "offline",
+      ai_wanted: this.aiWanted,
+      gps: sim ? "simulator" : "device",
+      modes: ["live", "sim"],
+      sim_url: "",
+      sim_public_url: "",
+      sim_reachable: sim ? true : null,
+    };
+  }
+
+  async getMode(): Promise<ModeState> {
+    await this.wait();
+    return this.modeState();
+  }
+
+  async setMode(body: ModeRequest): Promise<ModeState> {
+    await this.wait();
+    if (body.mode !== "live" && body.mode !== "sim") throw new ApiError("validation", "Mode must be live or sim.", 422);
+    if (body.ai !== undefined && body.ai !== "gemini" && body.ai !== "offline") {
+      throw new ApiError("validation", "AI must be gemini or offline.", 422);
+    }
+
+    this.mode = body.mode;
+    this.aiWanted = body.ai ?? (body.mode === "live" ? "gemini" : "offline");
+    this.position = null; // the world itself stays: the simulator is a separate service (decision C1)
+    return this.modeState();
+  }
+
+  // ----- the offline simulator (simulatorApi.ts) -----
+
+  simulator(_baseUrl: string): SimulatorApi {
+    const self = this;
+    const done = async (): Promise<SimState> => self.simState();
+    return {
+      baseUrl: "",
+      async health() {
+        await self.wait();
+        return { ok: true, service: "orbis-simulator (demo)" };
+      },
+      async state() {
+        await self.wait();
+        return self.simState();
+      },
+      async scenarios() {
+        await self.wait();
+        return MOCK_SCENARIOS.map((x) => ({ ...x }));
+      },
+      async setClock(body: SimClockControl) {
+        await self.wait();
+        self.controlClock(body);
+        return done();
+      },
+      async weather(body: SimWeatherWindow) {
+        await self.wait();
+        await self.addWeather(body.date, body.from, body.to, body.condition);
+        return done();
+      },
+      async traffic(body) {
+        await self.wait();
+        self.addTraffic(body.from, body.to, body.factor);
+        return done();
+      },
+      async closure(body) {
+        await self.wait();
+        self.addClosure(body.poi_id, body.from, body.to, body.reason ?? "");
+        return done();
+      },
+      async crowd(body) {
+        await self.wait();
+        self.addCrowd(body.poi_id, body.from, body.to, body.level);
+        return done();
+      },
+      async traveller(body) {
+        await self.wait();
+        if (!body.itinerary_id?.trim()) throw new ApiError("invalid_request", "itinerary_id is required", 400);
+        const style = body.style ?? "punctual";
+        self.travellers.set(body.itinerary_id, style);
+        self.record("traveller", `traveller ${style} started on ${body.itinerary_id} (${body.stops?.length ?? self.plan().days[0]?.visits.length ?? 0} stops)`);
+        return done();
+      },
+      async scenario(name, body) {
+        await self.wait();
+        await self.runScenario(name, body.itinerary_id);
+        return done();
+      },
+      async reset() {
+        await self.wait();
+        self.resetWorld();
+        return done();
+      },
+    };
+  }
+
+  private record(kind: string, message: string, data: Record<string, unknown> = {}) {
+    const real = new Date();
+    this.log.push({ kind, message, virtual_at: formatClock(this.simNow()), real_at: real.toISOString().slice(0, 19), data });
+    if (this.log.length > MAX_LOG) this.log = this.log.slice(-MAX_LOG);
+  }
+
+  private simState(): SimState {
+    const plan = this.plan();
+    const at = formatClock(this.simNow());
+    return {
+      clock: { now: at, speed: this.speed, paused: this.paused },
+      weather: this.events.flatMap((e) => (e.type === "rain" ? [{ date: e.date, from: e.from, to: e.to, condition: e.condition as SimWeatherWindow["condition"] }] : [])),
+      traffic: this.events.flatMap((e) => (e.type === "traffic" ? [{ from: e.from, to: e.to, factor: e.factor }] : [])),
+      closures: this.events.flatMap((e) => (e.type === "closure" ? [{ id: e.id, poi_id: e.poi_id, from: e.from, to: e.to, reason: e.reason, region: "munnar" }] : [])),
+      crowd: this.events.flatMap((e) => (e.type === "crowd" ? [{ id: e.id, poi_id: e.poi_id, from: e.from, to: e.to, level: e.level }] : [])),
+      travellers: [...this.travellers].map(([id, style]) => {
+        const live = id === plan.itinerary_id ? this.liveFor(plan) : null;
+        const stopId = live?.current_poi_id ?? live?.next_poi_id ?? null;
+        const stop = stopId ? plan.days.flatMap((d) => d.visits).find((v) => v.poi_id === stopId) : undefined;
+        return {
+          itinerary_id: id,
+          style,
+          position: live && stop
+            ? { itinerary_id: id, at, style, simulated: true as const, lat: stop.lat, lon: stop.lon,
+                status: live.status === "at_stop" ? "at_stop" as const : live.status === "finished" ? "finished" as const : live.status === "before_start" ? "not_started" as const : "travelling" as const,
+                poi_id: live.current_poi_id, next_poi_id: live.next_poi_id, minutes_behind: live.minutes_behind }
+            : null,
+        };
+      }),
+      log: this.log.map((x) => ({ ...x, data: { ...x.data } })),
+    };
+  }
+
+  private controlClock(body: SimClockControl) {
+    this.simNow(); // bank the time that already ran at the old speed
+    if (body.now !== undefined) {
+      const parsed = parseClock(body.now);
+      if (!parsed) throw new ApiError("invalid_request", "bad datetime, expected YYYY-MM-DDTHH:MM", 400);
+      this.clock = parsed;
+    }
+    if (body.jump_minutes) this.clock = addMinutes(this.simNow(), body.jump_minutes);
+    if (body.speed !== undefined) {
+      if (!(body.speed > 0 && body.speed <= 3600)) throw new ApiError("invalid_request", "speed must be between 0 and 3600", 400);
+      this.speed = body.speed;
+    }
+    if (body.paused !== undefined) this.paused = body.paused;
+    this.syncedAt = Date.now();
+    this.record("clock", `clock ${formatClock(this.simNow())} at ${this.speed}x${this.paused ? " (paused)" : ""}`);
+  }
+
+  private nextId(prefix: string): string {
+    this.ids += 1;
+    return `${prefix}-${this.ids}`;
+  }
+
+  private async addWeather(date: string, from: string, to: string, condition: string) {
+    if (!/^\d{2}:\d{2}$/.test(from) || !/^\d{2}:\d{2}$/.test(to)) throw new ApiError("invalid_request", "Times must look like 11:00.", 422);
+    if (to <= from) throw new ApiError("invalid_request", "'to' must be after 'from'", 400);
+    this.events.push({ type: "rain", date, from, to, condition });
+    this.record("weather", `${condition} on ${date} ${from}-${to}`);
+    if (!RAINY.has(condition)) return;
+    this.backendOf().simulateWeather("rain");
+    this.notify("rain_soon", `Rain expected from ${from}`, `Outdoor stops between ${from} and ${to} may get wet. See the suggested change.`, "warn", null);
+    await this.backendOf().check(); // what the monitor would propose on its next check
+  }
+
+  private addTraffic(from: string, to: string, factor: number) {
+    if (!(factor >= 1 && factor <= 3)) throw new ApiError("invalid_request", "Traffic factor must be between 1 and 3.", 422);
+    this.events.push({ type: "traffic", factor, from, to });
+    this.trafficFactor = factor;
+    this.record("traffic", `traffic x${factor} ${from.slice(11, 16)}-${to.slice(11, 16)}`);
+  }
+
+  private addClosure(poiId: string, from: string, to: string, reason: string) {
+    if (!poiId) throw new ApiError("invalid_request", "Say which place (poi_id).", 422);
+    this.events.push({ type: "closure", id: this.nextId("closure"), poi_id: poiId, from, to, reason });
+    const plan = this.plan();
+    const info = this.nameOf(plan, poiId);
+    this.record("closure", `${info?.name ?? poiId} closed${reason ? ` (${reason})` : ""}`);
+    if (!info) return;
+    const day = plan.days.find((d) => d.day === info.day);
+    if (day && !day.visits.some((v) => v.poi_id === poiId && !v.locked)) return;
+    this.notify("closure", `${info.name} is closed`, `${reason || "It is closed"}. See the suggested change.`, "warn", poiId);
+    this.backendOf().proposeRemoval(
+      "monitor_closure", "closure", [poiId],
+      `${info.name} is closed on day ${info.day}${reason ? ` (${reason.toLowerCase()})` : ""}`,
+      `${info.name} cannot be visited on day ${info.day}. This takes it out of the day; the other stops keep their order.`,
+    );
+  }
+
+  private addCrowd(poiId: string, from: string, to: string, level: SimCrowdLevel) {
+    if (!poiId) throw new ApiError("invalid_request", "Say which place (poi_id).", 422);
+    this.events.push({ type: "crowd", id: this.nextId("crowd"), poi_id: poiId, level, from, to });
+    this.record("crowd", `${this.nameOf(this.plan(), poiId)?.name ?? poiId} crowd ${level}`);
+  }
+
+  private async runScenario(name: string, itineraryId?: string) {
+    if (!MOCK_SCENARIOS.some((x) => x.name === name)) throw new ApiError("not_found", `Unknown scenario: ${name}.`, 404);
+    const plan = this.plan();
+    if (itineraryId && itineraryId !== plan.itinerary_id) throw new ApiError("not_found", "This trip is not on the server.", 404);
+    const day = plan.days[0];
+    this.record("scenario", `scenario ${name} started`);
+    this.travellers.set(plan.itinerary_id, name === "lingerer_delay" ? "lingerer" : "punctual");
+    this.controlClock({ now: `${day.date}T08:00`, speed: 60, paused: this.paused });
+    const free = day.visits.filter((v) => !v.locked);
+
+    switch (name as MockScenarioName) {
+      case "rain_at_noon":
+        await this.addWeather(day.date, "12:00", "15:00", "rain");
+        break;
+      case "landslide_closure": {
+        const target = free[1] ?? free[0];
+        if (target) this.addClosure(target.poi_id, `${day.date}T00:00`, `${day.date}T23:59`, "Landslide");
+        break;
+      }
+      case "lingerer_delay":
+      case "traffic_jam": {
+        const jam = name === "traffic_jam";
+        if (jam) this.addTraffic(`${day.date}T08:00`, `${day.date}T20:00`, 1.8);
+        this.lateMinutes = jam ? 20 : 45;
+        this.notify(
+          jam ? "traffic" : "running_late",
+          jam ? "Heavy traffic on your route" : `You are ${this.lateMinutes} minutes behind`,
+          jam ? "Drives take about 80% longer today." : "You stayed longer than planned at the last stop.",
+          "warn",
+          null,
+        );
+        const target = free[free.length - 1];
+        if (target) {
+          this.backendOf().proposeRemoval(
+            "user_delay", "delay", [target.poi_id],
+            jam ? `Heavy traffic: you are ${this.lateMinutes} minutes behind on day ${day.day}` : `You are running ${this.lateMinutes} minutes late on day ${day.day}`,
+            `Being ${this.lateMinutes} minutes behind leaves no time for ${target.name}. This drops it so the day still ends on time.`,
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  private resetWorld() {
+    this.events = [];
+    this.trafficFactor = 1;
+    this.lateMinutes = 0;
+    this.travellers.clear();
+    this.clock = null;
+    this.speed = 1;
+    this.paused = true;
+    this.log = [];
+    this.backendOf().simulateWeather("usual");
+    this.record("reset", "world reset");
+  }
+
+  async getMonitorStatus(): Promise<MonitorStatus> {
+    await this.wait();
+    this.monitorTicks += 1;
+    return {
+      running: true, autorun: true, interval_s: 60, mode: this.mode,
+      last_tick_at: new Date().toISOString().slice(0, 19), seconds_since_last_tick: 0,
+      last_checked_now: formatClock(this.now()), last_trigger: "loop", last_error: null,
+      itineraries_checked: 1, proposals_created: 0, ticks: this.monitorTicks,
+    };
+  }
+
+  // ----- live tracking -----
+
+  /** Where the traveller is in the plan: from the posted position when there is one, else from the clock. */
+  private liveFor(plan: Itinerary): LiveState {
+    const now = this.now();
+    const base = { itinerary_id: plan.itinerary_id, pending_proposal_id: null };
+    const first = plan.days[0];
+    const last = plan.days[plan.days.length - 1];
+    const day = this.dayOfDate(plan, now.date);
+
+    if (!day) {
+      if (!first || now.date < first.date) {
+        return { ...base, day: first?.day ?? 1, status: "before_start", current_poi_id: null, next_poi_id: first?.visits[0]?.poi_id ?? null, minutes_behind: 0, eta_next: first?.visits[0]?.arrival ?? null };
+      }
+      if (now.date > last.date) return { ...base, day: last.day, status: "finished", current_poi_id: null, next_poi_id: null, minutes_behind: 0, eta_next: null };
+      const nextDay = plan.days.find((d) => d.date > now.date) ?? last;
+      return { ...base, day: nextDay.day, status: "between_days", current_poi_id: null, next_poi_id: nextDay.visits[0]?.poi_id ?? null, minutes_behind: 0, eta_next: null };
+    }
+
+    const visits = day.visits;
+    if (this.position) return { ...base, ...this.fromPosition(day, now, this.position) };
+
+    const late = this.lateMinutes;
+    const planNow = now.minutes - late;
+    const eta = (v: Visit | undefined) => (v ? fromMinutes(toMinutes(v.arrival) + late) : null);
+    const isFirstDay = day.day === first.day;
+
+    if (visits.length === 0 || planNow < toMinutes(visits[0].arrival)) {
+      return { ...base, day: day.day, status: isFirstDay ? "before_start" : "travelling", current_poi_id: null, next_poi_id: visits[0]?.poi_id ?? null, minutes_behind: late, eta_next: eta(visits[0]) };
+    }
+
+    for (let i = 0; i < visits.length; i++) {
+      const v = visits[i];
+      const next = visits[i + 1];
+      if (planNow < toMinutes(v.departure)) {
+        return { ...base, day: day.day, status: "at_stop", current_poi_id: v.poi_id, next_poi_id: next?.poi_id ?? null, minutes_behind: late, eta_next: eta(next) };
+      }
+      if (next && planNow < toMinutes(next.arrival)) {
+        return { ...base, day: day.day, status: "travelling", current_poi_id: null, next_poi_id: next.poi_id, minutes_behind: late, eta_next: eta(next) };
+      }
+    }
+
+    const tomorrow = plan.days.find((d) => d.day === day.day + 1);
+    return tomorrow
+      ? { ...base, day: day.day, status: "between_days", current_poi_id: null, next_poi_id: tomorrow.visits[0]?.poi_id ?? null, minutes_behind: late, eta_next: null }
+      : { ...base, day: day.day, status: "finished", current_poi_id: null, next_poi_id: null, minutes_behind: late, eta_next: null };
+  }
+
+  private fromPosition(day: Day, now: Clock, at: PositionReport): Omit<LiveState, "itinerary_id" | "pending_proposal_id"> {
+    const visits = day.visits;
+    const near = visits.findIndex((v) => haversineKm(at, v) <= AT_STOP_KM);
+
+    if (near >= 0) {
+      const next = visits[near + 1];
+      const behind = Math.max(0, now.minutes - toMinutes(visits[near].departure));
+      return { day: day.day, status: "at_stop", current_poi_id: visits[near].poi_id, next_poi_id: next?.poi_id ?? null, minutes_behind: behind, eta_next: next ? fromMinutes(toMinutes(next.arrival) + behind) : null };
+    }
+
+    const next = visits.find((v) => toMinutes(v.departure) > now.minutes);
+    if (!next) return { day: day.day, status: "finished", current_poi_id: null, next_poi_id: null, minutes_behind: 0, eta_next: null };
+
+    const drive = Math.round(haversineKm(at, next) * ROAD_FACTOR * MIN_PER_KM * this.trafficFactor);
+    const arrive = now.minutes + drive;
+    return { day: day.day, status: "travelling", current_poi_id: null, next_poi_id: next.poi_id, minutes_behind: arrive - toMinutes(next.arrival), eta_next: fromMinutes(arrive % 1440) };
+  }
+
+  async postPosition(itineraryId: string, position: PositionReport): Promise<LiveState> {
+    await this.wait();
+    const plan = this.requirePlan(itineraryId);
+    if (!Number.isFinite(position.lat) || !Number.isFinite(position.lon)) throw new ApiError("validation", "A position needs lat and lon.", 422);
+    this.position = { lat: position.lat, lon: position.lon };
+    return this.liveFor(plan);
+  }
+
+  async getLive(itineraryId: string): Promise<LiveState> {
+    await this.wait();
+    return this.liveFor(this.requirePlan(itineraryId));
+  }
+
+  // ----- check-up, reminders, notifications, push -----
+
+  async getCheckup(itineraryId: string): Promise<CheckupItem[]> {
+    await this.wait();
+    const plan = this.requirePlan(itineraryId);
+    const items: CheckupItem[] = [];
+
+    for (const e of this.events) {
+      if (e.type === "closure") {
+        const info = this.nameOf(plan, e.poi_id);
+        if (info) items.push({ id: `closed_day${info.day}_${e.poi_id}`, severity: "warn", text: `${info.name} is closed on day ${info.day}.`, day: info.day });
+      } else if (e.type === "rain") {
+        const day = this.dayOfDate(plan, e.date);
+        items.push({ id: `rain_${e.date}_${e.from}`, severity: "info", text: `Rain expected${day ? ` on day ${day.day}` : ""}, ${e.from} to ${e.to}.`, day: day?.day ?? null });
+      } else if (e.type === "crowd" && e.level === "high") {
+        const info = this.nameOf(plan, e.poi_id);
+        if (info) items.push({ id: `crowd_day${info.day}_${e.poi_id}`, severity: "info", text: `${info.name} may be crowded on day ${info.day}.`, day: info.day });
+      } else if (e.type === "traffic") {
+        items.push({ id: `traffic_${e.from}`, severity: "info", text: `Drives are slower than usual (x${e.factor}).`, day: null });
+      }
+    }
+
+    return items;
+  }
+
+  async getNotifications(itineraryId: string, since = 0): Promise<AppNotification[]> {
+    await this.wait();
+    this.requirePlan(itineraryId);
+    return this.notifications.filter((n) => n.id > since).slice(0, MAX_NOTIFICATIONS).map((n) => ({ ...n }));
+  }
+
+  async dispatchReminders(monitorToken: string): Promise<DispatchResult> {
+    await this.wait();
+    if (!monitorToken) throw new ApiError("unauthorized", "Missing or wrong X-Monitor-Token.", 401);
+    const plan = this.plan();
+    const now = formatClock(this.now());
+    const live = this.liveFor(plan);
+    const next = live.next_poi_id;
+    const info = next ? this.nameOf(plan, next) : null;
+    if (!next || !info || this.reminded.has(next)) return { now, count: 0, reminders: [] };
+
+    this.reminded.add(next);
+    const message = "Your next stop is coming up.";
+    this.notify("leave_now", `Time to leave for ${info.name}`, message, "info", next);
+    return {
+      now,
+      count: 1,
+      reminders: [{ kind: "leave_now", key: `leave_now:${info.day}:${next}`, day: info.day, poi_id: next, name: info.name, at: now, message, itinerary_id: plan.itinerary_id, version: plan.version }],
+    };
+  }
+
+  async getPushKey(): Promise<PushKey> {
+    await this.wait();
+    throw new ApiError("unavailable", "Push notifications are not set up in demo mode.", 503);
+  }
+
+  async subscribePush(subscription: PushSubscriptionBody): Promise<OkResult> {
+    await this.wait();
+    if (!subscription?.endpoint) throw new ApiError("validation", "The subscription has no endpoint.", 422);
+    return { ok: true };
+  }
+
+  // ----- plain-language parse and results -----
+
+  async nlParse(text: string): Promise<NlParseResult> {
+    await this.wait();
+    if (!text || !text.trim()) throw new ApiError("validation", "Write a sentence about your trip first.", 422);
+    return parseTripText(text, this.today());
+  }
+
+  /** Demo recommendations from the example plan's own suggestion pool; reasons come from the data, and every fifth
+   * place is marked as a hidden gem only so the design can be reviewed (the real ranking is Meenakshi's v3 work). */
+  async getDiscover(itineraryId: string): Promise<DiscoverItem[]> {
+    await this.wait();
+    const plan = this.requirePlan(itineraryId);
+    const pool = await this.backendOf().suggestions(plan.itinerary_id, 1, 0, undefined, 10);
+    return pool.map((s, i) => ({
+      poi_id: s.poi_id,
+      name: s.name,
+      category: s.category,
+      reasons: [s.reason, s.estimates.length ? "Some details are estimates." : ""].filter(Boolean),
+      badges: s.flags.map((f) => FLAG_TEXT[f.code]).filter((b): b is string => !!b).slice(0, 2),
+      hidden_gem: i % 5 === 4,
+      day: s.slot.day,
+    }));
+  }
+
+  async getLearningSummary(): Promise<LearningSummary> {
+    await this.wait();
+    return { trips: 1, events: this.notifications.length + this.log.length, simulated_share: 1, last_run: null };
+  }
+
+  async getHealth(): Promise<Health> {
+    await this.wait();
+    return { status: "ok", recommender_mode: "canned", weather_mode: "mock", itinerary_store: "memory (this device)", itinerary_store_warning: null };
+  }
+
+  async getResults(): Promise<Results> {
+    await this.wait();
+    return {
+      generated_at: "2026-12-06T10:00:00",
+      placeholder: true,
+      note: "Example values from the contract; the evaluation has not been run in demo mode.",
+      headlines: { repair_feasible_pct: 0, repair_stability_pct: 0, scratch_stability_pct: 0 },
+      recommender: { example_metric: 0.0, cases: 40 },
+      scheduler: { example_metric: 0.0 },
+    };
+  }
+}

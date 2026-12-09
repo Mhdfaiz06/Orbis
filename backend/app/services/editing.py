@@ -255,9 +255,17 @@ class EditService:
         stored.travel_matrix = result.matrix
         stored.points = known + new_points
 
+        trip_req = stored.itinerary.trip_request
         for poi in missing:
             if poi["poi_id"] not in pool:
-                stored.candidates.append(to_scheduler_poi(poi, shortlist_recommendation(poi, stored.trip_budget)))
+                stored.candidates.append(
+                    to_scheduler_poi(
+                        poi,
+                        shortlist_recommendation(poi, stored.trip_budget),
+                        start_date=trip_req.start_date,
+                        number_of_days=trip_req.number_of_days,
+                    )
+                )
 
         return [result.warning] if result.warning else []
 

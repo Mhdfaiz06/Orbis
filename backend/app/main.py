@@ -1,19 +1,42 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from agentic_ai.app.routes import router as agent_router
+
 from .api.providers import router as providers_router
 from .api.routes import router
+from .capabilities import router as capabilities_router
+from .groups.routes import router as groups_router
+from .groups.service import GroupService
+from .groups.store import make_trip_store
+from .live import LiveService
+from .monitor import config as monitor_config
+from .monitor.graph import run_check
 from .monitor.routes import router as monitor_router
 from .monitor.service import MonitorService
 from .monitor.store import make_monitor_store
-from .config import get_settings
+from .config import REPO_ROOT, get_settings
+from .events.learning_routes import router as learning_router
+from .events.routes import router as events_router
+from .events.store import make_event_store
+from .monitor.loop import MonitorLoop
+from .reminders.routes import ReminderDispatcher
+from .reminders.routes import router as reminders_router
+from .push.routes import router as push_router
+from .push.service import make_push_service
 from .observability import TraceMiddleware, configure_trace_store
+from .runtime.live_ports import bind_live
+from .runtime.mode import RuntimeState, set_runtime
+from .runtime.routes import router as runtime_router
 from .services.editing import EditService
 from .services.pg_store import make_repository
 from .services.planner import PlannerService
+from .static_serving import frontend_built, mount_frontends
+from .traffic.providers import make_provider
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -22,33 +45,83 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_trace_store(settings.trace_buffer_size)
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.monitor_loop.start()  # MONITOR_AUTORUN=false leaves it off
+        try:
+            yield
+        finally:
+            app.state.monitor_loop.stop()
+
     app = FastAPI(
         title="Orbis Tour Planner",
         version="1.0.0",
+        lifespan=lifespan,
     )
     repository, store_kind, store_warning = make_repository()
+    traffic_provider = make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
     app.state.store = {"kind": store_kind, "warning": store_warning}
-    app.state.planner = PlannerService(settings, repository)
+    app.state.traffic_provider = traffic_provider
+    app.state.planner = PlannerService(settings, repository, traffic_provider=traffic_provider)
     app.state.editor = EditService(app.state.planner)
     app.state.monitor = MonitorService(app.state.planner, make_monitor_store(store_kind, os.getenv("DATABASE_URL")))
+
+    def _delay_proposal(itinerary_id: str, day: int, minutes: int, from_time: str, now=None):
+        check_now = now or monitor_config.local_now()
+        state = run_check(
+            app.state.monitor,
+            itinerary_id,
+            check_now,
+            delay={"day": day, "minutes": minutes, "from_time": from_time},
+            dry_run=False,
+        )
+        return state.get("proposal")
+
+    app.state.live = LiveService(
+        app.state.planner,
+        traffic_provider=traffic_provider,
+        delay_fn=_delay_proposal,
+        monitor=app.state.monitor,
+    )
+    app.state.runtime = RuntimeState.from_env(store=app.state.monitor.store)
+    app.state.runtime.attach(app.state.monitor)
+    bind_live(app.state.live, app.state.runtime)  # live tracking follows POST /api/mode (clock, positions, mode)
+    set_runtime(app.state.runtime)
+    app.state.monitor_loop = MonitorLoop(app.state.monitor, app.state.runtime)
+    app.state.reminders = ReminderDispatcher(repository)
+    app.state.push, app.state.push_reason = make_push_service()
+    app.state.reminders.push = app.state.push
+    app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
+    app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
+    app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"],
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization"],
                        expose_headers=["X-Trace-Id"])
     app.add_middleware(TraceMiddleware)
     app.include_router(router)
+    app.include_router(capabilities_router)
     app.include_router(monitor_router)
     app.include_router(providers_router)
+    app.include_router(agent_router)
+    app.include_router(groups_router)
+    app.include_router(runtime_router)
+    app.include_router(events_router)
+    app.include_router(learning_router)
+    app.include_router(reminders_router)
+    app.include_router(push_router)
 
-    @app.get("/")
-    def root():
-        return {
-            "message": "Tour Planner API is running"
-        }
+    if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead
+        @app.get("/")
+        def root():
+            return {
+                "message": "Tour Planner API is running"
+            }
 
     @app.get("/health")
     def health():
         return {"status": "ok", "service": "backend"}
 
+    mount_frontends(app, REPO_ROOT)  # last: catch-all for /, /console/ and unknown /api paths
     return app
 
 

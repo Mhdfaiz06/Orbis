@@ -320,7 +320,7 @@ def test_itinerary_conditions_flag_rain_exactly_on_overlapping_outdoor_stops():
 
 def test_defaults_and_climate_load_and_bad_values_fail_loudly(tmp_path):
     assert "viewpoint" in DEFAULTS["categories"]
-    assert load_climate("munnar")["source"] == "estimate"
+    assert load_climate("munnar")["source"].startswith("https://")
     assert load_climate("nowhere") is None
 
     bad = tmp_path / "defaults.json"

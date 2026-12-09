@@ -1,0 +1,205 @@
+// The simulator service (decision C1, docs/API_V2.md section 4): a separate program (uvicorn simulator.server:app,
+// port 8100) with its own panel and API. The backend has no /api/sim/* routes; the browser calls the simulator directly
+// at `sim_public_url` from GET /api/mode. Shapes are read from simulator/server.py and simulator/world.py.
+// When the server sets SIM_CONTROL_TOKEN, every /sim/control/* call needs the header X-Sim-Token (else 401).
+import { ApiError, parseApiError } from "./runtimeApi";
+
+/** Weather conditions the simulator accepts (simulator/world.py CONDITIONS). */
+export type SimCondition = "clear" | "cloudy" | "rain" | "heavy_rain" | "storm" | "hot" | "unknown";
+/** Crowd levels the simulator accepts (simulator/world.py CROWD_LEVELS). */
+export type SimCrowdLevel = "low" | "medium" | "high";
+/** Traveller styles (simulator/tracker.py STYLES). */
+export type SimTravellerStyle = "punctual" | "lingerer" | "slow_driver" | string;
+
+export interface SimClockState {
+  /** Virtual local time, "2026-12-19T09:30:00". */
+  now: string;
+  speed: number;
+  paused: boolean;
+}
+
+export interface SimWeatherWindow {
+  date: string;
+  from: string; // "HH:MM"
+  to: string;
+  condition: SimCondition;
+}
+
+export interface SimTrafficWindow {
+  from: string; // "YYYY-MM-DDTHH:MM"
+  to: string;
+  factor: number;
+}
+
+export interface SimClosure {
+  id: string;
+  poi_id: string;
+  from: string;
+  to: string;
+  reason: string;
+  region?: string;
+  [extra: string]: unknown;
+}
+
+export interface SimCrowd {
+  id?: string;
+  poi_id: string;
+  from: string;
+  to: string;
+  level: SimCrowdLevel;
+  [extra: string]: unknown;
+}
+
+/** GET /sim/position and travellers[].position (simulator/tracker.py). */
+export interface SimPosition {
+  itinerary_id: string;
+  at: string;
+  style: string;
+  simulated: true;
+  lat: number;
+  lon: number;
+  status: "not_started" | "at_stop" | "travelling" | "finished";
+  poi_id: string | null;
+  next_poi_id: string | null;
+  minutes_behind: number;
+  eta_next?: string;
+}
+
+export interface SimLogEntry {
+  kind: string;
+  message: string;
+  virtual_at: string;
+  real_at: string;
+  data: Record<string, unknown>;
+}
+
+/** GET /sim/state, also the answer of every /sim/control/* call. */
+export interface SimState {
+  clock: SimClockState;
+  weather: SimWeatherWindow[];
+  traffic: SimTrafficWindow[];
+  closures: SimClosure[];
+  crowd: SimCrowd[];
+  travellers: { itinerary_id: string; style: string; position: SimPosition | null }[];
+  log: SimLogEntry[];
+}
+
+export interface SimScenario {
+  name: string;
+  description: string;
+}
+
+export interface SimClockControl {
+  now?: string;
+  speed?: number;
+  paused?: boolean;
+  jump_minutes?: number;
+}
+
+export interface SimTravellerStop {
+  poi_id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  arrival: string; // "YYYY-MM-DDTHH:MM:SS"
+  departure: string;
+}
+
+/** Everything the app does with the simulator. `createSimulatorApi` calls the service; the mock answers offline. */
+export interface SimulatorApi {
+  /** The simulator's address as given (for "Open full simulator panel"); "" in demo mode. */
+  readonly baseUrl: string;
+  health(): Promise<{ ok: boolean; service: string }>;
+  state(): Promise<SimState>;
+  scenarios(): Promise<SimScenario[]>;
+  setClock(body: SimClockControl): Promise<SimState>;
+  weather(body: SimWeatherWindow): Promise<SimState>;
+  traffic(body: SimTrafficWindow): Promise<SimState>;
+  closure(body: { poi_id: string; from: string; to: string; reason?: string; region?: string }): Promise<SimState>;
+  crowd(body: { poi_id: string; from: string; to: string; level: SimCrowdLevel }): Promise<SimState>;
+  traveller(body: { itinerary_id: string; style?: SimTravellerStyle; stops?: SimTravellerStop[] }): Promise<SimState>;
+  scenario(name: string, body: { itinerary_id?: string }): Promise<SimState>;
+  reset(): Promise<SimState>;
+}
+
+export const SIM_UNREACHABLE = "The simulator did not answer.";
+export const SIM_KEY_NEEDED = "This simulator needs its key. Enter the simulator key below.";
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** HTTP client for the simulator at `baseUrl`. `key()` is read on every control call (the user may enter it later). */
+export function createSimulatorApi(
+  baseUrl: string,
+  key: () => string = () => "",
+  fetchFn: FetchLike = (input, init) => fetch(input, init),
+): SimulatorApi {
+  const base = baseUrl.replace(/\/+$/, "");
+
+  async function call<T>(path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const token = key().trim();
+    if (token && path.startsWith("/sim/control/")) headers["X-Sim-Token"] = token;
+    let response: Response;
+    try {
+      response = await fetchFn(`${base}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError("network", `${SIM_UNREACHABLE} (${base || "no address"})`, 0);
+    }
+    if (response.status === 401) {
+      const err = await parseApiError(response);
+      throw new ApiError("unauthorized", token ? "The simulator key was not accepted." : SIM_KEY_NEEDED, 401, err.details);
+    }
+    if (!response.ok) throw await parseApiError(response);
+    return (await response.json()) as T;
+  }
+
+  const control = <T,>(path: string, body: unknown = {}) => call<T>(`/sim/control/${path}`, body);
+
+  return {
+    baseUrl: base,
+    health: () => call("/health"),
+    state: () => call<SimState>("/sim/state"),
+    scenarios: () => call<SimScenario[]>("/sim/scenarios"),
+    setClock: (body) => control<SimState>("clock", body),
+    weather: (body) => control<SimState>("weather", body),
+    traffic: (body) => control<SimState>("traffic", body),
+    closure: (body) => control<SimState>("closure", body),
+    crowd: (body) => control<SimState>("crowd", body),
+    traveller: (body) => control<SimState>("traveller", body),
+    scenario: (name, body) => control<SimState>(`scenario/${encodeURIComponent(name)}`, body),
+    reset: () => control<SimState>("reset"),
+  };
+}
+
+// ---------- the simulator key: kept on this device only ----------
+
+export const SIM_KEY_STORAGE = "orbis.sim.key";
+
+export function readSimKey(): string {
+  try {
+    return globalThis.localStorage?.getItem(SIM_KEY_STORAGE) ?? "";
+  } catch {
+    return ""; // storage blocked (private mode): no key
+  }
+}
+
+export function writeSimKey(value: string): void {
+  try {
+    if (value.trim()) globalThis.localStorage?.setItem(SIM_KEY_STORAGE, value.trim());
+    else globalThis.localStorage?.removeItem(SIM_KEY_STORAGE);
+  } catch {
+    /* storage blocked: the key lasts for this page only */
+  }
+}
+
+/** The virtual time now, from a state read `syncedAtMs` ago (the clock runs at `speed` unless paused). */
+export function virtualNow(clock: SimClockState, syncedAtMs: number, nowMs: number): string {
+  const base = Date.parse(`${clock.now.slice(0, 19)}Z`); // treat the naive local time as UTC for arithmetic only
+  const ms = clock.paused ? base : base + Math.max(0, nowMs - syncedAtMs) * clock.speed;
+  return new Date(ms).toISOString().slice(0, 19);
+}

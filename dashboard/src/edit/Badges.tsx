@@ -1,5 +1,5 @@
-import type { ConditionFlag } from "../types";
-import { flagLabel, flagTone, isEstimate } from "./labels";
+import type { ConditionFlag } from "@shared/types";
+import { flagLabel, flagTone, isEstimate } from "@shared/editor/labels";
 
 /** "estimate" marker for values that are not verified. */
 export function Est({ children = "estimate" }: { children?: string }) {

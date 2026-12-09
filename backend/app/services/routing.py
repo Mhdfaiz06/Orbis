@@ -286,6 +286,9 @@ class Router:
                 "to_poi_id": b.id,
                 "minutes": matrix[(a.id, b.id)].travel_time_minutes,
                 "km": round(matrix[(a.id, b.id)].distance_km, 2),
+                "base_minutes": matrix[(a.id, b.id)].travel_time_minutes,
+                "traffic_factor": 1.0,
+                "traffic_samples": None,
             }
             for a, b in zip(stops, stops[1:])
         ]

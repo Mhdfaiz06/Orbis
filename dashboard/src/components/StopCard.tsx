@@ -2,10 +2,11 @@ import { useSortable } from "@dnd-kit/sortable";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Est, FlagBadges, GripIcon, LockIcon } from "../edit/Badges";
-import { REMOVE_REASONS, scoreLabel } from "../edit/labels";
-import type { Editor, Outcome } from "../edit/useEditor";
-import { categoryLabel, duration, rupees } from "../format";
-import type { ConditionFlag, Itinerary, Recommendation, Violation, Visit } from "../types";
+import { REMOVE_REASONS, scoreLabel } from "@shared/editor/labels";
+import type { Editor, Outcome } from "@shared/editor/useEditor";
+import { categoryLabel, duration, rupees } from "@shared/format";
+import { useFits } from "../groups/GroupPanel";
+import type { ConditionFlag, Itinerary, Recommendation, Violation, Visit } from "@shared/types";
 
 interface Props {
   visit: Visit;
@@ -54,6 +55,7 @@ export function StopCard({ visit, index, day, itinerary, focused, onFocus, editM
   const [mode, setMode] = useState<Mode>("closed");
   const [showWhy, setShowWhy] = useState(false);
   const anchor = isAnchor(visit);
+  const fits = useFits(visit.poi_id);
   const sortable = useSortable({ id: visit.poi_id, disabled: !editMode || anchor || !editor, data: { day } });
 
   useEffect(() => {
@@ -99,6 +101,7 @@ export function StopCard({ visit, index, day, itinerary, focused, onFocus, editM
             {visit.status === "skipped" && <span className="tag tag-plain">Skipped</span>}
             {visit.added_by === "user" && <span className="tag tag-plain">Added by you</span>}
             {visit.added_by === "monitor" && <span className="tag tag-plain">Added for the weather</span>}
+            {fits.length > 0 && <span className="tag tag-fit">Fits {fits.join(", ")}</span>}
             <span className="num">Stay {duration(visit.stay_minutes)}</span>
             <span className={visit.entry_cost_known ? "num" : "muted"}>{entryText(visit)}</span>
           </span>

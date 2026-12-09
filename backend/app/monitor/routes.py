@@ -14,9 +14,11 @@ from ..conditions.itinerary import build_itinerary_conditions
 from ..conditions.schemas import ConditionsOut
 from ..conditions.weather import WeatherFetchError, weather_mode
 from ..observability import span, trace
+from ..runtime.sim import SimUnavailable
 from ..schemas import ItineraryOut
 from . import config
 from .graph import run_check
+from .loop import MonitorLoop
 from .schemas import (
     AcceptIn,
     CheckOut,
@@ -27,10 +29,11 @@ from .schemas import (
     DelayOut,
     MockWeatherIn,
     ProposalOut,
+    ThresholdResetIn,
     TickIn,
     TickOut,
 )
-from .service import MonitorService, ProposalStateError, conditions_hook
+from .service import ForecastUnavailable, MonitorService, ProposalStateError, conditions_hook
 from .store import ClosureNotFound, ProposalNotFound
 
 logger = logging.getLogger(__name__)
@@ -60,6 +63,9 @@ def _error(e: Exception):
     if isinstance(e, WeatherFetchError):
         return _error_body(502, "unavailable", str(e))
 
+    if isinstance(e, (SimUnavailable, ForecastUnavailable)):
+        return _error_body(503, "unavailable", str(e))
+
     return _v1_error(e)
 
 
@@ -72,43 +78,74 @@ def proposal_out(monitor: MonitorService, proposal: dict) -> ProposalOut:
 
 # monitor
 
-@router.post("/api/monitor/tick", response_model=TickOut)
-def monitor_tick(body: TickIn, monitor: MonitorService = Depends(get_monitor),
-                 x_monitor_token: Optional[str] = Header(None)):
+def get_loop(request: Request) -> MonitorLoop:
+    loop = getattr(request.app.state, "monitor_loop", None)
+
+    if loop is None:
+        loop = request.app.state.monitor_loop = MonitorLoop(request.app.state.monitor,
+                                                            getattr(request.app.state, "runtime", None))
+
+    return loop
+
+
+def token_error(x_monitor_token: Optional[str], what: str = "the tick endpoint"):
+    """None when X-Monitor-Token matches MONITOR_TOKEN; otherwise the 503 / 401 error response."""
+
     expected = config.monitor_token()
 
     if not expected:
-        return _error_body(503, "unavailable", "MONITOR_TOKEN is not set on the server; the tick endpoint is disabled.")
+        return _error_body(503, "unavailable", f"MONITOR_TOKEN is not set on the server; {what} is disabled.")
 
     if not x_monitor_token or not hmac.compare_digest(x_monitor_token, expected):
         return _error_body(401, "unauthorized", "Missing or wrong X-Monitor-Token.")
 
-    now = _now(monitor)
-    created, skipped, warnings = [], [], []
+    return None
 
-    with trace() as trace_id:
-        with span("monitor.tick", component="monitor", input={"itinerary_ids": body.itinerary_ids}) as s:
-            ids = body.itinerary_ids or monitor.repository.ids()
 
-            for itinerary_id in ids:
-                try:
-                    state = run_check(monitor, itinerary_id, now)
-                except Exception as e:  # one broken itinerary must not stop the tick; it is reported, not hidden
-                    logger.exception("Monitor check failed for %s", itinerary_id)
-                    skipped.append({"itinerary_id": itinerary_id, "reason": f"error: {type(e).__name__}: {e}"})
-                    continue
+@router.post("/api/monitor/tick", response_model=TickOut)
+def monitor_tick(body: TickIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
+    denied = token_error(x_monitor_token)
 
-                if state.get("proposal"):
-                    created.append(state["proposal"]["id"])
-                else:
-                    reason = state.get("skip_reason") or "no valid replan"
-                    skipped.append({"itinerary_id": itinerary_id, "reason": reason})
+    if denied is not None:
+        return denied
 
-                warnings += [f"{itinerary_id}: {w}" for w in state.get("warnings", [])]
+    # The same step the background loop runs; an explicit tick checks every itinerary (or the ones named).
+    result = get_loop(request).step(ids=body.itinerary_ids, trigger="api")
 
-            s.output = {"checked": len(ids), "proposals_created": created, "skipped": skipped}
+    if result["now"] is None:
+        return _error_body(503, "unavailable", result["error"], {"skipped": result["skipped"]})
 
-    return TickOut(checked=len(ids), proposals_created=created, skipped=skipped, warnings=warnings, trace_id=trace_id)
+    return TickOut(checked=result["checked"], proposals_created=result["proposals_created"],
+                   skipped=result["skipped"], warnings=result["warnings"], trace_id=result["trace_id"])
+
+
+@router.get("/api/monitor/status")
+def monitor_status(request: Request):
+    """Is the loop running, when did it last check, what did it find (the panel shows "last ran 20 s ago")."""
+
+    return get_loop(request).status()
+
+
+@router.post("/api/monitor/thresholds/reset")
+def reset_thresholds(body: ThresholdResetIn, request: Request, x_monitor_token: Optional[str] = Header(None)):
+    """Decisions made before now stop counting towards the learned threshold of one kind ({"kind": "rain"}) or all ({})."""
+
+    denied = token_error(x_monitor_token, "the threshold reset")
+
+    if denied is not None:
+        return denied
+
+    if body.kind is not None and body.kind not in config.KIND_WEIGHTS:
+        return _error_body(422, "validation", f"kind must be one of {', '.join(config.KIND_WEIGHTS)}, got '{body.kind}'.")
+
+    monitor = get_monitor(request)
+
+    try:
+        now = _now(monitor)
+        kinds = monitor.reset_thresholds(body.kind, now)
+        return {"reset": kinds, "at": now.replace(microsecond=0).isoformat(), **monitor.learning_status()}
+    except Exception as e:
+        return _error(e)
 
 
 @router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)
@@ -238,21 +275,26 @@ def itinerary_conditions(itinerary_id: str, refresh: bool = Query(False), monito
 
     try:
         with trace():
-            stored = monitor.repository.get(itinerary_id)
-            now = _now(monitor)
-            defaults, calendar, metas, closures = monitor.condition_inputs(stored)
-
-            for closure in closures:
-                if closure["poi_id"] in metas:
-                    metas[closure["poi_id"]]["closures"].append(closure)
-
-            first = stored.itinerary.trip_request.start_date
-            dates = [first + timedelta(days=d - 1) for d in sorted(stored.itinerary.daily_routes)]
-            forecast = monitor.forecast(stored, dates, now.date())
-            return build_itinerary_conditions(stored, forecast, calendar, defaults=defaults, metas=metas, now=now,
-                                              stage_hook=conditions_hook)
+            return compute_conditions(monitor, monitor.repository.get(itinerary_id))
     except Exception as e:
         return _error(e)
+
+
+def compute_conditions(monitor: MonitorService, stored) -> dict:
+    """Conditions for every stop of a stored itinerary, in the ConditionsOut shape (also used by GET .../checkup)."""
+
+    now = _now(monitor)
+    defaults, calendar, metas, closures = monitor.condition_inputs(stored)
+
+    for closure in closures:
+        if closure["poi_id"] in metas:
+            metas[closure["poi_id"]]["closures"].append(closure)
+
+    first = stored.itinerary.trip_request.start_date
+    dates = [first + timedelta(days=d - 1) for d in sorted(stored.itinerary.daily_routes)]
+    forecast = monitor.forecast(stored, dates, now.date())
+    return build_itinerary_conditions(stored, forecast, calendar, defaults=defaults, metas=metas, now=now,
+                                      stage_hook=conditions_hook)
 
 
 # dev: mocked weather for the demo
