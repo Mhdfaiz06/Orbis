@@ -25,10 +25,23 @@ import {
   behindText,
   deviceClock,
   findVisit,
+  modeGaps,
   nextStopByClock,
   proposalLabel,
   splitClock,
 } from "./tripLogic";
+
+/** A server that lacks a v2 address or field is logged once per page load, and the card that needs it stays hidden
+ * for the rest of the page load (keys below are also read by Checkup and Notifications). */
+const warned = new Set<string>();
+function warnOnce(key: string, text: string) {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(text);
+}
+
+/** 404 from an address the capabilities said exists: the server has the feature only in part. */
+const missingAddress = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 const message = (e: unknown, fallback: string) => (e instanceof PlannerError || e instanceof ApiError ? e.message : fallback);
 
@@ -59,7 +72,13 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
   const loadMode = useCallback(async () => {
     if (!features.mode) return;
     try {
-      setMode(await runtime.getMode());
+      const state = await runtime.getMode();
+      const gaps = modeGaps(state);
+      if (gaps.length) {
+        const fallback = gaps.includes("clock") ? "; using the device clock" : "";
+        warnOnce(`mode:${gaps.join(",")}`, `GET /api/mode lacks ${gaps.join(", ")} (API_V2 section 3)${fallback}.`);
+      }
+      setMode(state);
     } catch (e) {
       console.warn(`Mode unavailable: ${message(e, "error")}`);
     }
@@ -388,17 +407,36 @@ function RunningLate({ itinerary, day, time, onReported }: { itinerary: Itinerar
 function Checkup({ itineraryId, refreshKey }: { itineraryId: string; refreshKey: string }) {
   const [items, setItems] = useState<CheckupItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState(() => warned.has("checkup-404") || warned.has("checkup-shape"));
 
   useEffect(() => {
+    if (gone) return;
     let alive = true;
     runtime
       .getCheckup(itineraryId)
-      .then((list) => alive && (setItems(list), setError(null)))
-      .catch((e: unknown) => alive && setError(message(e, "The check-up is not available.")));
+      .then((list) => {
+        if (!alive) return;
+        if (!Array.isArray(list)) {
+          warnOnce("checkup-shape", "GET /checkup did not answer a list (API_V2 section 6); check-up hidden.");
+          setGone(true);
+          return;
+        }
+        setItems(list);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        if (missingAddress(e)) {
+          warnOnce("checkup-404", "GET /checkup answered 404 (API_V2 section 6); check-up hidden.");
+          setGone(true);
+        } else setError(message(e, "The check-up is not available."));
+      });
     return () => {
       alive = false;
     };
-  }, [itineraryId, refreshKey]);
+  }, [itineraryId, refreshKey, gone]);
+
+  if (gone) return null;
 
   return (
     <section className="card" data-testid="checkup">
@@ -425,6 +463,7 @@ function Notifications({ itineraryId, refreshKey }: { itineraryId: string; refre
   const since = useRef(0);
   const first = useRef(true);
   const toastTimer = useRef<number | undefined>(undefined);
+  const [gone, setGone] = useState(() => warned.has("notifications-404") || warned.has("notifications-shape"));
 
   useEffect(() => {
     since.current = 0;
@@ -434,7 +473,20 @@ function Notifications({ itineraryId, refreshKey }: { itineraryId: string; refre
 
   usePoll(
     async () => {
-      const fresh = await runtime.getNotifications(itineraryId, since.current);
+      let fresh: AppNotification[];
+      try {
+        fresh = await runtime.getNotifications(itineraryId, since.current);
+      } catch (e) {
+        if (!missingAddress(e)) throw e;
+        warnOnce("notifications-404", "GET /api/notifications answered 404 (API_V2 section 6); notifications hidden.");
+        setGone(true);
+        return;
+      }
+      if (!Array.isArray(fresh)) {
+        warnOnce("notifications-shape", "GET /api/notifications did not answer a list (API_V2 section 6); notifications hidden.");
+        setGone(true);
+        return;
+      }
       if (fresh.length === 0) return;
       since.current = Math.max(since.current, ...fresh.map((n) => n.id));
       setList((old) => [...fresh.slice().reverse(), ...old].slice(0, 20));
@@ -446,11 +498,13 @@ function Notifications({ itineraryId, refreshKey }: { itineraryId: string; refre
       first.current = false;
     },
     NOTIFICATION_POLL_MS,
-    true,
+    !gone,
     `${itineraryId}:${refreshKey}`,
   );
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  if (gone) return null;
 
   return (
     <section className="card" data-testid="notifications">

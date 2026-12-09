@@ -65,6 +65,14 @@ At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 
 A hidden feature never throws and never shows an empty card. Test: `app/tests/shell.mjs` "capabilities all false".
 
+**A feature that is only partly there** (its flag is on, but an address or field it needs is missing; seen on a
+teammate branch, 2026-12-08) must not break the screen:
+- `GET /api/mode` without a usable `clock` (`YYYY-MM-DDTHH:MM…`): the Trip screen uses the device clock. Missing
+  section 3 fields are logged once as a warning.
+- `GET /api/notifications` or `GET .../checkup` answering 404, or not answering a list: that card is hidden and not asked
+  again until the page reloads (one warning, no repeated polling).
+Test: `app/tests/flow-backend.mjs` "partial v2 server".
+
 ## 3. Errors
 
 Every v2 failure becomes one `ApiError` (`shared/runtimeApi.ts`) whose `message` is shown as it is:
@@ -427,6 +435,8 @@ sharing location, and `geolocator` with the same 8 s throttle.
 - [ ] My trips storage shape and keys as in section 9; Remove forgets only on this device; a missing trip offers removal.
 - [ ] Permissions are asked only on a button press; a push key 503 is a note, not an error.
 - [ ] Mode switch always asks first.
+- [ ] A missing mode `clock` falls back to the device clock; a 404 from notifications or check-up hides that card
+      for the rest of the session without repeated requests (section 2).
 - [ ] Every error message comes from the server envelope when there is one (section 3).
 - [ ] No horizontal scrolling at 390 px; tap targets at least 44 px.
 

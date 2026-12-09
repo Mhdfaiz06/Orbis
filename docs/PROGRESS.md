@@ -361,3 +361,52 @@ Not verified:
 - Supabase connection (start-real was never run; no schema apply), live Gemini and live weather in this branch, the
   Google traffic key (Vinayak's provider is not wired in yet).
 - The v2 endpoints of Lakshmi, Vinayak and Meenakshi against this app (none is merged here yet).
+
+## Phase 8 — trial integration (2026-12-08)
+
+Nothing new is merged into v1-integration (head d5864a5 is already in faiz-v2), so faiz-v2 is unchanged. Instead, a
+local trial branch `p8-trial` in the worktree `../Orbis-p8` merges, in order: feature/ex-meenakshi-merge-parser (PR #12),
+feature/ex-meenakshi-data (#13), feature/ex-meenakshi-mcp (#14), v2_vinayak, lakshmi-v1. Not pushed.
+
+- Merges: the first four are clean. lakshmi-v1 conflicts in .env.example and backend/app/main.py (both sides kept).
+- Secrets scan of all five: none. lakshmi-v1 adds node_modules in 0e06610 and removes it in 80a6457, so merging it
+  carries those blobs into history.
+- pytest: 798 passed, 2 failed (was 556). test_capabilities expects mode off (it is now on: expected, our test to update).
+  test_data_check reads data/munnar_pois.generated.json, which is not in the repo (Meenakshi's test).
+- Capabilities now on: mode, reminders, nl_parse, results. Still off: sim, live, push, checkup, split, traffic_google.
+- Console (dashboard) test:e2e:backend 12/12 against the merged backend.
+- App test:e2e:backend FAILS: TypeError reading `slice` of undefined (Trip screen reads mode.clock) and 404s from
+  /api/notifications.
+
+Differences from docs/API_V2.md (not patched; the mocks already match the contract):
+- Lakshmi, mode (section 3): GET/POST /api/mode returns {mode, modes, sim_url, sim_reachable, warning?}; the contract's
+  clock, weather, traffic, ai, ai_wanted, gps are missing. Switching to sim works; with the simulator down,
+  POST /check answers 503.
+- Lakshmi, sim (section 4): built as a separate service (uvicorn simulator.server:app --port 8100) with /sim/control/*,
+  not /api/sim/*; no runs (start, pause, resume, stop, poll). Acceptance idea works: rain injected via
+  /sim/control/weather in sim mode gives a monitor_rain proposal from POST /check.
+- Lakshmi, reminders (section 6): dispatch needs a JSON body ({"itinerary_ids": [...]}; contract: no body) and returns
+  {now, count, reminders} with {kind, key, day, poi_id, name, at, leave_by, arrive_at, message}, not a list of
+  notifications {id, at, kind, title, body, severity, poi_id, sim}. Sent-once works (second call returns 0).
+  /api/notifications, /api/push/key, /api/push/subscribe and /checkup do not exist.
+- Meenakshi, parse (section 7): acceptance passes. Differences: "waterfalls" comes back as interest "nature";
+  assumptions is empty when the year and rupees are filled in; missing lists start_date and budget.
+- Meenakshi, results: matches (404 "No evaluation results yet." with no evaluation/results.json).
+- Vinayak: no /position or /split route. backend/app/traffic/providers.py is not imported anywhere and reads no
+  TRAFFIC_PROVIDER or GOOGLE_MAPS_API_KEY.
+
+### Hardening for partial teammate features (2026-12-09)
+
+The app now survives the shapes found in the trial merge, without changing the contract or the mocks:
+- Trip screen: a /api/mode answer without a usable clock falls back to the device clock (was: TypeError, screen crash);
+  missing section 3 fields are logged once as a warning.
+- Notifications and Check-up cards: a 404 or a non-list answer hides the card for the rest of the page load and stops
+  the polling (was: a 404 every 5 s and an empty card).
+- New check in app/tests/flow-backend.mjs: "partial v2 server" (stubs those answers over the real backend).
+- APP_SPEC.md section 2 and the must-match checklist describe the rule for the Flutter port.
+
+Checks: npm run test:e2e (app) all green: shell 8/8, screens 21/21, mock journey 1/1, backend 2/2, PWA 8/8; build
+(includes tsc) clean. On the p8-trial merge (Lakshmi's real backend) the Trip screen no longer crashes; the backend
+journey still sees browser-logged 404s for /api/notifications (one per page load, the endpoint is missing) and
+/api/results (the contract's own "No evaluation results yet."), to settle during integration.
+No backend, dashboard or shared file changed.

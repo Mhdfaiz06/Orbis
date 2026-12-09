@@ -76,9 +76,19 @@ export function findVisit(itinerary: Itinerary, poiId: string | null): { day: nu
   return null;
 }
 
-/** "2026-12-19T09:30:00" -> { date, time }. */
-export function splitClock(clock: string): { date: string; time: string } {
+/** "2026-12-19T09:30:00" -> { date, time }. A missing or malformed clock (a server whose /api/mode does not follow
+ * API_V2 section 3) falls back to the device clock instead of crashing the Trip screen. */
+export function splitClock(clock: unknown): { date: string; time: string } {
+  if (typeof clock !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(clock)) return deviceClock();
   return { date: clock.slice(0, 10), time: clock.slice(11, 16) };
+}
+
+const MODE_FIELDS = ["mode", "clock", "weather", "traffic", "ai", "ai_wanted", "gps"] as const;
+
+/** Fields of API_V2 section 3 that a GET /api/mode answer lacks (empty when it follows the contract). */
+export function modeGaps(state: unknown): string[] {
+  const obj = (state && typeof state === "object" ? state : {}) as Record<string, unknown>;
+  return MODE_FIELDS.filter((f) => obj[f] === undefined || obj[f] === null);
 }
 
 export function deviceClock(): { date: string; time: string } {

@@ -77,6 +77,43 @@ try {
     assert.equal(await page.getByTestId("my-trip").count(), 1, "one trip in My trips");
     if (!capabilities.features.mode) assert.equal(await page.getByTestId("mode-switch").count(), 0, "no mode switch without mode");
   });
+
+  // A server that has a v2 feature only in part (seen on the lakshmi-v1 trial merge, 2026-12-08): /api/mode without
+  // clock and the other section 3 fields, and 404 from /api/notifications and /checkup although the capabilities
+  // turn them on. The Trip screen must not throw, falls back to the device clock, hides those cards and stops polling.
+  await check(
+    "partial v2 server: mode without clock, notifications and check-up 404 -> Trip still works",
+    async (page, context) => {
+      await stubTiles(context);
+      const hits = { notifications: 0, checkup: 0 };
+      const notFound = { status: 404, json: { error: { code: "not_found", message: "This address is not part of the Orbis API.", details: {} } } };
+      await page.route(`${backend.base}/api/**`, (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/capabilities")
+          return route.fulfill({ json: { version: 2, features: { ...capabilities.features, mode: true, reminders: true, checkup: true } } });
+        if (path === "/api/mode") return route.fulfill({ json: { mode: "live", modes: ["live", "sim"], sim_url: "http://localhost:8100", sim_reachable: null } });
+        if (path === "/api/notifications") return (hits.notifications += 1), route.fulfill(notFound);
+        if (path.endsWith("/checkup")) return (hits.checkup += 1), route.fulfill(notFound);
+        return route.continue();
+      });
+      const warnings = [];
+      page.on("console", (m) => m.type() === "warning" && warnings.push(m.text()));
+
+      await page.goto(`${backend.base}/`);
+      await page.getByTestId("plan-submit").click();
+      await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+      await page.getByTestId("itinerary").waitFor();
+      await tab(page, "trip");
+      await page.getByTestId("trip-screen").waitFor();
+      await page.getByTestId("next-stop-name").or(page.locator(".next-name")).first().waitFor();
+      await page.waitForTimeout(6500); // longer than one 5 s notification poll
+      assert.equal(await page.getByTestId("notifications").count(), 0, "notifications card hidden after a 404");
+      assert.equal(await page.getByTestId("checkup").count(), 0, "check-up card hidden after a 404");
+      assert.equal(hits.notifications, 1, "notifications polled once, then stopped");
+      assert.ok(warnings.some((w) => w.includes("GET /api/mode lacks clock")), "the missing clock is logged");
+    },
+    { allowFailedLoads: true }, // the two expected 404 loads; script errors still fail the check
+  );
 } finally {
   await browser.close();
   backend.stop();
