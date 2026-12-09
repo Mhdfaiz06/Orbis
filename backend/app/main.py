@@ -29,6 +29,7 @@ from .reminders.routes import router as reminders_router
 from .push.routes import router as push_router
 from .push.service import make_push_service
 from .observability import TraceMiddleware, configure_trace_store
+from .runtime.live_ports import bind_live
 from .runtime.mode import RuntimeState, set_runtime
 from .runtime.routes import router as runtime_router
 from .services.editing import EditService
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     )
     app.state.runtime = RuntimeState.from_env(store=app.state.monitor.store)
     app.state.runtime.attach(app.state.monitor)
+    bind_live(app.state.live, app.state.runtime)  # live tracking follows POST /api/mode (clock, positions, mode)
     set_runtime(app.state.runtime)
     app.state.monitor_loop = MonitorLoop(app.state.monitor, app.state.runtime)
     app.state.reminders = ReminderDispatcher(repository)

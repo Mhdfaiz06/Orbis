@@ -391,8 +391,12 @@ def record_position(itinerary_id: str, body: PositionIn, live: LiveService = Dep
 
 @router.get("/api/itineraries/{itinerary_id}/live")
 def get_live_state(itinerary_id: str, live: LiveService = Depends(get_live)):
+    from ..runtime.sim import SimUnavailable
+
     try:
         return live.get_live_state(itinerary_id)
+    except SimUnavailable as e:  # sim mode with the simulator down: its clock cannot be read
+        return _error_body(503, "unavailable", str(e))
     except Exception as e:
         return _v1_error(e)
 

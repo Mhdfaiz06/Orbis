@@ -174,6 +174,11 @@ The phone (Live mode) or the simulator (Simulation mode) sends a position; the b
 - An unknown itinerary gives `404 not_found`. A trip that has not started gives `status: before_start`, never an error.
 - **Automatic delay proposal:** behind by 15 minutes or more for 10 minutes running creates one `user_delay` proposal through the existing delay check, then stays quiet for 45 minutes. It must use the same body as `POST /api/itineraries/{id}/delay` (`day`, `minutes`, `from_time`) so the existing accept and decline calls work unchanged.
 
+**Live and Simulation (integration-v2).** The live service follows `POST /api/mode`: in `sim` mode
+`GET .../live` uses the simulator's clock and its traveller (`GET /sim/position`; no traveller following the trip
+means no position, not an error) and `POST .../position` answers `409 conflict` ("This only works in Live mode.");
+in `live` mode the phone's last post is used. (`backend/app/runtime/live_ports.py`.)
+
 ## 6. Check-up, reminders, notifications and push
 
 Owner: Lakshmi (reminder engine, dispatch, n8n flow).

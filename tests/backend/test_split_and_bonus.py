@@ -379,7 +379,14 @@ def test_live_position_and_get_endpoints_e2e(client, data_dir, monkeypatch):
     assert live_res.json()["current_poi_id"] == first_visit["poi_id"]
 
     # Sim mode: POST position returns 409 conflict "This only works in Live mode."
-    monkeypatch.setenv("RUNTIME_MODE", "sim")
+    # integration-v2 (decision C2): the live service follows POST /api/mode (runtime/live_ports.py) instead of reading
+    # RUNTIME_MODE once, so the test switches through the API, with a fake simulator that has no traveller here.
+    from .test_runtime import FakeSim
+
+    fake = FakeSim()
+    fake.now = datetime.fromisoformat(ts)
+    client.app.state.runtime.client = fake
+    assert client.post("/api/mode", json={"mode": "sim"}).json()["mode"] == "sim"
     sim_post = client.post(
         f"/api/itineraries/{itinerary_id}/position",
         json={"lat": first_visit["lat"], "lon": first_visit["lon"], "ts": ts},

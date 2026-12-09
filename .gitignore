@@ -40,3 +40,7 @@ client_secret*.json
 node_modules/
 /package.json
 /package-lock.json
+
+# start-all.sh logs and process ids
+logs/
+*.pid
