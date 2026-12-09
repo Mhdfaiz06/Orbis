@@ -1,8 +1,8 @@
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
-import "@fontsource/ibm-plex-sans/400.css";
-import "@fontsource/ibm-plex-sans/500.css";
-import "@fontsource/ibm-plex-sans/600.css";
+// Self-hosted fonts (docs/webapp/2_DESIGN.md section 2): Fraunces for headings, Inter for text. Latin only, swap.
+import "@fontsource/fraunces/latin-600.css";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-600.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 

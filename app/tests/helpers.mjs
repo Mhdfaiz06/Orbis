@@ -14,6 +14,19 @@ export const LAPTOP = { width: 1280, height: 800 };
 export const FIXED_NOW = new Date("2026-12-10T09:00:00+05:30");
 
 /** A check runner: fresh context per check, any console error fails it. Returns { check, summary }. */
+/** Open the app as a returning user: the splash already played this session and the welcome page was done
+ * (orbis.splash.seen, orbis.onboarded; docs/webapp/2_DESIGN.md section 5). Intro tests use a fresh context instead. */
+export async function returningUser(context) {
+  await context.addInitScript(() => {
+    try {
+      sessionStorage.setItem("orbis.splash.seen", "1");
+      localStorage.setItem("orbis.onboarded", "1");
+    } catch {
+      // storage blocked: the app skips the intro anyway
+    }
+  });
+}
+
 export function makeRunner(browser, { only = "", shots = null, contextOptions = {} } = {}) {
   let passed = 0;
   let failed = 0;
@@ -21,6 +34,7 @@ export function makeRunner(browser, { only = "", shots = null, contextOptions = 
   async function check(name, fn, { viewport = PHONE, allowFailedLoads = false, setup = null } = {}) {
     if (only && !name.includes(only)) return;
     const context = await browser.newContext({ viewport, ...contextOptions });
+    await returningUser(context);
     const page = await context.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

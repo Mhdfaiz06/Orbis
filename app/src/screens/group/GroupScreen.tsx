@@ -7,7 +7,8 @@ import { saveMembership, savedMembership, type MemberPrefs, type Membership, typ
 import { DEMO_GROUP_CODE, groups } from "../../services";
 import { usePoll } from "../../shell/usePoll";
 import { useTrip } from "../../state/TripContext";
-import { ErrorLine, Spinner } from "../../ui/Feedback";
+import { ErrorLine } from "../../ui/Feedback";
+import { Skeleton } from "../../ui/Brand";
 import { DESTINATIONS, INTERESTS, MAX_DAYS, localToday } from "../plan/planForm";
 import {
   GROUP_POLL_MS,
@@ -275,7 +276,7 @@ function GroupView({ membership, onLeave, onPlanned }: { membership: Membership;
   if (!view) {
     return (
       <section className="card">
-        {error ? <ErrorLine text={error} /> : <Spinner label="Loading the group trip…" />}
+        {error ? <ErrorLine text={error} /> : <Skeleton label="Loading the group trip…" cards={2} lines={0} />}
         {error && (
           <button type="button" className="button" onClick={onLeave}>
             Forget this group on this device

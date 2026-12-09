@@ -21,6 +21,22 @@ export function Sheet({ title, onClose, children, testId, actions }: SheetProps)
     panel.current?.querySelector<HTMLElement>("button, [href], input, select, textarea")?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close.current();
+      if (e.key !== "Tab" || !panel.current) return;
+      // keep focus inside the sheet (docs/webapp/2_DESIGN.md section 12)
+      const focusable = [...panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])")];
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!panel.current.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKey);
     document.body.classList.add("sheet-open");

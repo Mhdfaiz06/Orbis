@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { returningUser } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCREENS = fileURLToPath(new URL("../screenshots/", import.meta.url));
@@ -23,8 +24,9 @@ const browser = await chromium.launch();
 let passed = 0;
 let failed = 0;
 
-async function check(name, viewport, fn, { offline = false, routes = null, allowFailedLoads = false } = {}) {
-  const context = await browser.newContext({ viewport });
+async function check(name, viewport, fn, { offline = false, routes = null, allowFailedLoads = false, fresh = false, reducedMotion = "no-preference" } = {}) {
+  const context = await browser.newContext({ viewport, reducedMotion });
+  if (!fresh) await returningUser(context); // fresh: a first visit ever (intro tests)
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -88,7 +90,7 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 14, "all 14 features on in mock (events and learning added in integration-v2)");
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 15, "all 15 features on in mock (events, learning and discover added in integration-v2)");
 
     // Layout: bottom bar on phones, left rail on wide screens.
     const bar = await page.locator(".tab-bar").boundingBox();
@@ -219,6 +221,64 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
     },
   });
 }
+
+// ---------- E9: intro (docs/webapp/2_DESIGN.md section 5) ----------
+
+await check("first visit: splash once, then welcome; Plan a trip remembers it; a reload has no intro", PHONE, async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("splash").waitFor();
+  await page.getByTestId("splash").waitFor({ state: "detached", timeout: 3000 }); // at most 1.6 s
+  await page.getByTestId("welcome").waitFor();
+  assert.equal(await page.evaluate(() => window.location.hash), "#/welcome");
+  await page.getByText("Plan once. Orbis adapts when the day changes.").waitFor();
+  await page.getByTestId("welcome-plan").click();
+  await page.getByTestId("plan-submit").waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("orbis.onboarded")), "1");
+  await page.reload();
+  await page.getByTestId("plan-submit").waitFor();
+  assert.equal(await page.getByTestId("splash").count(), 0, "splash only once per session");
+  assert.equal(await page.getByTestId("welcome").count(), 0, "welcome only on the first visit");
+}, { fresh: true, routes: (route) => route.abort(), allowFailedLoads: true });
+
+await check("splash is skipped by a tap; See how it works: three cards, Next, Start planning", PHONE, async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("splash").waitFor();
+  const t0 = Date.now();
+  await page.mouse.click(200, 400);
+  await page.getByTestId("splash").waitFor({ state: "detached", timeout: 1000 });
+  assert.ok(Date.now() - t0 < 1000, "a tap ends the splash at once");
+  await page.getByTestId("welcome-how").click();
+  await page.getByTestId("onboarding-card-1").getByText("Tell us what you like").waitFor();
+  await page.getByTestId("onboarding-next").click();
+  await page.getByTestId("onboarding-card-2").getByText("Get a day-by-day plan").waitFor();
+  await page.getByTestId("onboarding-next").click();
+  await page.getByTestId("onboarding-card-3").getByText("Stay on track").waitFor();
+  await page.getByTestId("onboarding-start").click();
+  await page.getByTestId("plan-submit").waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("orbis.onboarded")), "1");
+  await page.getByTestId("tab-more").click();
+  await page.getByTestId("open-how").click();
+  await page.getByTestId("onboarding-skip").click();
+  await page.getByTestId("tab-more").waitFor();
+}, { fresh: true, routes: (route) => route.abort(), allowFailedLoads: true });
+
+await check("intro never blocks ?mock=1 or ?trip=CODE", PHONE, async (page) => {
+  await page.goto(`${BASE}?mock=1`);
+  await page.getByTestId("plan-submit").waitFor();
+  assert.equal(await page.getByTestId("welcome").count(), 0, "no welcome in demo mode");
+  await page.goto(`${BASE}?mock=1&trip=ABC123`);
+  await page.getByTestId("tab-group").waitFor();
+  assert.equal(await page.getByTestId("splash").count(), 0, "no splash over an invite");
+  assert.equal(await page.getByTestId("welcome").count(), 0, "no welcome over an invite");
+}, { fresh: true });
+
+await check("reduced motion: the still logo for a moment, no running animation", PHONE, async (page) => {
+  await page.goto(BASE);
+  await page.getByTestId("splash").waitFor();
+  const ring = await page.getByTestId("splash").locator(".logo-ring").evaluate((el) => getComputedStyle(el).animationDuration);
+  assert.equal(ring, "0.001s", "animations cut to 1 ms");
+  await page.getByTestId("splash").waitFor({ state: "detached", timeout: 1500 }); // 600 ms + fade
+}, { fresh: true, reducedMotion: "reduce", routes: (route) => route.abort(), allowFailedLoads: true });
 
 await check("manifest and icons are served and linked", PHONE, async (page) => {
   await page.goto(`${BASE}?mock=1`);

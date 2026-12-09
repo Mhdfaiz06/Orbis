@@ -17,19 +17,20 @@ import { dayColour, dayTextColour } from "@shared/colours";
 import { changeSummary, diffItineraries } from "@shared/editor/diff";
 import type { Editor } from "@shared/editor/useEditor";
 import { categoryLabel, duration, longDate, rupees } from "@shared/format";
-import type { Day, Itinerary, Visit } from "@shared/types";
+import type { Day, FeatureName, Itinerary, Visit } from "@shared/types";
 import { hrefFor } from "../../shell/routes";
 import EmptyState from "../../shell/EmptyState";
 import { useTrip } from "../../state/TripContext";
-import { Spinner } from "../../ui/Feedback";
+import { Illustration, Skeleton } from "../../ui/Brand";
 import { localToday } from "../plan/planForm";
+import { DiscoverCard } from "./Discover";
 import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
 import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
 import TripMap from "./TripMap";
 
 type MapSize = "half" | "full" | "hidden";
 
-export default function ItineraryScreen() {
+export default function ItineraryScreen({ features }: { features?: Partial<Record<FeatureName, boolean>> }) {
   const trip = useTrip();
   const itinerary = trip.editor.itinerary;
 
@@ -37,7 +38,7 @@ export default function ItineraryScreen() {
     return (
       <>
         <h1 className="screen-title">Itinerary</h1>
-        <Spinner label="Opening your trip…" />
+        <Skeleton label="Opening your trip…" cards={3} lines={0} />
       </>
     );
   }
@@ -47,6 +48,7 @@ export default function ItineraryScreen() {
       <>
         <h1 className="screen-title">Itinerary</h1>
         <section className="card empty-state" data-testid="trip-missing">
+          <Illustration name="error" width={150} />
           <p className="empty-title">{trip.problem}</p>
           <div className="row-actions">
             {trip.status === "missing" && trip.openId && (
@@ -77,10 +79,10 @@ export default function ItineraryScreen() {
     );
   }
 
-  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} />;
+  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} discover={!!features?.discover} />;
 }
 
-function ItineraryView({ itinerary, editor, title }: { itinerary: Itinerary; editor: Editor; title: string | null }) {
+function ItineraryView({ itinerary, editor, title, discover }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean }) {
   const today = localToday();
   const [dayNumber, setDayNumber] = useState(() => initialDay(itinerary, today));
   const [mapSize, setMapSize] = useState<MapSize>("half");
@@ -166,6 +168,8 @@ function ItineraryView({ itinerary, editor, title }: { itinerary: Itinerary; edi
         readOnly={readOnly}
         onActions={(visit, index) => setSheet({ visit, day: day.day, index })}
       />
+
+      {discover && !readOnly && <DiscoverCard itinerary={itinerary} editor={editor} day={day.day} />}
 
       {sheet && (
         <StopSheet

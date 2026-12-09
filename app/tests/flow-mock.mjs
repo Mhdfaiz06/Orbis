@@ -77,6 +77,7 @@ await check("journey (mock): plan in words -> edit -> undo -> restore -> proposa
   await tab(page, "itinerary");
   await page.getByTestId("itinerary").waitFor();
   await tab(page, "more");
+  await page.getByTestId("my-trip").first().waitFor(); // More loads on first open
   assert.equal(await page.getByTestId("my-trip").count(), 1, "one trip in My trips");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
   assert.equal(saved.length, 1);

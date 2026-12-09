@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { returningUser } from "./helpers.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const PORT = 8010;
@@ -84,6 +85,7 @@ try {
   profile = mkdtempSync(join(tmpdir(), "orbis-pwa-"));
   const context = await chromium.launchPersistentContext(profile, { channel: "chromium", viewport: PHONE });
   browser = context;
+  await returningUser(context);
   const page = context.pages()[0] ?? (await context.newPage());
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

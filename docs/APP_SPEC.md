@@ -1,6 +1,6 @@
 # Orbis traveller app: screen spec and Flutter blueprint
 
-This describes the traveller web app in `app/` (branch `faiz-v2`) exactly enough to rebuild it in Flutter, screen by
+This describes the traveller web app in `app/` (branch `integration-v2`) exactly enough to rebuild it in Flutter, screen by
 screen. The web app is the reference: where this file and the app disagree, the app and its tests win, and this file
 should be fixed.
 
@@ -13,6 +13,54 @@ should be fixed.
   `shared/mockGroups.ts`, `shared/mockWeather.ts`, and the example plan `docs/examples/` it loads.
 - Acceptance suite for the port: the browser tests in `app/tests/` (section 12). A Flutter build is done when it
   passes the same journeys.
+
+## 0. Look and feel (docs/webapp/2_DESIGN.md)
+
+- **Palette** (tokens in `design/design-tokens.json`): cream page `#F7F2EB`, beige cards `#EAE2D6` with a soft shadow,
+  sage `#8B9A6E` for the brand, selected chips and tabs, the route line and progress; sage-deep `#4B5A36` for links and
+  sage-family text; one orange `#FF5A22` fill per screen for the thing to do next (Plan my trip, Apply) and for the
+  Simulation state; ink `#1F2A1C` text. Text on sage or orange fills is ink (never white). Orange or sage are never
+  used as text on cream; warnings as text use orange-deep `#B8420F`. Every text pair passes 4.5:1 (checked in
+  integration-v2; the OK badge uses sage-deep text because green on sage-soft is 4.1:1).
+- **Type**: Fraunces 600 for headings (28 / 22 / 18 px), Inter 400/500/600 for text (16 px, line height 1.5), both
+  self-hosted, Latin subset, `font-display: swap`. Times, minutes and rupees use tabular figures. A monospace face only
+  for codes (the trip join code).
+- **Shape**: cards 16 px radius, controls 12 px, chips fully round, sheets 24 px top corners; spacing 4, 8, 12, 16, 24,
+  32, 48; tap targets at least 44 px; focus ring 3 px orange-deep, offset 2 px.
+- **Brand**: the mark is a sage ring with an orange dot on it (`app/src/ui/Brand.tsx`, `LogoMark`); wordmark "Orbis"
+  in Fraunces; tagline "Trips that adapt to the day." App icons: the same on cream (`scripts/gen-pwa-assets.mjs`).
+- **Components** (`app/src/ui/`): buttons (primary orange, default sage-soft with sage-deep text, `button-sage`,
+  `button-text`), chips (selected = sage fill, ink text, a drawn check), sheets (slide up, trap focus, Escape closes),
+  toast and snackbar, banners (sage-soft info, orange-soft warning), skeletons (beige shimmer), empty states (an
+  illustration, one sentence, one action; `Illustration` in `Brand.tsx`), stat tiles, a CSS bar chart.
+- **Motion** (CSS only, transform and opacity): page change fades and rises 8 px (240 ms); buttons press to 0.97;
+  chips pop 1.04 with a spring; sheets slide up (420 ms); a new proposal card drops in with a spring once; stop cards
+  fade up 40 ms apart (first 8); the current planning step pulses; the Simulation line under the top bar wipes in.
+  `prefers-reduced-motion: reduce` cuts every animation and transition to 1 ms.
+- **Loading** is a skeleton, never a blank spinner (small inline spinners stay on buttons); the planning screen shows
+  three steps lighting up in turn ("Choosing places", "Planning the days", "Checking weather and hours") over a
+  route line that draws itself.
+- **Performance**: the Plan screen ships alone; Itinerary (with Leaflet and dnd-kit), Trip, Group and More load when
+  first opened (`React.lazy`), and the service worker precaches every chunk. First download about 103 KB gzip JS.
+  Lighthouse mobile on the built app (integration-v2, 9 Dec): Performance 83 (welcome) / 88 (Plan), Accessibility 100,
+  Best practices 100.
+
+## Intro (first visit)
+
+Rules in `app/src/shell/intro.ts` (pure functions):
+
+- **Splash** (`Splash.tsx`): cream screen, the ring draws itself (700 ms), the orange dot runs once around it (600 ms),
+  "Orbis" and the tagline fade in, then the screen lifts away; at most **1.6 s**; any tap or key skips it. Once per
+  browser session (`sessionStorage orbis.splash.seen`), never when the installed app opens after the first run, never
+  over a deep link (`?trip=`, or a hash other than `#/plan`). Reduced motion: the still logo for 600 ms, then a fade.
+- **Welcome** (`#/welcome`, `screens/welcome/Welcome.tsx`; `welcome-*.png`): only on the first visit ever
+  (`localStorage orbis.onboarded` not set), not in demo mode, not from an invite. Headline "Plan once. Orbis adapts
+  when the day changes.", the sub line, **Plan a trip** (orange; remembers `orbis.onboarded` and goes to `#/plan`),
+  **See how it works** (`#/how`), **Try the demo** (`/?mock=1#/plan`), a hill drawing and "Munnar, Kerala".
+- **How it works** (`#/how`, `Onboarding.tsx`; `onboarding-*.png`): three cards ("Tell us what you like", "Get a
+  day-by-day plan", "Stay on track"), dots, **Next** (sage), swipe, **Skip** (top right) and **Start planning**
+  (orange) on the last; finishing or skipping sets `orbis.onboarded`. Also from More, "How Orbis works".
+- Storage blocked (private mode): the splash shows at most once per page load and the welcome page is skipped.
 
 ## 1. Navigation map
 
@@ -52,7 +100,7 @@ re-read every 15 s. Under the top bar, when the device is offline, a dark bar sa
 At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 
 - demo mode: every feature on;
-- an answer with `features`: the 14 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
+- an answer with `features`: the 15 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
 - 404 (old backend), an error, or an answer of the wrong shape: **every flag false**, the "fallback". The More screen
   says which one happened: "Reported by the server.", "The server did not say, so only the basic features are
   shown.", or "Demo data (?mock=1): every feature is on."
@@ -68,7 +116,9 @@ At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 | `reminders` | Notifications card on Trip |
 | `push` | Notifications row in Permissions |
 | `results` | Insights card on More |
-| `split`, `traffic_google`, `agent`, `events`, `learning` | not used by the app yet |
+| `learning` | the Learning card on More (`GET /api/learning/summary`: trips, events, share from simulation, last run) |
+| `discover` | the "Recommended for you" card under the day's stops and its sheet (proposed `GET /api/discover`; not on any branch yet, so off on a real server) |
+| `split`, `traffic_google`, `agent`, `events` | not used by the app yet |
 
 A hidden feature never throws and never shows an empty card. Test: `app/tests/shell.mjs` "capabilities all false".
 
@@ -216,6 +266,17 @@ rules in `shared/editor/useEditor.ts`.
 - Every 10 s the app checks `GET .../head`; a newer version, or a 409 on an edit, opens the dialog "This trip changed
   elsewhere".
 - Its only way out is **Reload**, which loads the head. Closing the dialog reloads too.
+
+**Recommended for you** (with `discover`; `discover-*.png`, `Discover.tsx`). Under the day's stops, a sage-soft card
+"Recommended for you · N places that fit this trip" with **See them**, which opens a sheet: a search box (filters by
+name and category: the place search) and horizontally swiping cards (scroll snap): category badge, name in Fraunces,
+one-line reasons from the data (never invented numbers), up to two badges in plain words, an orange outline and a
+"Hidden gem" badge on every fifth, and **Add to day N** (`POST .../edit {op: "insert_stop", position: "best"}`: the
+import). Places already in the trip are left out; an add that does not fit shows the server's reason under the card.
+Hidden on past trips.
+
+**Wide screens** (1100 px and up): the day list on the left and the map on the right, the map sticky under the top
+bar.
 
 ## 6. Trip screen (`#/trip`)
 
@@ -391,9 +452,18 @@ Screenshots: `more-*.png`, `more-permissions-*.png`. Code: `app/src/screens/more
   switch to Simulation").
 - Switching does not clear the simulated world; Reset world in the drawer does.
 
-**Insights** (with `results`). `GET /api/results` shown as one table per section. On an error the card shows the
+**Insights** (with `results`; `insights-*.png`). `GET /api/results`: up to three headline numbers as stat tiles (from
+`headlines` when present, else the first flat section; `*_pct` keys shown as percentages), one bar chart of the
+`*_pct` headlines (sage; `scratch_*` in orange), other flat sections as tables, and a line naming nested sections or
+lists left to the evaluation report (Vinayak's `evaluation/results.json` has nested `summary`, `alns_tuning`,
+`ranking_ablation` and a 30-row `trials` list). Previously: one table per section. On an error the card shows the
 server's message (a 404 says "No evaluation results yet."). The demo data is marked "Example values, not real
 results".
+
+**Learning** (with `learning`). Three stat tiles from `GET /api/learning/summary` (trips seen, events, share from
+simulation) and "Last learning run …" or "The nightly learning run has not happened yet."
+
+**How Orbis works**: a card with **See how it works**, which opens `#/how` (the three intro cards).
 
 **Server.**
 
@@ -413,6 +483,8 @@ results".
 | `orbis.group.current` | the group code looked at last |
 | `orbis.mock.start` | demo mode only: start date of the last demo plan, so a reload keeps its dates |
 | `orbis.sim.key` | the simulator key (`X-Sim-Token`), this device only; also used by the simulator's own panel |
+| `orbis.onboarded` | `"1"` once the welcome page or How it works was finished or skipped |
+| `orbis.splash.seen` | sessionStorage: `"1"` once the splash played in this browser session |
 
 Every read and write is wrapped: blocked or full storage means the app works without a saved list. At start the app
 reopens `orbis.trips.last` (`GET /api/itineraries/{id}`); a 404 shows "This plan is no longer on the server." with
@@ -475,7 +547,7 @@ Run from `app/`. Each test starts what it needs and fails on any console error.
 | `npm run test:e2e:mock` (`tests/flow-mock.mjs`) | the whole journey in demo mode at 390 px: plain-language plan → progress → itinerary → remove with replacement → Undo → history restore → scenario proposal → Apply → My trips after reload → past trip read-only |
 | `npm run test:e2e:backend` (`tests/flow-backend.mjs`) | the same minimum journey against the real backend in demo settings (memory store, mock weather, canned recommender); skips if the backend cannot start |
 | `npm run test:e2e:flow` (`tests/screens-mock.mjs`) | every screen's details (22 checks), including the simulator drawer and wide screens |
-| `npm run test:e2e:shell` (`tests/shell.mjs`) | tabs, deep links, offline bar, capability gating (all off, old backend, groups and mode) |
+| `npm run test:e2e:shell` (`tests/shell.mjs`) | tabs, deep links, offline bar, capability gating (all off, old backend, groups and mode), the simulator-stopped warning, and the intro: splash once per session and skippable, welcome only on the first visit, How it works, never over `?mock=1` or `?trip=`, reduced motion |
 | `npm run test:e2e:sim` (`tests/flow-sim.mjs`) | real backend + real simulator: plan, switch to Simulation, rain 11:00 to 14:00 from the drawer, the monitor's proposal appears, Accept makes a new version; a clock moved in the simulator shows in the app; with the simulator stopped the switch warns and nothing breaks |
 | `npm run test:e2e:pwa` (`tests/pwa.mjs`) | built app served by the backend: service worker, installable, no `/api` in caches, offline reload, push message → notification |
 | `npm run screens` (`tests/screenshots.mjs`) | regenerates `docs/screens/` |

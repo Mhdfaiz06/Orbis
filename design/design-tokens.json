@@ -1,39 +1,65 @@
 {
   "description": "Orbis design tokens: the single source for colours, spacing, type and sizes. scripts/gen-tokens.mjs writes app/src/theme.css (CSS variables) and shared/tokens.ts; the Flutter app will read this file too.",
   "color": {
-    "ink": "#17252A",
-    "primary": "#2B7A78",
-    "primary-soft": "#DEF2F1",
-    "page": "#F3F5F5",
+    "ink": "#1F2A1C",
+    "muted": "#6B6458",
+    "page": "#F7F2EB",
     "card": "#FFFFFF",
-    "line": "#D5DDDF",
-    "muted": "#5B6B70",
-    "ok": "#2F855A",
+    "surface": "#EAE2D6",
+    "grey": "#EEEEEE",
+    "line": "#DDD3C4",
+    "sage": "#8B9A6E",
+    "sage-deep": "#4B5A36",
+    "sage-soft": "#E4E9D8",
+    "orange": "#FF5A22",
+    "orange-deep": "#B8420F",
+    "orange-soft": "#FFE3D8",
+    "ok": "#4F7A3A",
     "warn": "#B7791F",
     "danger": "#B3382C",
-    "on-primary": "#FFFFFF"
+    "on-sage": "#1F2A1C",
+    "on-orange": "#1F2A1C"
   },
   "radius": {
-    "card": "8px",
-    "control": "6px"
+    "card": "16px",
+    "control": "12px",
+    "chip": "999px",
+    "sheet": "24px"
+  },
+  "shadow": {
+    "card": "0 1px 2px rgba(31,42,28,.06), 0 4px 14px rgba(31,42,28,.06)",
+    "raised": "0 8px 28px rgba(31,42,28,.14)"
+  },
+  "motion": {
+    "fast": "140ms",
+    "base": "240ms",
+    "slow": "420ms",
+    "intro": "1600ms",
+    "ease": "cubic-bezier(.2,.7,.2,1)",
+    "spring": "cubic-bezier(.34,1.4,.5,1)"
   },
   "space": {
     "1": "4px",
     "2": "8px",
     "3": "12px",
     "4": "16px",
-    "5": "24px"
+    "5": "24px",
+    "6": "32px",
+    "7": "48px"
   },
   "font": {
-    "sans": "'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif",
-    "mono": "'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace"
+    "display": "'Fraunces', Georgia, 'Times New Roman', serif",
+    "sans": "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "mono": "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
   },
   "text": {
     "xs": "12px",
     "sm": "14px",
     "md": "16px",
-    "lg": "20px",
-    "xl": "24px"
+    "lg": "18px",
+    "xl": "22px",
+    "xxl": "28px",
+    "hero": "32px"
   },
   "weight": {
     "regular": "400",

@@ -12,6 +12,8 @@ import type {
   LiveState,
   ModeRequest,
   ModeState,
+  DiscoverItem,
+  LearningSummary,
   MonitorStatus,
   NlParseResult,
   OkResult,
@@ -103,6 +105,10 @@ export interface RuntimeApi {
   subscribePush(subscription: PushSubscriptionBody): Promise<OkResult>;
   nlParse(text: string): Promise<NlParseResult>;
   getResults(): Promise<Results>;
+  /** GET /api/discover?itinerary_id= (proposed; only called when capabilities report `discover`). */
+  getDiscover(itineraryId: string): Promise<DiscoverItem[]>;
+  /** GET /api/learning/summary (capability `learning`). */
+  getLearningSummary(): Promise<LearningSummary>;
   /** GET /api/health (existing): status and, on v1 servers, which store and modes are in use. */
   getHealth(): Promise<Health>;
 }
@@ -150,6 +156,8 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     subscribePush: (subscription) => post<OkResult>("/api/push/subscribe", subscription),
     nlParse: (text) => post<NlParseResult>("/api/nl/parse", { text }),
     getResults: () => request<Results>("/api/results"),
+    getDiscover: (id) => request<DiscoverItem[]>(`/api/discover?${new URLSearchParams({ itinerary_id: id })}`),
+    getLearningSummary: () => request<LearningSummary>("/api/learning/summary"),
     getHealth: () => request<Health>("/api/health"),
   };
 }

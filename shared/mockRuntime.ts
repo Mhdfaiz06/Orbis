@@ -14,7 +14,9 @@ import type {
   Capabilities,
   CheckupItem,
   Day,
+  DiscoverItem,
   DispatchResult,
+  LearningSummary,
   FeatureName,
   Health,
   Itinerary,
@@ -33,7 +35,7 @@ import type {
 
 export const FEATURES: FeatureName[] = [
   "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
-  "events", "learning",
+  "events", "learning", "discover",
 ];
 
 /** `?mock=1`: every feature on. */
@@ -52,6 +54,8 @@ export const MOCK_SCENARIOS: SimScenario[] = [
 export type MockScenarioName = "landslide_closure" | "lingerer_delay" | "rain_at_noon" | "traffic_jam";
 const RAINY = new Set(["rain", "heavy_rain", "storm"]);
 const MAX_LOG = 50;
+/** Plain words for suggestion flag codes on Discover cards; codes without a word are not shown. */
+const FLAG_TEXT: Record<string, string> = { indoor: "Indoor", outdoor: "Outdoor", closes_soon: "Closes soon", peak: "Busy at peak hours", rain_risk: "Rain risk", seasonal: "Seasonal" };
 const AT_STOP_KM = 0.3;
 const ROAD_FACTOR = 1.4;
 const MIN_PER_KM = 1.8;
@@ -620,6 +624,28 @@ export class MockRuntime implements RuntimeApi {
     return parseTripText(text, this.today());
   }
 
+  /** Demo recommendations from the example plan's own suggestion pool; reasons come from the data, and every fifth
+   * place is marked as a hidden gem only so the design can be reviewed (the real ranking is Meenakshi's v3 work). */
+  async getDiscover(itineraryId: string): Promise<DiscoverItem[]> {
+    await this.wait();
+    const plan = this.requirePlan(itineraryId);
+    const pool = await this.backendOf().suggestions(plan.itinerary_id, 1, 0, undefined, 10);
+    return pool.map((s, i) => ({
+      poi_id: s.poi_id,
+      name: s.name,
+      category: s.category,
+      reasons: [s.reason, s.estimates.length ? "Some details are estimates." : ""].filter(Boolean),
+      badges: s.flags.map((f) => FLAG_TEXT[f.code]).filter((b): b is string => !!b).slice(0, 2),
+      hidden_gem: i % 5 === 4,
+      day: s.slot.day,
+    }));
+  }
+
+  async getLearningSummary(): Promise<LearningSummary> {
+    await this.wait();
+    return { trips: 1, events: this.notifications.length + this.log.length, simulated_share: 1, last_run: null };
+  }
+
   async getHealth(): Promise<Health> {
     await this.wait();
     return { status: "ok", recommender_mode: "canned", weather_mode: "mock", itinerary_store: "memory (this device)", itinerary_store_warning: null };
@@ -631,6 +657,7 @@ export class MockRuntime implements RuntimeApi {
       generated_at: "2026-12-06T10:00:00",
       placeholder: true,
       note: "Example values from the contract; the evaluation has not been run in demo mode.",
+      headlines: { repair_feasible_pct: 0, repair_stability_pct: 0, scratch_stability_pct: 0 },
       recommender: { example_metric: 0.0, cases: 40 },
       scheduler: { example_metric: 0.0 },
     };

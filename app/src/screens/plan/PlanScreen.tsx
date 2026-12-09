@@ -67,7 +67,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
 
   return (
     <>
-      <h1 className="screen-title">Plan a trip</h1>
+      <h1 className="screen-title">Where to next?</h1>
       {IS_MOCK && (
         <p className="banner" data-testid="demo-note">
           Demo mode: planning shows the Munnar example trip, whatever you choose.
@@ -199,9 +199,15 @@ export default function PlanScreen({ features, onPlanned }: Props) {
         </label>
 
         <ErrorLine text={planError} testId="plan-error" />
-        <button type="submit" className="button button-primary button-block" disabled={planning !== null} data-testid="plan-submit">
-          Plan my trip
-        </button>
+        <div className="plan-submit-bar">
+          <p className="plan-summary tabular" data-testid="plan-summary">
+            {values.number_of_days} {values.number_of_days === 1 ? "day" : "days"} · {values.group_size} {values.group_size === 1 ? "person" : "people"} · ₹
+            {Number(values.budget || 0).toLocaleString("en-IN")}
+          </p>
+          <button type="submit" className="button button-primary" disabled={planning !== null} data-testid="plan-submit">
+            Plan my trip
+          </button>
+        </div>
       </form>
 
       {planning && <PlanningProgress started={planning.started} onCancel={() => planning.controller.abort()} />}
@@ -247,7 +253,7 @@ function PlainLanguageBox({ onFilled }: { onFilled: (result: NlParseResult) => s
         />
       </label>
       <div className="nl-actions">
-        <button type="button" className="button" onClick={() => void fill()} disabled={busy || !text.trim()} data-testid="nl-fill">
+        <button type="button" className="button button-sage" onClick={() => void fill()} disabled={busy || !text.trim()} data-testid="nl-fill">
           Fill the form
         </button>
         {busy && <Spinner label="Reading…" />}
@@ -345,6 +351,13 @@ function MustVisit({ region, selected, onChange }: { region: string; selected: s
   );
 }
 
+/** Three steps that light up in turn while the planner works (docs/webapp/2_DESIGN.md section 8, Plan). */
+const PLANNING_STEPS = ["Choosing places", "Planning the days", "Checking weather and hours"];
+
+function planningStep(seconds: number): number {
+  return seconds < 9 ? 0 : seconds < 24 ? 1 : 2;
+}
+
 function PlanningProgress({ started, onCancel }: { started: number; onCancel: () => void }) {
   const [seconds, setSeconds] = useState(0);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -355,17 +368,32 @@ function PlanningProgress({ started, onCancel }: { started: number; onCancel: ()
     return () => window.clearInterval(timer);
   }, [started]);
 
+  const step = planningStep(seconds);
   return (
     <div className="planning" role="dialog" aria-modal="true" aria-labelledby="planning-title" data-testid="planning">
-      <div className="planning-inner">
-        <span className="spinner planning-spinner" aria-hidden="true" />
+      <div className="planning-inner card card-raised">
+        <svg className="planning-route" viewBox="0 0 200 70" aria-hidden="true" focusable="false">
+          <path className="planning-route-base" d="M10 55C40 15 70 60 100 34s60-24 90-20" />
+          <path className="planning-route-line" d="M10 55C40 15 70 60 100 34s60-24 90-20" pathLength={100} />
+          <circle cx="10" cy="55" r="6" className="planning-pin" />
+          <circle cx="100" cy="34" r="6" className="planning-pin" />
+          <circle cx="190" cy="14" r="6" className="planning-pin planning-pin-end" />
+        </svg>
         <h2 id="planning-title" className="planning-title">
           Planning your trip
         </h2>
-        <p className="planning-stage" aria-live="polite" data-testid="planning-stage">
+        <ol className="planning-steps" data-testid="planning-steps">
+          {PLANNING_STEPS.map((label, i) => (
+            <li key={label} className={i < step ? "is-done" : i === step ? "is-now" : ""} aria-current={i === step ? "step" : undefined}>
+              <span className="planning-step-dot" aria-hidden="true" />
+              {label}
+            </li>
+          ))}
+        </ol>
+        <p className="planning-stage small muted" aria-live="polite" data-testid="planning-stage">
           {stageAt(seconds)}
         </p>
-        <p className="muted small">{seconds} s</p>
+        <p className="muted small tabular">{seconds} s</p>
         <button ref={cancel} type="button" className="button" onClick={onCancel} data-testid="planning-cancel">
           Cancel
         </button>

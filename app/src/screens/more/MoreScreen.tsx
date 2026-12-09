@@ -4,7 +4,7 @@ import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
 import { ApiError } from "@shared/runtimeApi";
-import type { Health, Results } from "@shared/types";
+import type { Health, LearningSummary, Results } from "@shared/types";
 import { isIos, promptInstall, useInstallState } from "../../pwa/install";
 import { PUSH_NOT_SET_UP, isSubscribed, pushSupported, subscribeToPush } from "../../pwa/push";
 import { serviceWorkerSupported } from "../../pwa/register";
@@ -13,9 +13,9 @@ import { PERMISSION_TEXT, locationPermission, notificationPermission, requestLoc
 import { runtime } from "../../services";
 import { ModeToggle } from "../../shell/ModeToggle";
 import { useModeContext } from "../../state/ModeContext";
+import { Skeleton } from "../../ui/Brand";
 import { useTrip } from "../../state/TripContext";
 import type { TripEntry } from "../../state/myTrips";
-import { Spinner } from "../../ui/Feedback";
 import { ConfirmDialog } from "../../ui/Sheet";
 
 interface Props {
@@ -40,7 +40,15 @@ export default function MoreScreen({ capabilities, loading, mock, onOpenTrip }: 
       <Install />
       <Permissions push={features.push} />
       {features.mode && <ModeCard />}
+      <section className="card how-card" data-testid="how-card">
+        <h2 className="card-title">How Orbis works</h2>
+        <p className="small">Three short cards: what you tell Orbis, how the plan is made, and how changes are suggested.</p>
+        <a className="button" href="#/how" data-testid="open-how">
+          See how it works
+        </a>
+      </section>
       {features.results && <Insights />}
+      {features.learning && <Learning />}
       <ServerInfo capabilities={capabilities} loading={loading} mock={mock} />
     </div>
   );
@@ -278,6 +286,53 @@ function ModeCard() {
   );
 }
 
+/** GET /api/learning/summary: what the learning engine has seen (capability `learning`). */
+function Learning() {
+  const [summary, setSummary] = useState<LearningSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    runtime
+      .getLearningSummary()
+      .then(setSummary)
+      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : "Learning is not available."));
+  }, []);
+  return (
+    <section className="card" data-testid="learning">
+      <h2 className="card-title">Learning</h2>
+      <p className="small muted">What Orbis has learned from trips so far: drive times, busy hours and which changes people accept.</p>
+      {error && <p className="error-line">{error}</p>}
+      {!summary && !error && <Skeleton label="Loading what Orbis has learned" lines={2} />}
+      {summary && (
+        <div className="stat-tiles">
+          <StatTile label="Trips seen" value={String(summary.trips)} />
+          <StatTile label="Events" value={String(summary.events)} />
+          <StatTile label="From simulation" value={`${Math.round(summary.simulated_share * 100)}%`} />
+        </div>
+      )}
+      {summary && <p className="small muted">{summary.last_run ? `Last learning run ${summary.last_run.replace("T", " ").slice(0, 16)}.` : "The nightly learning run has not happened yet."}</p>}
+    </section>
+  );
+}
+
+function StatTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="stat-tile">
+      <p className="stat-value tabular">{value}</p>
+      <p className="stat-label small">{label}</p>
+    </div>
+  );
+}
+
+type Flat = Record<string, number | string | boolean | null>;
+
+const isFlat = (v: unknown): v is Flat =>
+  !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v as object).every((x) => x === null || typeof x !== "object");
+
+const label = (key: string) => key.replace(/_pct$/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const shown = (key: string, value: number) => (key.endsWith("_pct") ? `${value.toLocaleString("en-IN", { maximumFractionDigits: 1 })}%` : value.toLocaleString("en-IN", { maximumFractionDigits: 3 }));
+
+/** GET /api/results (docs/API_V2.md section 7): headline numbers as tiles, one bar chart, flat sections as tables.
+ * Nested sections and lists (for example the trial-by-trial rows) are left to evaluation/results.md. */
 function Insights() {
   const [results, setResults] = useState<Results | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -289,35 +344,61 @@ function Insights() {
       .catch((e: unknown) => setError(e instanceof ApiError ? e.message : "Results are not available."));
   }, []);
 
-  const sections = results ? Object.entries(results).filter(([, v]) => v !== null && typeof v === "object") : [];
-  const facts = results ? Object.entries(results).filter(([, v]) => v === null || typeof v !== "object") : [];
+  const entries = results ? Object.entries(results) : [];
+  const flatSections = entries.filter(([k, v]) => k !== "headlines" && isFlat(v)) as [string, Flat][];
+  const headlines = results && isFlat(results.headlines) ? (results.headlines as Flat) : flatSections[0]?.[1] ?? null;
+  const numbers = headlines ? (Object.entries(headlines).filter(([, v]) => typeof v === "number") as [string, number][]) : [];
+  const percents = numbers.filter(([k]) => k.endsWith("_pct"));
+  const facts = entries.filter(([, v]) => v === null || typeof v !== "object").filter(([k]) => !["placeholder", "note"].includes(k));
+  const skipped = entries.filter(([k, v]) => v !== null && typeof v === "object" && k !== "headlines" && !isFlat(v)).map(([k]) => k);
 
   return (
     <section className="card" data-testid="insights">
       <h2 className="card-title">Insights</h2>
-      {!results && !error && <Spinner label="Loading results…" />}
+      {!results && !error && <Skeleton label="Loading results" lines={3} />}
       {error && <p className="small muted">{error}</p>}
       {results?.placeholder === true && <p className="badge badge-warn">Example values, not real results</p>}
-      {facts
-        .filter(([k]) => k !== "placeholder")
-        .map(([k, v]) => (
-          <p key={k} className="small muted">
-            {k.replace(/_/g, " ")}: {String(v)}
-          </p>
+      {numbers.length > 0 && (
+        <div className="stat-tiles" data-testid="insight-tiles">
+          {numbers.slice(0, 3).map(([k, v]) => (
+            <StatTile key={k} label={label(k)} value={shown(k, v)} />
+          ))}
+        </div>
+      )}
+      {percents.length > 1 && (
+        <ul className="bar-chart plain-list" aria-label="Headline results" data-testid="insight-chart">
+          {percents.map(([k, v]) => (
+            <li key={k}>
+              <span className="bar-label small">{label(k)}</span>
+              <span className="bar-track">
+                <span className={`bar-fill${k.startsWith("scratch") ? " is-alt" : ""}`} style={{ transform: `scaleX(${Math.max(0, Math.min(1, v / 100))})` }} />
+              </span>
+              <span className="bar-value small tabular">{shown(k, v)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {facts.length > 0 && (
+        <p className="small muted">
+          {facts.map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v)}`).join(" · ")}
+        </p>
+      )}
+      {flatSections
+        .filter(([, v]) => v !== headlines)
+        .map(([name, metrics]) => (
+          <table key={name} className="metrics">
+            <caption>{name.replace(/_/g, " ")}</caption>
+            <tbody>
+              {Object.entries(metrics).map(([metric, value]) => (
+                <tr key={metric}>
+                  <th scope="row">{metric.replace(/_/g, " ")}</th>
+                  <td className="mono">{typeof value === "number" ? value.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : String(value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         ))}
-      {sections.map(([name, metrics]) => (
-        <table key={name} className="metrics">
-          <caption>{name.replace(/_/g, " ")}</caption>
-          <tbody>
-            {Object.entries(metrics as Record<string, unknown>).map(([metric, value]) => (
-              <tr key={metric}>
-                <th scope="row">{metric.replace(/_/g, " ")}</th>
-                <td className="mono">{typeof value === "number" ? value.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : String(value)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
+      {skipped.length > 0 && <p className="small muted">More detail ({skipped.map((k) => k.replace(/_/g, " ")).join(", ")}) is in the evaluation report.</p>}
     </section>
   );
 }

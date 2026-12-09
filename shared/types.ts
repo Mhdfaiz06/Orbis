@@ -346,7 +346,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {
@@ -500,4 +500,26 @@ export interface Health {
   weather_mode?: string;
   itinerary_store?: string;
   itinerary_store_warning?: string | null;
+}
+
+/** GET /api/discover?itinerary_id= (proposed for Meenakshi's v3 work, not on any branch yet; docs/API_V2.md section 7):
+ * places worth adding to this trip, best first. `reasons` are plain sentences from the data, never invented numbers. */
+export interface DiscoverItem {
+  poi_id: string;
+  name: string;
+  category: string;
+  reasons: string[];
+  /** Short labels such as "Season: Oct to Mar" or "Steep path". */
+  badges: string[];
+  hidden_gem: boolean;
+  /** The day it fits best, when known. */
+  day: number | null;
+}
+
+/** GET /api/learning/summary (Lakshmi, events and learning). */
+export interface LearningSummary {
+  trips: number;
+  events: number;
+  simulated_share: number;
+  last_run: string | null;
 }

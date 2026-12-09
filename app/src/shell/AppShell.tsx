@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LogoMark } from "../ui/Brand";
 import { OfflineIcon, TabIcon } from "./icons";
 import { hrefFor, type TabDef, type TabId } from "./routes";
 
@@ -14,15 +15,20 @@ interface Props {
   modeControl: ReactNode;
   /** Shown under the top bar (the mode warning). */
   banner: ReactNode;
+  /** Tabs with something new (an orange dot above the icon). */
+  badges?: Partial<Record<TabId, boolean>>;
   children: ReactNode;
 }
 
 /** Top bar, banners, content, and the tab bar (bottom on phones, a left rail from 768 px). */
-export default function AppShell({ tabs, active, online, simulation, demo, modeControl, banner, children }: Props) {
+export default function AppShell({ tabs, active, online, simulation, demo, modeControl, banner, badges = {}, children }: Props) {
   return (
     <div className={`shell${simulation ? " is-simulation" : ""}`} data-mode={simulation ? "sim" : "live"}>
       <header className="top-bar">
-        <span className="brand">Orbis</span>
+        <a className="brand" href="#/plan" aria-label="Orbis, go to Plan">
+          <LogoMark size={28} />
+          <span>Orbis</span>
+        </a>
         <div className="top-bar-end">
           {demo && (
             <span className="demo-badge" data-testid="demo-badge">
@@ -57,7 +63,11 @@ export default function AppShell({ tabs, active, online, simulation, demo, modeC
             data-testid={`tab-${t.id}`}
           >
             <TabIcon tab={t.id} />
-            <span className="tab-label">{t.label}</span>
+            {badges[t.id] && <span className="tab-dot" data-testid={`tab-dot-${t.id}`} aria-hidden="true" />}
+            <span className="tab-label">
+              {t.label}
+              {badges[t.id] && <span className="sr-only"> (new)</span>}
+            </span>
           </a>
         ))}
       </nav>

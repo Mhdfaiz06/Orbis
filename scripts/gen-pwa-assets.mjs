@@ -1,5 +1,5 @@
 // Generate the traveller app's install assets from design/design-tokens.json (no image library needed):
-//   app/public/icons/icon-192.png, icon-512.png       teal square, white "O" ring
+//   app/public/icons/icon-192.png, icon-512.png       cream square, sage ring (the orbit), orange dot (the traveller)
 //   app/public/icons/icon-maskable-512.png             ring kept inside the maskable safe zone (radius 40%)
 //   app/public/icons/apple-touch-icon.png (180)        iOS home screen
 //   app/public/icons/icon.svg                          browser tab icon
@@ -11,9 +11,11 @@ import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tokens = JSON.parse(readFileSync(`${root}design/design-tokens.json`, "utf8"));
-const PRIMARY = tokens.color.primary;
+// docs/webapp/2_DESIGN.md section 3: the ring and dot on cream; manifest theme sage-deep, background cream.
 const PAGE = tokens.color.page;
-const MARK = tokens.color["on-primary"];
+const RING = tokens.color.sage;
+const DOT = tokens.color.orange;
+const THEME = tokens.color["sage-deep"];
 const out = `${root}app/public/`;
 mkdirSync(`${out}icons`, { recursive: true });
 
@@ -67,23 +69,32 @@ function png(size, pixel) {
   ]);
 }
 
-/** Teal square with a white ring; radii are fractions of the size. 4x4 supersampling smooths the edges. */
+/** Cream square, sage ring, orange dot on top of the ring with a cream edge. Radii are fractions of the size
+ * (`outer`, `inner` for the ring; the dot sits on the ring's middle). 4x4 supersampling smooths the edges. */
 function ringIcon(size, outer, inner) {
-  const bg = rgb(PRIMARY);
-  const fg = rgb(MARK);
+  const bg = rgb(PAGE);
+  const ring = rgb(RING);
+  const dot = rgb(DOT);
   const c = size / 2;
   const ro = outer * size;
   const ri = inner * size;
+  const mid = (ro + ri) / 2;
+  const dr = (ro - ri) * 0.78; // dot radius
+  const edge = dr + (ro - ri) * 0.22; // cream edge around the dot
+  const dotY = c - mid;
   return png(size, (x, y) => {
-    let hits = 0;
+    const acc = [0, 0, 0];
     for (let sy = 0; sy < 4; sy++) {
       for (let sx = 0; sx < 4; sx++) {
-        const d = Math.hypot(x + (sx + 0.5) / 4 - c, y + (sy + 0.5) / 4 - c);
-        if (d <= ro && d >= ri) hits++;
+        const px = x + (sx + 0.5) / 4;
+        const py = y + (sy + 0.5) / 4;
+        const d = Math.hypot(px - c, py - c);
+        const dd = Math.hypot(px - c, py - dotY);
+        const colour = dd <= dr ? dot : dd <= edge ? bg : d <= ro && d >= ri ? ring : bg;
+        for (let k = 0; k < 3; k++) acc[k] += colour[k];
       }
     }
-    const t = hits / 16;
-    return bg.map((v, i) => Math.round(v + (fg[i] - v) * t));
+    return acc.map((v) => Math.round(v / 16));
   });
 }
 
@@ -92,7 +103,8 @@ const files = {
   "icons/icon-512.png": ringIcon(512, 0.32, 0.2),
   "icons/icon-maskable-512.png": ringIcon(512, 0.26, 0.16),
   "icons/apple-touch-icon.png": ringIcon(180, 0.3, 0.19),
-  "icons/icon.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="${PRIMARY}"/><circle cx="32" cy="32" r="16.6" fill="none" stroke="${MARK}" stroke-width="7.7"/></svg>\n`,
+  "icons/icon.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${PAGE}"/><circle cx="32" cy="32" r="18" fill="none" stroke="${RING}" stroke-width="6.5"/><circle cx="32" cy="14" r="6.2" fill="${DOT}" stroke="${PAGE}" stroke-width="2.4"/></svg>
+`,
   "manifest.webmanifest": `${JSON.stringify(
     {
       name: "Orbis",
@@ -102,7 +114,7 @@ const files = {
       scope: "/",
       display: "standalone",
       orientation: "portrait",
-      theme_color: PRIMARY,
+      theme_color: THEME,
       background_color: PAGE,
       icons: [
         { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

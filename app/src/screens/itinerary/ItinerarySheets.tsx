@@ -7,6 +7,7 @@ import { categoryLabel, duration } from "@shared/format";
 import type { Itinerary, VersionInfo, Visit } from "@shared/types";
 import { useTrip } from "../../state/TripContext";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
+import { Skeleton } from "../../ui/Brand";
 import { Sheet } from "../../ui/Sheet";
 import { DURATIONS, moveToDay, setDuration } from "./editActions";
 
@@ -132,7 +133,7 @@ export function SuggestionsSheet({ editor }: { editor: Editor }) {
         </button>
       }
     >
-      {drawer.loading && <Spinner label="Finding places that fit…" />}
+      {drawer.loading && <Skeleton label="Finding places that fit…" cards={2} lines={0} />}
       {!drawer.loading && drawer.items.length === 0 && <p className="muted">No other place fits this gap.</p>}
       <ul className="suggestions">
         {drawer.items.map((s) => (
@@ -198,7 +199,7 @@ export function HistorySheet({ editor, itinerary, readOnly, onClose }: { editor:
 
   return (
     <Sheet title="History" onClose={onClose} testId="history-sheet">
-      {!versions && !error && <Spinner label="Loading history…" />}
+      {!versions && !error && <Skeleton label="Loading history…" lines={4} />}
       <ErrorLine text={error} />
       {versions && (
         <ol className="versions">

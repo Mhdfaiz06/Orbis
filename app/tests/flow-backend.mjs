@@ -74,6 +74,7 @@ try {
     await page.getByTestId("itinerary").waitFor({ timeout: 30000 });
     assert.deepEqual(await dayStops(page, 1), before, "the server copy reopens after a reload");
     await tab(page, "more");
+    await page.getByTestId("my-trip").first().waitFor(); // More loads on first open
     assert.equal(await page.getByTestId("my-trip").count(), 1, "one trip in My trips");
     if (!capabilities.features.mode) assert.equal(await page.getByTestId("mode-switch").count(), 0, "no mode switch without mode");
   });

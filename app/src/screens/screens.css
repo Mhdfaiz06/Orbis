@@ -3,6 +3,40 @@
 /* ---------- Plan ---------- */
 .nl-box {
   margin-bottom: var(--space-4);
+  background: var(--color-card);
+}
+
+.nl-box textarea {
+  border-color: var(--color-surface);
+  background: var(--color-page);
+}
+
+/* sticky bottom bar on phones: the summary and the one orange button */
+.plan-submit-bar {
+  position: sticky;
+  bottom: calc(var(--size-tab-bar) + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-2) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-line);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--color-surface);
+}
+
+.plan-summary {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+@media (min-width: 768px) {
+  .plan-submit-bar {
+    bottom: 0;
+  }
 }
 
 .nl-actions {
@@ -14,7 +48,8 @@
 .nl-result {
   padding: var(--space-3);
   border-radius: var(--radius-control);
-  background: var(--color-page);
+  background: var(--color-sage-soft);
+  animation: fade-up var(--motion-base) var(--motion-ease);
 }
 
 .nl-result-head,
@@ -23,7 +58,7 @@
 }
 
 .nl-missing {
-  color: var(--color-warn);
+  color: var(--color-orange-deep);
   font-weight: var(--weight-medium);
 }
 
@@ -74,14 +109,51 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  max-width: 360px;
+  width: 100%;
+  max-width: 380px;
+  padding: var(--space-5);
   text-align: center;
+  animation: rise-in var(--motion-slow) var(--motion-ease);
 }
 
-.planning-spinner {
-  width: 40px;
-  height: 40px;
-  border-width: 3px;
+.planning-route {
+  width: 220px;
+  height: 77px;
+  overflow: visible;
+}
+
+.planning-route-base {
+  fill: none;
+  stroke: var(--color-surface);
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+
+.planning-route-line {
+  fill: none;
+  stroke: var(--color-sage);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: route-draw 2.4s var(--motion-ease) infinite;
+}
+
+.planning-pin {
+  fill: var(--color-sage-deep);
+  stroke: var(--color-card);
+  stroke-width: 2;
+}
+
+.planning-pin-end {
+  fill: var(--color-orange);
+}
+
+@keyframes route-draw {
+  70%,
+  100% {
+    stroke-dashoffset: 0;
+  }
 }
 
 .planning-title {
@@ -89,11 +161,57 @@
   font-size: var(--text-xl);
 }
 
-.planning-stage {
-  min-height: 3em;
+.planning-steps {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
   margin: 0;
-  font-size: var(--text-lg);
-  color: var(--color-primary);
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.planning-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+  transition: background-color var(--motion-base) var(--motion-ease), color var(--motion-base) var(--motion-ease);
+}
+
+.planning-step-dot {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-line);
+  border-radius: 50%;
+}
+
+.planning-steps li.is-now {
+  background: var(--color-sage-soft);
+  color: var(--color-ink);
+  font-weight: var(--weight-medium);
+}
+
+.planning-steps li.is-now .planning-step-dot {
+  border-color: var(--color-sage-deep);
+  background: var(--color-sage);
+  animation: pulse-soft 1.4s var(--motion-ease) infinite;
+}
+
+.planning-steps li.is-done {
+  color: var(--color-ink);
+}
+
+.planning-steps li.is-done .planning-step-dot {
+  border-color: var(--color-sage-deep);
+  background: var(--color-sage-deep);
+}
+
+.planning-stage {
+  min-height: 1.5em;
+  margin: 0;
 }
 
 /* ---------- Itinerary ---------- */
@@ -221,10 +339,23 @@
   margin: 0 0 var(--space-2);
 }
 
+/* the day as a timeline: a sage line joining the numbered dots */
 .stops {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.stops::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: 24px;
+  left: 25px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-sage-soft);
 }
 
 .stop {
@@ -239,7 +370,18 @@
 }
 
 .leg {
-  margin: 0 0 var(--space-1) var(--space-5);
+  position: relative;
+  margin: 0 0 var(--space-1);
+  padding: var(--space-1) 0 var(--space-1) 44px;
+}
+
+.leg::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 25px;
+  border-left: 2px dashed var(--color-sage);
 }
 
 .stop-card {
@@ -250,6 +392,9 @@
 }
 
 .stop-number {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--color-surface);
   flex: none;
   display: flex;
   align-items: center;
@@ -306,7 +451,7 @@
   padding: 0 var(--space-2);
   border: 0;
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-sage-deep);
   font: inherit;
   cursor: pointer;
 }
@@ -376,7 +521,7 @@
 }
 
 .version.current {
-  border-color: var(--color-primary);
+  border-color: var(--color-sage-deep);
 }
 
 .version-button {
@@ -417,7 +562,7 @@
 }
 
 .next-stop {
-  border-color: var(--color-primary);
+  border-color: var(--color-sage-deep);
 }
 
 .next-label {
@@ -487,12 +632,12 @@
 }
 
 .warn-text {
-  color: var(--color-warn);
+  color: var(--color-orange-deep); /* warn as text is 3.2:1; orange-deep passes */
 }
 
 .notification {
   padding-left: var(--space-3);
-  border-left: 3px solid var(--color-primary);
+  border-left: 3px solid var(--color-sage-deep);
 }
 
 .notification.severity-warn {
@@ -517,7 +662,7 @@
   flex-direction: column;
   gap: 2px;
   padding: var(--space-3) var(--space-4);
-  border-left: 4px solid var(--color-primary);
+  border-left: 4px solid var(--color-sage-deep);
   border-radius: var(--radius-control);
   background: var(--color-card);
   box-shadow: 0 4px 16px rgba(23, 37, 42, 0.18);
@@ -539,7 +684,7 @@
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
-  background: var(--color-orange-soft, #FFE3D8);
+  background: var(--color-orange-soft);
   font-size: var(--text-sm);
 }
 
@@ -552,7 +697,7 @@
 }
 
 .simulator {
-  border-top: 3px solid var(--color-orange, #FF5A22);
+  border-top: 3px solid var(--color-orange);
 }
 
 .sim-handle {
@@ -618,8 +763,8 @@
 }
 
 .sim-tile.is-selected {
-  border-color: var(--color-orange-deep, #B8420F);
-  background: var(--color-orange-soft, #FFE3D8);
+  border-color: var(--color-orange-deep);
+  background: var(--color-orange-soft);
 }
 
 .sim-form {
@@ -662,7 +807,7 @@
 .sim-progress span {
   display: block;
   height: 100%;
-  background: var(--color-orange, #FF5A22);
+  background: var(--color-orange);
   transform-origin: left;
 }
 
@@ -733,26 +878,31 @@
 
 .star {
   min-width: 40px;
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-sage-deep);
   border-left: 0;
   border-radius: 0 999px 999px 0;
   background: var(--color-card);
-  color: var(--color-primary);
+  color: var(--color-sage-deep);
   font-size: 18px;
   cursor: pointer;
 }
 
 .star[aria-pressed="true"] {
-  background: var(--color-primary-soft);
+  background: var(--color-sage-soft);
 }
 
+/* the join code: a large mono tile (docs/webapp/2_DESIGN.md section 8, Group) */
 .trip-code {
-  padding: 2px var(--space-3);
-  border: 1px solid var(--color-primary);
+  padding: var(--space-2) var(--space-4);
+  border: 0;
   border-radius: var(--radius-control);
-  color: var(--color-primary);
-  font-size: var(--text-lg);
-  letter-spacing: 2px;
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: 0.18em;
 }
 
 .invite {
@@ -799,7 +949,7 @@
 .fit-bar > span {
   display: block;
   height: 100%;
-  background: var(--color-primary);
+  background: var(--color-sage);
 }
 
 .fit-bar > span.is-warning {
@@ -884,4 +1034,201 @@
 
 .console-link {
   margin-top: var(--space-3);
+}
+
+/* a new suggested change slides down and settles (spring), once */
+.proposal {
+  animation: drop-in var(--motion-slow) var(--motion-spring);
+}
+
+/* stop cards fade up one after another on first show of a day (max 8) */
+.stop-card {
+  animation: fade-up var(--motion-base) var(--motion-ease) both;
+}
+.stops > li:nth-child(1) .stop-card {
+  animation-delay: 0ms;
+}
+
+.stops > li:nth-child(2) .stop-card {
+  animation-delay: 40ms;
+}
+
+.stops > li:nth-child(3) .stop-card {
+  animation-delay: 80ms;
+}
+
+.stops > li:nth-child(4) .stop-card {
+  animation-delay: 120ms;
+}
+
+.stops > li:nth-child(5) .stop-card {
+  animation-delay: 160ms;
+}
+
+.stops > li:nth-child(6) .stop-card {
+  animation-delay: 200ms;
+}
+
+.stops > li:nth-child(7) .stop-card {
+  animation-delay: 240ms;
+}
+
+.stops > li:nth-child(8) .stop-card {
+  animation-delay: 280ms;
+}
+
+
+/* map tiles a little warmer, closer to cream (docs/webapp/2_DESIGN.md section 8, Itinerary) */
+.trip-map .leaflet-tile-pane {
+  filter: sepia(0.22) saturate(0.85) brightness(1.03);
+}
+
+/* stat tiles and the one bar chart (Insights, Learning) */
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+.stat-tile {
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-card);
+  text-align: center;
+}
+
+.stat-tile p {
+  margin: 0;
+}
+
+.stat-value {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-sage-deep);
+}
+
+.stat-label {
+  color: var(--color-muted);
+  line-height: 1.3;
+}
+
+.bar-chart {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.bar-chart li {
+  display: grid;
+  grid-template-columns: minmax(90px, 1.3fr) 2fr auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bar-track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-card);
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-sage);
+  transform-origin: left;
+  transition: transform var(--motion-slow) var(--motion-ease);
+}
+
+.bar-fill.is-alt {
+  background: var(--color-orange);
+}
+
+/* Recommended for you (Discover) */
+.discover-teaser {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  background: var(--color-sage-soft);
+}
+
+.discover-teaser > div {
+  flex: 1;
+}
+
+.discover-teaser .card-title {
+  margin-bottom: 2px;
+}
+
+.discover-teaser p {
+  margin: 0;
+}
+
+.discover-search {
+  margin-bottom: var(--space-3);
+}
+
+.discover-stack {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 0 var(--space-4) var(--space-2);
+  overflow-x: auto;
+  list-style: none;
+  scroll-snap-type: x mandatory;
+  scroll-padding: var(--space-4);
+}
+
+.discover-item {
+  flex: 0 0 min(78%, 300px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  scroll-snap-align: start;
+}
+
+.discover-item.is-gem {
+  box-shadow: inset 0 0 0 2px var(--color-orange), var(--shadow-card);
+}
+
+.discover-top {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.discover-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.discover-reasons {
+  flex: 1;
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--color-muted);
+}
+
+.discover-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.discover-item .button {
+  align-self: flex-start;
+}
+
+.skeleton-wrap {
+  padding: var(--space-2) 0;
 }

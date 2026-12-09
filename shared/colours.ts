@@ -1,7 +1,7 @@
-// Day colours: the same values as --teal-dark, --ink and --teal in styles.css (docs/DESIGN.md).
-const FILL = ["#2B7A78", "#17252A", "#3AAFA9"];
-// Number text on each fill; day 3 is light, so its text is ink.
-const TEXT = ["#FEFFFF", "#FEFFFF", "#17252A"];
+// Day colours from design/design-tokens.json (docs/webapp/2_DESIGN.md): sage, sage-deep, orange-deep.
+const FILL = ["#8B9A6E", "#4B5A36", "#B8420F"];
+// Number text on each fill: ink on sage (4.9:1; white would be 3.0), white on sage-deep (8.0:1) and orange-deep (5.4:1).
+const TEXT = ["#1F2A1C", "#FFFFFF", "#FFFFFF"];
 
 export function dayColour(day: number): string {
   return FILL[(day - 1) % FILL.length];

@@ -17,6 +17,7 @@ import { usePoll } from "../../shell/usePoll";
 import { useModeContext } from "../../state/ModeContext";
 import { useTrip } from "../../state/TripContext";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
+import { Skeleton } from "../../ui/Brand";
 import { Sheet } from "../../ui/Sheet";
 import SimulatorDrawer from "./SimulatorDrawer";
 import {
@@ -51,12 +52,12 @@ export default function TripScreen({ features }: { features: Record<FeatureName,
   const trip = useTrip();
   const itinerary = trip.editor.itinerary;
 
-  if (trip.status === "loading") return <Spinner label="Opening your trip…" />;
+  if (trip.status === "loading") return <Skeleton label="Opening your trip…" cards={3} lines={0} />;
   if (!itinerary || trip.status !== "ready") {
     return (
       <>
         <h1 className="screen-title">Trip</h1>
-        <EmptyState title="No trip yet." body="Plan one to get started. Your next stop and live updates show here." action={{ label: "Plan a trip", href: hrefFor("plan") }} />
+        <EmptyState art="trip" title="No trip yet." body="Plan one to get started. Your next stop and live updates show here." action={{ label: "Plan a trip", href: hrefFor("plan") }} />
       </>
     );
   }
@@ -168,7 +169,7 @@ function NextStopCard({ itinerary, live, clock, liveError }: { itinerary: Itiner
               </>
             )}
           </p>
-          <a className="button button-primary button-block navigate" href={navigateUrl(target.visit.lat, target.visit.lon)} target="_blank" rel="noopener noreferrer" data-testid="navigate">
+          <a className="button button-sage button-block navigate" href={navigateUrl(target.visit.lat, target.visit.lon)} target="_blank" rel="noopener noreferrer" data-testid="navigate">
             Navigate in Google Maps
           </a>
         </>
@@ -455,7 +456,7 @@ function Checkup({ itineraryId, refreshKey }: { itineraryId: string; refreshKey:
     <section className="card" data-testid="checkup">
       <h2 className="card-title">Check-up</h2>
       <ErrorLine text={error} />
-      {items === null && !error && <Spinner label="Checking the plan…" />}
+      {items === null && !error && <Skeleton label="Checking the plan…" lines={2} />}
       {items && items.length === 0 && <p className="small muted">All good.</p>}
       {items && items.length > 0 && (
         <ul className="plain-list">
@@ -570,7 +571,7 @@ function ConditionsCard({ itinerary, refreshKey }: { itinerary: Itinerary; refre
     <section className="card" data-testid="conditions">
       <h2 className="card-title">Weather and opening hours</h2>
       <ErrorLine text={error} />
-      {!report && !error && <Spinner label="Loading…" />}
+      {!report && !error && <Skeleton label="Loading weather and opening hours…" lines={3} />}
       {report && (
         <ul className="plain-list small">
           {report.days.map((d) => (

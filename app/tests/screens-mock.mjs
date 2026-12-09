@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { returningUser } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHOTS = fileURLToPath(new URL("../screenshots/", import.meta.url));
@@ -24,6 +25,7 @@ let failed = 0;
 async function check(name, fn, { viewport = PHONE } = {}) {
   if (ONLY && !name.includes(ONLY)) return;
   const context = await browser.newContext({ viewport });
+  await returningUser(context);
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -353,6 +355,7 @@ await check("my trips: the trip reopens after a reload; Remove asks first and ke
   await page.reload();
   await page.getByTestId("itinerary").waitFor();
   await tab(page, "more");
+  await page.getByTestId("my-trip").first().waitFor(); // the More tab loads on first open (code splitting)
   assert.equal(await page.getByTestId("my-trip").count(), 1);
   assert.match(await page.getByTestId("my-trip").textContent(), /open now/);
   await page.getByTestId("remove-trip").click();
