@@ -52,10 +52,10 @@ test("client: unreachable server becomes a network ApiError", async () => {
 
 test("client: failed response rejects with the parsed envelope", async () => {
   const api = createHttpRuntime(async () => json(409, { error: { code: "conflict", message: "This only works in Simulation mode.", details: {} } }), "http://test");
-  await rejects(api.postSimEvent({ type: "clear" }), (e) => {
+  await rejects(api.getLive("abc"), (e) => {
     equal((e as ApiError).code, "conflict", "code");
     equal((e as ApiError).message, "This only works in Simulation mode.", "message");
-  }, "postSimEvent");
+  }, "getLive");
 });
 
 test("client: paths, methods, bodies and headers follow the contract", async () => {
@@ -67,8 +67,8 @@ test("client: paths, methods, bodies and headers follow the contract", async () 
 
   await api.getCapabilities();
   await api.setMode({ mode: "sim" });
-  await api.startScenario("rain_at_noon", { itinerary_id: "abc", speed: 10 });
-  await api.pauseRun("r1");
+  await api.getMonitorStatus();
+  await api.getCheckup("abc");
   await api.postPosition("abc", { lat: 10.0889, lon: 77.0595 });
   await api.getLive("a b");
   await api.getNotifications("abc", 12);
@@ -78,8 +78,8 @@ test("client: paths, methods, bodies and headers follow the contract", async () 
   equal(seen.map((s) => `${s.method} ${s.url.replace("http://test", "")}`), [
     "GET /api/capabilities",
     "POST /api/mode",
-    "POST /api/sim/scenarios/rain_at_noon/start",
-    "POST /api/sim/runs/r1/pause",
+    "GET /api/monitor/status",
+    "GET /api/itineraries/abc/checkup",
     "POST /api/itineraries/abc/position",
     "GET /api/itineraries/a%20b/live",
     "GET /api/notifications?itinerary_id=abc&since=12",
@@ -98,4 +98,16 @@ test("navigateUrl opens Google Maps driving directions to the stop", () => {
     "https://www.google.com/maps/dir/?api=1&destination=10.0889,77.0595&travelmode=driving",
     "url",
   );
+});
+
+test("client: the backend has no /api/sim routes; simulator() talks to the simulator service", async () => {
+  const seen: string[] = [];
+  const api = createHttpRuntime(async (url, init) => {
+    seen.push(`${init?.method ?? "GET"} ${url}`);
+    return json(200, { clock: { now: "2026-12-19T09:00:00", speed: 1, paused: false } });
+  }, "http://test");
+  const sim = api.simulator("http://sim.test:8100/");
+  equal(sim.baseUrl, "http://sim.test:8100", "trailing slash dropped");
+  await sim.state();
+  equal(seen, ["GET http://sim.test:8100/sim/state"], "the simulator's own address, not the backend's");
 });

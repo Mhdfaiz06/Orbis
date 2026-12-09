@@ -35,9 +35,16 @@ Rules (`app/src/shell/routes.ts`):
 - `?mock=1` switches the whole app to offline demo data (section 10).
 - Planning, a group plan and "Open" in My trips go to Itinerary when they finish.
 
-The top bar shows "Orbis" and the **mode chip**: "Live" or "Simulation" from `GET /api/mode` when the server has
-`mode` (hidden until the answer arrives, never a wrong word first); in demo mode "Live · demo" or "Simulation · demo";
-"Demo" in demo mode without `mode`; nothing otherwise. Under the top bar, when the device is offline, a dark bar says
+The top bar shows "Orbis", a small **Demo** badge in demo mode, and the **mode toggle** when the server has `mode`
+(`app/src/shell/ModeToggle.tsx`, state in `app/src/state/ModeContext.tsx`): a two-segment pill **Live | Simulation**
+(signal-bars and flask icons; Live selected = sage fill, Simulation selected = orange fill, ink text; `aria-pressed`).
+It is hidden until `GET /api/mode` answers, so it never shows a wrong mode first. Tapping the other segment switches at
+once: `POST /api/mode {mode}`, a spinner in that segment for at least **400 ms**, then a toast for 4 s ("Simulation
+mode. Time and weather now come from the simulator." / "Live mode. Real time, live weather and your phone's
+position."). In Simulation a 3 px orange line sits under the top bar on every tab. When the answer has
+`sim_reachable: false`, an orange-soft banner under the top bar says "The simulator is not reachable at <address>.
+Checks are paused until it is." with **Check again** (`GET /api/mode`) and **Switch back to Live**. The mode is
+re-read every 15 s. Under the top bar, when the device is offline, a dark bar says
 "You are offline. Showing what is saved on this device." (`offline-390.png`).
 
 ## 2. Capabilities (feature gates)
@@ -45,7 +52,7 @@ The top bar shows "Orbis" and the **mode chip**: "Live" or "Simulation" from `GE
 At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 
 - demo mode: every feature on;
-- an answer with `features`: the 12 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
+- an answer with `features`: the 14 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
 - 404 (old backend), an error, or an answer of the wrong shape: **every flag false**, the "fallback". The More screen
   says which one happened: "Reported by the server.", "The server did not say, so only the basic features are
   shown.", or "Demo data (?mock=1): every feature is on."
@@ -54,14 +61,14 @@ At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 |---|---|
 | `groups` | Group tab |
 | `nl_parse` | the plain-language box on Plan |
-| `mode` | mode chip, mode switch on More; with `sim`, the simulator on Trip when the mode is `sim` |
-| `sim` | simulator controls on Trip (only in `sim` mode) |
+| `mode` | mode toggle in the top bar and the Mode card on More; the "Simulated time" strip on Trip in `sim` mode |
+| `sim` | the simulator drawer on Trip (only in `sim` mode). On when the simulator service answers (the backend has no `/api/sim/*`; see API_V2 section 4) |
 | `live` | live next stop and lateness from `GET .../live`; "Share my location" (not when `gps` is `simulator`) |
 | `checkup` | Check-up card on Trip |
 | `reminders` | Notifications card on Trip |
 | `push` | Notifications row in Permissions |
 | `results` | Insights card on More |
-| `split`, `traffic_google`, `agent` | not used by the app yet |
+| `split`, `traffic_google`, `agent`, `events`, `learning` | not used by the app yet |
 
 A hidden feature never throws and never shows an empty card. Test: `app/tests/shell.mjs` "capabilities all false".
 
@@ -276,16 +283,32 @@ change is suggested below." (a `user_delay` proposal) or "Everything still fits.
 **Weather and opening hours.** `GET .../conditions`: one line per day ("Day 1 · Sat, 19 Dec: Mostly dry. 14–22 °C")
 with an "example data" tag for estimates.
 
-**Simulator** (with `mode` and `sim`, and only in `sim` mode). A collapsed card "Simulation · Simulator controls":
+**Simulated time** (in `sim` mode). An orange-soft strip at the top of Trip: "Simulated time: Sat 19 Dec, 11:30 · 60x ·
+Position: Simulated traveller" (or "· paused"). The time comes from the simulator's clock (`GET /sim/state` every
+**3 s**, run forward at its speed each second in between), else `clock` from `GET /api/mode`, else the device.
 
-- **Virtual time**: `GET/POST /api/sim/clock`.
-- **Inject an event** (`POST /api/sim/events`): Rain 11–14, Close the chosen place for the day ("Closed
-  (simulation)"), Traffic ×1.8, Crowd, Clear. The count of active events is shown.
-- **Scenario**: Rain at noon, Landslide closes a stop, Someone lingers at a stop, Traffic jam. Start runs
-  `POST /api/sim/scenarios/{name}/start {itinerary_id}`, then `GET /api/sim/runs/{id}` every **2 s** until it
-  finishes. It shows Running or Finished, the step, and the counts of proposals and applied changes, with Pause,
-  Resume and Stop.
-- Every step refreshes every card on the screen.
+**Simulator drawer** (`SimulatorDrawer.tsx`; with `mode` and `sim`, only in `sim` mode). It calls the simulator
+service itself at `sim_public_url` (`shared/simulatorApi.ts`; API_V2 section 4), so its own panel and this drawer change
+the same world. Collapsed: a handle "Simulator · tap to open". Open:
+
+- **Clock**: the big virtual time, `1x`, `10x`, `60x` and **Pause/Resume** (`POST /sim/control/clock {speed, paused}`),
+  and **Jump to** a date and time (`{now}`). The state is read every **2 s** while open.
+- **Make it happen**: four tiles (Rain, Traffic jam, Close a place, Busy crowd), each opening a small form:
+  rain (day, from, to, rain / heavy rain / storm; default 11:00 to 14:00), traffic (day, from, to, a 1.1 to 3 slider
+  shown as "Drives take 80% longer"), closure (a place of this trip, reason, the whole day), crowd (place, from, to,
+  level). Each is one `POST /sim/control/...`.
+- **Scenarios**: four cards from `GET /sim/scenarios` (Rain at noon, Landslide closes a stop, Someone lingers, Traffic
+  jam) with **Start**. Start first puts the simulator clock on the trip day (07:30), starts a punctual traveller with
+  this day's stops (`/sim/control/traveller`), then runs `/sim/control/scenario/{name}`. A thin line shows how far the
+  clock is through that day (08:00 to 20:00). Pause and speed are the clock's buttons.
+- **Follow this trip** (when no simulated traveller follows it) and **Reset world** (asks first).
+- **Monitor** line: "Monitor last ran 20 s ago" from `GET /api/monitor/status` every 10 s.
+- **Log**: the last 10 actions, newest first, with their virtual time.
+- **Simulator key**: a password field, saved on this device only (`orbis.sim.key`), sent as `X-Sim-Token` on control
+  calls. A 401 says "This simulator needs its key. Enter the simulator key below."
+- **Open full simulator panel** (new tab) at the simulator's address (not in demo mode).
+- Errors show in plain words under the control that failed. Every change refreshes the cards on the screen; the
+  suggested change itself comes from the monitor loop (within seconds), not from the drawer.
 
 ## 7. Group screen (`#/group`, capability `groups`)
 
@@ -363,10 +386,10 @@ Screenshots: `more-*.png`, `more-permissions-*.png`. Code: `app/src/screens/more
 
 **Mode** (with `mode`).
 
-- Shows the current mode, and **Switch to Live** / **Switch to Simulation**. It always asks first:
-  - to Live: "Simulated events, closures and traffic are cleared. Orbis uses real time and live data.";
-  - to Simulation: "Orbis uses a virtual clock and made-up events. Live data is ignored until you switch back.".
-- Switching calls `POST /api/mode {mode}`, then reloads the chip.
+- "Now: Live" or "Now: Simulation", the same toggle as the top bar in a larger size (`data-testid="mode-switch"`), one
+  sentence per mode, and the simulator's address with its status ("answering", "not reachable", or "checked when you
+  switch to Simulation").
+- Switching does not clear the simulated world; Reset world in the drawer does.
 
 **Insights** (with `results`). `GET /api/results` shown as one table per section. On an error the card shows the
 server's message (a 404 says "No evaluation results yet."). The demo data is marked "Example values, not real
@@ -389,6 +412,7 @@ results".
 | `orbis.trip.{CODE}` | a group membership (shared/groups.ts) |
 | `orbis.group.current` | the group code looked at last |
 | `orbis.mock.start` | demo mode only: start date of the last demo plan, so a reload keeps its dates |
+| `orbis.sim.key` | the simulator key (`X-Sim-Token`), this device only; also used by the simulator's own panel |
 
 Every read and write is wrapped: blocked or full storage means the app works without a saved list. At start the app
 reopens `orbis.trips.last` (`GET /api/itineraries/{id}`); a 404 shows "This plan is no longer on the server." with
@@ -425,7 +449,8 @@ sharing location, and `geolocator` with the same 8 s throttle.
 - [ ] Remove offers places that fit the gap; "Leave it removed" keeps the gap.
 - [ ] Move up / Move down exist beside drag.
 - [ ] Past trips are read-only with the banner.
-- [ ] Polls run only while the app is visible: proposals 10 s, notifications 5 s, simulator run 2 s, live 15 s,
+- [ ] Polls run only while the app is visible: proposals 10 s, notifications 5 s, simulator state 2 s (drawer open) and
+      3 s (sim clock), monitor status 10 s, mode 15 s, live 15 s,
       group 10 s, head 10 s.
 - [ ] Location: only from a button press, foreground only, at most one position per 8 s, stops when the screen closes;
       the screen stays on while sharing.
@@ -434,7 +459,8 @@ sharing location, and `geolocator` with the same 8 s throttle.
 - [ ] `?trip=CODE` opens Group with the code filled in; codes are normalised (case, spaces).
 - [ ] My trips storage shape and keys as in section 9; Remove forgets only on this device; a missing trip offers removal.
 - [ ] Permissions are asked only on a button press; a push key 503 is a note, not an error.
-- [ ] Mode switch always asks first.
+- [ ] Mode switch: tap the other segment, spinner at least 400 ms, toast; unreachable simulator = switched plus banner
+      with Check again and Switch back to Live (no confirm dialog; changed in integration-v2 per docs/webapp/2_DESIGN.md).
 - [ ] A missing mode `clock` falls back to the device clock; a 404 from notifications or check-up hides that card
       for the rest of the session without repeated requests (section 2).
 - [ ] Every error message comes from the server envelope when there is one (section 3).
@@ -448,8 +474,9 @@ Run from `app/`. Each test starts what it needs and fails on any console error.
 |---|---|
 | `npm run test:e2e:mock` (`tests/flow-mock.mjs`) | the whole journey in demo mode at 390 px: plain-language plan → progress → itinerary → remove with replacement → Undo → history restore → scenario proposal → Apply → My trips after reload → past trip read-only |
 | `npm run test:e2e:backend` (`tests/flow-backend.mjs`) | the same minimum journey against the real backend in demo settings (memory store, mock weather, canned recommender); skips if the backend cannot start |
-| `npm run test:e2e:flow` (`tests/screens-mock.mjs`) | every screen's details (21 checks), including wide screens |
+| `npm run test:e2e:flow` (`tests/screens-mock.mjs`) | every screen's details (22 checks), including the simulator drawer and wide screens |
 | `npm run test:e2e:shell` (`tests/shell.mjs`) | tabs, deep links, offline bar, capability gating (all off, old backend, groups and mode) |
+| `npm run test:e2e:sim` (`tests/flow-sim.mjs`) | real backend + real simulator: plan, switch to Simulation, rain 11:00 to 14:00 from the drawer, the monitor's proposal appears, Accept makes a new version; a clock moved in the simulator shows in the app; with the simulator stopped the switch warns and nothing breaks |
 | `npm run test:e2e:pwa` (`tests/pwa.mjs`) | built app served by the backend: service worker, installable, no `/api` in caches, offline reload, push message → notification |
 | `npm run screens` (`tests/screenshots.mjs`) | regenerates `docs/screens/` |
 

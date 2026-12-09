@@ -162,9 +162,21 @@ function toast(msg, err) { const t = $("toast"); t.textContent = msg; t.classNam
 function clockDate() { return state ? state.clock.now.slice(0, 10) : new Date().toISOString().slice(0, 10); }
 function onDay(hhmm) { return `${clockDate()}T${hhmm}`; }
 
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+// The simulator key (SIM_CONTROL_TOKEN on the server) is asked for once and kept on this device only.
+const KEY_STORE = "orbis.sim.key";
+function simKey() { try { return localStorage.getItem(KEY_STORE) || ""; } catch { return ""; } }
+function setSimKey(v) { try { v ? localStorage.setItem(KEY_STORE, v) : localStorage.removeItem(KEY_STORE); } catch { /* private mode */ } }
+
+async function api(path, body, retried) {
+  const headers = body === undefined ? {} : {"Content-Type": "application/json"};
+  if (simKey()) headers["X-Sim-Token"] = simKey();
+  const r = await fetch(path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && !retried) {
+    const key = window.prompt("This simulator is protected. Enter the simulator key:");
+    if (key) { setSimKey(key.trim()); return api(path, body, true); }
+  }
+  if (r.status === 401) setSimKey("");
   if (!r.ok) {
     const e = data.error || {};
     const extra = (e.details && e.details.errors) ? " " + e.details.errors.map(x => `${x.loc.slice(-1)}: ${x.msg}`).join("; ") : "";

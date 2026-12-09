@@ -175,7 +175,12 @@ class World:
                         stops: Optional[list[dict]] = None) -> dict:
         if not str(itinerary_id).strip():
             raise ValueError("itinerary_id is required")
-        parsed = [Stop.from_dict(s) for s in stops] if stops else demo_stops(self.clock.now())
+        if stops:
+            parsed = [Stop.from_dict(s) for s in stops]
+        elif str(itinerary_id) in self.travellers:  # a scenario restarting a known traveller keeps the trip's stops
+            parsed = list(self.travellers[str(itinerary_id)].stops)
+        else:
+            parsed = demo_stops(self.clock.now())
         t = Traveller(str(itinerary_id), parsed, style)
         with self.lock:
             self.travellers[t.itinerary_id] = t

@@ -6,10 +6,15 @@ Read endpoints (/sim/clock, /sim/weather/hourly, /sim/traffic/windows, /sim/clos
 /sim/crowd, /sim/position) are what the backend's sim adapters call. The control API
 (/sim/control/*) and the god-mode panel (/) change the world. Errors use the backend's
 envelope: {"error": {"code", "message", "details"}}.
+
+Browser access (decision C1 in docs/webapp/1_INTEGRATION_AND_BUILD.md: the app calls the simulator directly):
+  SIM_CORS_ORIGINS   comma list of allowed origins (default: the app dev server on 5174 and the backend on 8000)
+  SIM_CONTROL_TOKEN  when set, every /sim/control/* call needs the header X-Sim-Token (else 401); reads stay open
 """
 
 from __future__ import annotations
 
+import hmac
 import os
 from datetime import date
 from pathlib import Path
@@ -18,6 +23,7 @@ from typing import Literal, Optional
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -29,8 +35,15 @@ from .world import CONDITIONS, CROWD_LEVELS, World
 BACKEND_URL = os.getenv("SIM_BACKEND_URL", "http://localhost:8000").rstrip("/")
 PANEL = Path(__file__).parent / "panel.html"
 
+DEFAULT_CORS_ORIGINS = "http://localhost:5174,http://127.0.0.1:5174,http://localhost:8000,http://127.0.0.1:8000"
+
 app = FastAPI(title="Orbis simulator", version="1.0.0")
 world = World()
+
+
+def cors_origins() -> list[str]:
+    raw = os.getenv("SIM_CORS_ORIGINS") or DEFAULT_CORS_ORIGINS
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
 
 
 # -- error envelope ---------------------------------------------------------
@@ -116,6 +129,24 @@ class TravellerIn(_Body):
 
 class ScenarioIn(_Body):
     itinerary_id: Optional[str] = None
+
+
+@app.middleware("http")
+async def _control_token(request: Request, call_next):
+    """SIM_CONTROL_TOKEN set: /sim/control/* needs a matching X-Sim-Token header. Read at call time."""
+    expected = (os.getenv("SIM_CONTROL_TOKEN") or "").strip()
+    if expected and request.method != "OPTIONS" and request.url.path.startswith("/sim/control/"):
+        given = request.headers.get("x-sim-token") or ""
+        if not hmac.compare_digest(given.encode(), expected.encode()):
+            return JSONResponse(status_code=401, content={"error": {
+                "code": "unauthorized", "message": "This simulator needs its key (X-Sim-Token) to change the world.",
+                "details": {}}})
+    return await call_next(request)
+
+
+# Added after the token middleware, so it wraps it: a 401 still carries the CORS headers the browser needs to read it.
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins(), allow_methods=["GET", "POST", "OPTIONS"],
+                   allow_headers=["Content-Type", "X-Sim-Token"])
 
 
 # -- panel and health ---------------------------------------------------------

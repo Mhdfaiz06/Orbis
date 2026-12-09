@@ -8,9 +8,10 @@ import MoreScreen from "./screens/more/MoreScreen";
 import TripScreen from "./screens/trip/TripScreen";
 import { IS_MOCK, runtime } from "./services";
 import AppShell from "./shell/AppShell";
-import { useHashRoute, useMode, useOnline } from "./shell/hooks";
-import { modeLabel } from "./shell/modeLabel";
+import { useHashRoute, useOnline } from "./shell/hooks";
+import { ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
 import { visibleTabs } from "./shell/routes";
+import { ModeProvider, useModeContext } from "./state/ModeContext";
 import { TripProvider, useTrip } from "./state/TripContext";
 import { applyUpdate, useUpdateAvailable } from "./pwa/register";
 import { ConflictDialog, Snackbar, UpdateBar } from "./ui/Feedback";
@@ -25,11 +26,19 @@ export default function App() {
 
 function Screens() {
   const caps = useCapabilities(runtime, IS_MOCK);
+  return (
+    <ModeProvider features={caps.capabilities.features} mock={IS_MOCK}>
+      <ScreensWithMode caps={caps} />
+    </ModeProvider>
+  );
+}
+
+function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> }) {
   const features = caps.capabilities.features;
   const tabs = visibleTabs(features);
   const [tab, navigate] = useHashRoute(tabs);
   const online = useOnline();
-  const { mode, reload: reloadMode } = useMode(runtime, features.mode);
+  const { mode } = useModeContext();
   const { editor } = useTrip();
   const updateReady = useUpdateAvailable();
   const invited = useRef(tripCodeFromUrl(window.location.search));
@@ -48,16 +57,25 @@ function Screens() {
   }, [features.groups, navigate]);
 
   return (
-    <AppShell tabs={tabs} active={tab} modeLabel={modeLabel(mode, features.mode, IS_MOCK)} online={online}>
+    <AppShell
+      tabs={tabs}
+      active={tab}
+      online={online}
+      simulation={mode === "sim"}
+      demo={IS_MOCK}
+      modeControl={features.mode ? <ModeToggle /> : null}
+      banner={<ModeWarning />}
+    >
       {tab === "plan" && <PlanScreen features={features} onPlanned={() => navigate("itinerary")} />}
       {tab === "itinerary" && <ItineraryScreen />}
       {tab === "trip" && <TripScreen features={features} />}
       {tab === "group" && <GroupScreen onPlanned={() => navigate("itinerary")} />}
       {tab === "more" && (
-        <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} mode={mode} onModeChanged={reloadMode} onOpenTrip={() => navigate("itinerary")} />
+        <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} onOpenTrip={() => navigate("itinerary")} />
       )}
       {updateReady && !editor.toast ? <UpdateBar onReload={applyUpdate} /> : <Snackbar editor={editor} />}
       <ConflictDialog editor={editor} />
+      <ModeToast />
     </AppShell>
   );
 }

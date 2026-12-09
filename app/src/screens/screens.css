@@ -535,16 +535,163 @@
   }
 }
 
-.simulator-summary {
-  min-height: var(--size-tap);
+.sim-strip {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-orange-soft, #FFE3D8);
+  font-size: var(--text-sm);
+}
+
+.sim-strip-source {
+  color: var(--color-muted);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.simulator {
+  border-top: 3px solid var(--color-orange, #FF5A22);
+}
+
+.sim-handle {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: 100%;
+  min-height: var(--size-tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   font-weight: var(--weight-medium);
+  text-align: left;
   cursor: pointer;
 }
 
 .simulator-body {
+  margin-top: var(--space-3);
+}
+
+.sim-clock {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.sim-clock p {
+  margin: 0;
+}
+
+.sim-clock-time {
+  font-size: 32px;
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+}
+
+.sim-heading {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-md);
+}
+
+.sim-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.sim-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sim-tile.is-selected {
+  border-color: var(--color-orange-deep, #B8420F);
+  background: var(--color-orange-soft, #FFE3D8);
+}
+
+.sim-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-page);
+}
+
+.sim-scenarios {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sim-scenario {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.sim-scenario p {
+  margin: 0;
+}
+
+.sim-scenario-name {
+  font-weight: var(--weight-medium);
+}
+
+.sim-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-line);
+}
+
+.sim-progress span {
+  display: block;
+  height: 100%;
+  background: var(--color-orange, #FF5A22);
+  transform-origin: left;
+}
+
+.sim-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.sim-log {
+  display: grid;
+  gap: 2px;
+}
+
+.sim-key summary {
+  min-height: var(--size-tap);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.sim-panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--size-tap);
+}
+
+.mode-explain {
   margin-top: var(--space-3);
 }
 

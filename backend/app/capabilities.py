@@ -77,9 +77,11 @@ def registered_paths(app: FastAPI) -> set:
     return have
 
 
-def detect_features(have: set, sim_url: Optional[str] = None) -> dict[str, bool]:
+def detect_features(have: set, sim_url: Optional[str] = None, push_ready: bool = True) -> dict[str, bool]:
     features = {name: path in have for name, path in FEATURE_PATHS.items()}
     features["sim"] = features["mode"] and simulator_answers(sim_url)
+    # push: the route alone is not enough; without VAPID keys (or pywebpush) the key call can only answer 503.
+    features["push"] = features["push"] and push_ready
     features["traffic_google"] = (os.getenv("TRAFFIC_PROVIDER") or "").strip().lower() == "google" and bool(
         (os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
     )
@@ -89,4 +91,5 @@ def detect_features(have: set, sim_url: Optional[str] = None) -> dict[str, bool]
 @router.get("/api/capabilities")
 def capabilities(request: Request):
     runtime = getattr(request.app.state, "runtime", None)
-    return {"version": 2, "features": detect_features(registered_paths(request.app), getattr(runtime, "sim_url", None))}
+    push_ready = getattr(request.app.state, "push", None) is not None
+    return {"version": 2, "features": detect_features(registered_paths(request.app), getattr(runtime, "sim_url", None), push_ready)}

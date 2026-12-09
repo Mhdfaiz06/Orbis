@@ -95,16 +95,15 @@ export async function stubTiles(context) {
   await context.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: GREY_TILE, headers: { "Access-Control-Allow-Origin": "*" } }));
 }
 
-/** Start the backend with the offline demo settings on `port`. Resolves to { base, stop } or null with a reason. */
-export async function startBackend(port) {
+/** Start a uvicorn app from the repo on `port` and wait for GET `health`. Resolves to { base, stop } or { reason }. */
+async function startUvicorn(appPath, port, env, health, what) {
   const venv = [`${REPO}.venv/Scripts/python.exe`, `${REPO}.venv/bin/python`].find((p) => existsSync(p));
   const python = process.env.PYTHON ?? venv ?? "python";
-  const env = { ...process.env, ITINERARY_STORE: "memory", WEATHER_MODE: "mock", RECOMMENDER_MODE: "canned", RECOMMENDER_FALLBACK: "canned", ALNS_ITERATIONS: "20" };
   let log = "";
   let exited = false;
   let child;
   try {
-    child = spawn(python, ["-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", String(port)], { cwd: REPO, env, stdio: ["ignore", "ignore", "pipe"] });
+    child = spawn(python, ["-m", "uvicorn", appPath, "--host", "127.0.0.1", "--port", String(port)], { cwd: REPO, env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] });
   } catch (e) {
     return { reason: String(e) };
   }
@@ -117,12 +116,26 @@ export async function startBackend(port) {
   const base = `http://localhost:${port}`;
   for (let i = 0; i < 60 && !exited; i += 1) {
     try {
-      if ((await fetch(`${base}/health`)).ok) return { base, stop: () => child.kill() };
+      if ((await fetch(`${base}${health}`)).ok) return { base, stop: () => child.kill(), log: () => log };
     } catch {
       // not up yet
     }
     await new Promise((r) => setTimeout(r, 500));
   }
   child.kill();
-  return { reason: `the backend did not start:\n${log.slice(-1500)}` };
+  return { reason: `${what} did not start:
+${log.slice(-1500)}` };
+}
+
+/** The offline demo settings (memory store, mock weather, canned ranking). */
+export const DEMO_ENV = { ITINERARY_STORE: "memory", WEATHER_MODE: "mock", RECOMMENDER_MODE: "canned", RECOMMENDER_FALLBACK: "canned", ALNS_ITERATIONS: "20" };
+
+/** Start the backend with the offline demo settings on `port` (plus `extraEnv`). Resolves to { base, stop } or { reason }. */
+export async function startBackend(port, extraEnv = {}) {
+  return startUvicorn("backend.app.main:app", port, { ...DEMO_ENV, ...extraEnv }, "/health", "the backend");
+}
+
+/** Start the simulator service (simulator.server:app) on `port`. Resolves to { base, stop } or { reason }. */
+export async function startSimulator(port, extraEnv = {}) {
+  return startUvicorn("simulator.server:app", port, extraEnv, "/health", "the simulator");
 }

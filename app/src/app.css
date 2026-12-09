@@ -59,15 +59,143 @@ a {
   letter-spacing: 0.02em;
 }
 
-.mode-chip {
-  padding: 2px var(--space-3);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-control);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
+.top-bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.demo-badge {
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  background: var(--color-grey, #EEEEEE);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* Live | Simulation pill (docs/webapp/2_DESIGN.md section 6) */
+.mode-toggle {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-surface, var(--color-page));
+}
+
+.mode-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-base, 240ms) var(--motion-ease, ease), color var(--motion-base, 240ms) var(--motion-ease, ease);
+}
+
+.mode-segment.is-selected {
+  color: var(--color-on-sage, #1F2A1C);
+}
+
+.mode-segment.mode-live.is-selected {
+  background: var(--color-sage, #8B9A6E);
+}
+
+.mode-segment.mode-sim.is-selected {
+  background: var(--color-orange, #FF5A22);
+  color: var(--color-on-orange, #1F2A1C);
+}
+
+.mode-segment:disabled {
+  cursor: progress;
+}
+
+.mode-toggle-large .mode-segment {
+  min-height: var(--size-tap);
+  padding: 0 var(--space-4);
+  font-size: var(--text-md);
+}
+
+@media (max-width: 380px) {
+  .top-bar .mode-segment span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+}
+
+/* Simulation: a thin orange line under the top bar on every tab */
+.sim-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  background: var(--color-orange, #FF5A22);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--motion-base, 240ms) var(--motion-ease, ease);
+}
+
+.is-simulation .sim-line {
+  transform: scaleX(1);
+}
+
+.mode-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) calc(var(--space-4) + env(safe-area-inset-right)) var(--space-3) calc(var(--space-4) + env(safe-area-inset-left));
+  background: var(--color-orange-soft, #FFE3D8);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+}
+
+.mode-warning p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.mode-warning-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.mode-toast-region {
+  position: fixed;
+  left: var(--space-4);
+  right: var(--space-4);
+  bottom: calc(var(--size-tab-bar) + var(--space-4) + env(safe-area-inset-bottom));
+  z-index: 30;
+  pointer-events: none;
+}
+
+.mode-toast {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+  color: var(--color-card);
+  font-size: var(--text-sm);
+  box-shadow: 0 8px 28px rgba(31, 42, 28, 0.14);
+}
+
+@media (min-width: 768px) {
+  .mode-toast-region {
+    bottom: var(--space-5);
+  }
 }
 
 .offline-banner {

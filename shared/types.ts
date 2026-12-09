@@ -346,7 +346,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {
@@ -357,12 +357,22 @@ export interface Capabilities {
 /** GET/POST /api/mode (section 3). */
 export interface ModeState {
   mode: "live" | "sim";
-  clock: string;
+  /** Virtual time in Simulation, real local time in Live; null when the simulator cannot be reached. */
+  clock: string | null;
   weather: "live" | "mock";
-  traffic: "osrm" | "google" | "sim";
+  traffic: "osrm" | "google" | "sim" | "learned";
   ai: "gemini" | "offline";
   ai_wanted: "gemini" | "offline";
   gps: "device" | "simulator";
+  modes?: ("live" | "sim")[];
+  /** The backend's own simulator address (may be internal). */
+  sim_url?: string;
+  /** The simulator address the browser calls (SIM_PUBLIC_URL, default sim_url). */
+  sim_public_url?: string;
+  /** null in Live (not checked). */
+  sim_reachable?: boolean | null;
+  /** Set when the switch happened but something needs attention (simulator unreachable). */
+  warning?: string;
 }
 
 export interface ModeRequest {
@@ -370,48 +380,28 @@ export interface ModeRequest {
   ai?: "gemini" | "offline";
 }
 
-/** GET/POST /api/sim/clock (section 4). */
-export interface SimClock {
-  now: string;
-}
-
-/** POST /api/sim/events: one object per call; `type` decides the rest (section 4). */
-export type SimEvent =
-  | { type: "rain"; date: string; from: string; to: string }
-  | { type: "closure"; poi_id: string; from: string; to: string; reason: string }
-  | { type: "traffic"; factor: number; from: string; to: string }
-  | { type: "crowd"; poi_id: string; level: "low" | "medium" | "high"; from: string; to: string }
-  | { type: "clear" };
-
-export interface SimEventResult {
-  ok: boolean;
-  active: number;
-}
-
-export type ScenarioName = "landslide_closure" | "lingerer_delay" | "rain_at_noon" | "traffic_jam";
-
-export interface ScenarioStart {
-  itinerary_id: string;
-  speed?: number;
-}
-
-export interface ScenarioSummary {
-  stops_visited: number;
-  stops_left_that_day: number;
-  day_complete: boolean;
+/** GET /api/monitor/status: is the monitor loop running and when did it last check. */
+export interface MonitorStatus {
+  running: boolean;
+  autorun: boolean;
+  interval_s: number;
+  mode: "live" | "sim";
+  last_tick_at: string | null;
+  seconds_since_last_tick: number | null;
+  last_checked_now: string | null;
+  last_trigger: string | null;
+  last_error: string | null;
+  itineraries_checked: number;
+  proposals_created: number;
+  ticks: number;
   [extra: string]: unknown;
 }
 
-/** A scripted scenario on the virtual clock (section 4). */
-export interface ScenarioRun {
-  run_id: string;
+/** POST /api/reminders/dispatch answer (section 6). */
+export interface DispatchResult {
   now: string;
-  finished: boolean;
-  events: number;
-  proposals: number;
-  accepted: number;
-  declined: number;
-  summary: ScenarioSummary | null;
+  count: number;
+  reminders: { kind: string; key: string; day: number; poi_id: string | null; name: string; at: string; message: string; itinerary_id: string; version: number; [extra: string]: unknown }[];
 }
 
 /** POST /api/itineraries/{id}/position body (section 5). */

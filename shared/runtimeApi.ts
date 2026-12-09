@@ -1,25 +1,24 @@
-// v2 runtime client: capabilities, mode, simulation, live tracking, check-up, notifications, push, plain-language parse
-// and results (docs/API_V2.md sections 2-7). Every failure becomes one ApiError whose `message` is shown as is.
+// v2 runtime client: capabilities, mode, live tracking, check-up, notifications, push, plain-language parse, results
+// and the monitor status (docs/API_V2.md sections 2-7). The simulator is a separate service with its own client
+// (simulatorApi.ts); `simulator(url)` hands one out. Every failure becomes one ApiError whose `message` is shown as is.
 import { API_URL } from "./api";
+import { createSimulatorApi, readSimKey, type SimulatorApi } from "./simulatorApi";
 import type {
   AppNotification,
   Capabilities,
   CheckupItem,
+  DispatchResult,
   Health,
   LiveState,
   ModeRequest,
   ModeState,
+  MonitorStatus,
   NlParseResult,
   OkResult,
   PositionReport,
   PushKey,
   PushSubscriptionBody,
   Results,
-  ScenarioRun,
-  ScenarioStart,
-  SimClock,
-  SimEvent,
-  SimEventResult,
 } from "./types";
 
 /** Error codes of the envelope, plus "network" when the server could not be reached and "internal" otherwise. */
@@ -90,21 +89,16 @@ export interface RuntimeApi {
   getCapabilities(): Promise<Capabilities>;
   getMode(): Promise<ModeState>;
   setMode(body: ModeRequest): Promise<ModeState>;
-  simClock(): Promise<SimClock>;
-  setSimClock(now: string): Promise<SimClock>;
-  postSimEvent(event: SimEvent): Promise<SimEventResult>;
-  listScenarios(): Promise<string[]>;
-  startScenario(name: string, body: ScenarioStart): Promise<ScenarioRun>;
-  pauseRun(runId: string): Promise<ScenarioRun>;
-  resumeRun(runId: string): Promise<ScenarioRun>;
-  stopRun(runId: string): Promise<ScenarioRun>;
-  getRun(runId: string): Promise<ScenarioRun>;
+  /** The simulator service at `baseUrl` (sim_public_url from GET /api/mode); the demo returns its offline simulator. */
+  simulator(baseUrl: string): SimulatorApi;
+  /** GET /api/monitor/status. */
+  getMonitorStatus(): Promise<MonitorStatus>;
   postPosition(itineraryId: string, position: PositionReport): Promise<LiveState>;
   getLive(itineraryId: string): Promise<LiveState>;
   getCheckup(itineraryId: string): Promise<CheckupItem[]>;
   getNotifications(itineraryId: string, since?: number): Promise<AppNotification[]>;
   /** Server-to-server (n8n, simulator) with X-Monitor-Token; the app does not call it in normal use. */
-  dispatchReminders(monitorToken: string): Promise<AppNotification[]>;
+  dispatchReminders(monitorToken: string): Promise<DispatchResult>;
   getPushKey(): Promise<PushKey>;
   subscribePush(subscription: PushSubscriptionBody): Promise<OkResult>;
   nlParse(text: string): Promise<NlParseResult>;
@@ -143,22 +137,15 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     getCapabilities: () => request<Capabilities>("/api/capabilities"),
     getMode: () => request<ModeState>("/api/mode"),
     setMode: (body) => post<ModeState>("/api/mode", body),
-    simClock: () => request<SimClock>("/api/sim/clock"),
-    setSimClock: (now) => post<SimClock>("/api/sim/clock", { now }),
-    postSimEvent: (event) => post<SimEventResult>("/api/sim/events", event),
-    listScenarios: () => request<string[]>("/api/sim/scenarios"),
-    startScenario: (name, body) => post<ScenarioRun>(`/api/sim/scenarios/${enc(name)}/start`, body),
-    pauseRun: (runId) => request<ScenarioRun>(`/api/sim/runs/${enc(runId)}/pause`, { method: "POST" }),
-    resumeRun: (runId) => request<ScenarioRun>(`/api/sim/runs/${enc(runId)}/resume`, { method: "POST" }),
-    stopRun: (runId) => request<ScenarioRun>(`/api/sim/runs/${enc(runId)}/stop`, { method: "POST" }),
-    getRun: (runId) => request<ScenarioRun>(`/api/sim/runs/${enc(runId)}`),
+    simulator: (url) => createSimulatorApi(url, readSimKey, fetchFn),
+    getMonitorStatus: () => request<MonitorStatus>("/api/monitor/status"),
     postPosition: (id, position) => post<LiveState>(`/api/itineraries/${enc(id)}/position`, position),
     getLive: (id) => request<LiveState>(`/api/itineraries/${enc(id)}/live`),
     getCheckup: (id) => request<CheckupItem[]>(`/api/itineraries/${enc(id)}/checkup`),
     getNotifications: (id, since = 0) =>
       request<AppNotification[]>(`/api/notifications?${new URLSearchParams({ itinerary_id: id, since: String(since) })}`),
     dispatchReminders: (token) =>
-      request<AppNotification[]>("/api/reminders/dispatch", { method: "POST", headers: { "X-Monitor-Token": token } }),
+      request<DispatchResult>("/api/reminders/dispatch", { method: "POST", headers: { "X-Monitor-Token": token } }),
     getPushKey: () => request<PushKey>("/api/push/key"),
     subscribePush: (subscription) => post<OkResult>("/api/push/subscribe", subscription),
     nlParse: (text) => post<NlParseResult>("/api/nl/parse", { text }),

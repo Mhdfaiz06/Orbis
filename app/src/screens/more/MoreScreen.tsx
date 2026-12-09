@@ -4,24 +4,24 @@ import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
 import { ApiError } from "@shared/runtimeApi";
-import type { Health, ModeState, Results } from "@shared/types";
+import type { Health, Results } from "@shared/types";
 import { isIos, promptInstall, useInstallState } from "../../pwa/install";
 import { PUSH_NOT_SET_UP, isSubscribed, pushSupported, subscribeToPush } from "../../pwa/push";
 import { serviceWorkerSupported } from "../../pwa/register";
 import { wakeLockSupported } from "../../pwa/wakeLock";
 import { PERMISSION_TEXT, locationPermission, notificationPermission, requestLocation, requestNotifications, type PermissionView } from "../../pwa/permissions";
 import { runtime } from "../../services";
+import { ModeToggle } from "../../shell/ModeToggle";
+import { useModeContext } from "../../state/ModeContext";
 import { useTrip } from "../../state/TripContext";
 import type { TripEntry } from "../../state/myTrips";
-import { ErrorLine, Spinner } from "../../ui/Feedback";
+import { Spinner } from "../../ui/Feedback";
 import { ConfirmDialog } from "../../ui/Sheet";
 
 interface Props {
   capabilities: ResolvedCapabilities;
   loading: boolean;
   mock: boolean;
-  mode: ModeState["mode"] | null;
-  onModeChanged: () => void;
   onOpenTrip: () => void;
 }
 
@@ -31,7 +31,7 @@ const SOURCE_TEXT: Record<ResolvedCapabilities["source"], string> = {
   fallback: "The server did not say, so only the basic features are shown.",
 };
 
-export default function MoreScreen({ capabilities, loading, mock, mode, onModeChanged, onOpenTrip }: Props) {
+export default function MoreScreen({ capabilities, loading, mock, onOpenTrip }: Props) {
   const features = capabilities.capabilities.features;
   return (
     <div className="more stack">
@@ -39,7 +39,7 @@ export default function MoreScreen({ capabilities, loading, mock, mode, onModeCh
       <MyTrips onOpenTrip={onOpenTrip} />
       <Install />
       <Permissions push={features.push} />
-      {features.mode && <ModeSwitch mode={mode} onChanged={onModeChanged} />}
+      {features.mode && <ModeCard />}
       {features.results && <Insights />}
       <ServerInfo capabilities={capabilities} loading={loading} mock={mock} />
     </div>
@@ -250,45 +250,29 @@ function Permissions({ push }: { push: boolean }) {
   );
 }
 
-function ModeSwitch({ mode, onChanged }: { mode: ModeState["mode"] | null; onChanged: () => void }) {
-  const [asking, setAsking] = useState<ModeState["mode"] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const target: ModeState["mode"] = mode === "live" ? "sim" : "live";
-  const label = (m: ModeState["mode"]) => (m === "live" ? "Live" : "Simulation");
-
-  async function switchTo(next: ModeState["mode"]) {
-    setAsking(null);
-    setError(null);
-    try {
-      await runtime.setMode({ mode: next });
-      onChanged();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "The mode could not be changed.");
-    }
-  }
-
+function ModeCard() {
+  const { mode, state } = useModeContext();
+  const address = state?.sim_public_url || state?.sim_url || "";
+  const status = state?.sim_reachable === true ? "answering" : state?.sim_reachable === false ? "not reachable" : "checked when you switch to Simulation";
   return (
-    <section className="card" data-testid="mode">
+    <section className="card mode-card" data-testid="mode">
       <h2 className="card-title">Mode</h2>
       <p className="small">
-        Now: <strong data-testid="mode-now">{mode ? label(mode) : "…"}</strong>.{" "}
-        {mode === "sim" ? "Time, weather and traffic come from the simulator." : "Real time, live weather and your phone's position."}
+        Now: <strong data-testid="mode-now">{mode === "sim" ? "Simulation" : mode === "live" ? "Live" : "…"}</strong>
       </p>
-      {mode && (
-        <button type="button" className="button" onClick={() => setAsking(target)} data-testid="mode-switch">
-          Switch to {label(target)}
-        </button>
-      )}
-      <ErrorLine text={error} />
-      {asking && (
-        <ConfirmDialog
-          title={`Switch to ${label(asking)}?`}
-          body={asking === "live" ? "Simulated events, closures and traffic are cleared. Orbis uses real time and live data." : "Orbis uses a virtual clock and made-up events. Live data is ignored until you switch back."}
-          confirmLabel={`Switch to ${label(asking)}`}
-          testId="mode-dialog"
-          onCancel={() => setAsking(null)}
-          onConfirm={() => void switchTo(asking)}
-        />
+      <ModeToggle large />
+      <ul className="plain-list small mode-explain">
+        <li>
+          <strong>Live:</strong> real time, live weather and your phone's position.
+        </li>
+        <li>
+          <strong>Simulation:</strong> time, weather, traffic and the traveller come from the simulator, so you can try rain or a closure.
+        </li>
+      </ul>
+      {address && (
+        <p className="small muted" data-testid="sim-address">
+          Simulator: <span className="mono">{address}</span> ({status})
+        </p>
       )}
     </section>
   );

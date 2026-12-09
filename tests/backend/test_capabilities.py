@@ -93,10 +93,18 @@ def test_route_inside_an_included_router_is_detected():
 
 def test_merged_server_reports_every_module_truthfully(client):
     features = client.get("/api/capabilities").json()["features"]
-    for name in ("mode", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "groups", "agent",
+    for name in ("mode", "live", "reminders", "checkup", "nl_parse", "results", "split", "groups", "agent",
                  "events", "learning"):
         assert features[name] is True, name
     assert features["sim"] is False  # the simulator is not answering in tests
+    assert features["push"] is False  # the route exists, but no VAPID keys: push is not set up
+
+
+def test_push_is_on_only_when_push_is_set_up(client):
+    from backend.app.push.service import PushService
+
+    client.app.state.push = PushService("PUBLIC", "PRIVATE", "mailto:x@example.invalid", lambda **k: None)
+    assert client.get("/api/capabilities").json()["features"]["push"] is True
 
 
 def test_sim_is_on_only_when_the_simulator_answers(client, monkeypatch):

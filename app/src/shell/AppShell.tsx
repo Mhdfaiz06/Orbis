@@ -5,23 +5,36 @@ import { hrefFor, type TabDef, type TabId } from "./routes";
 interface Props {
   tabs: TabDef[];
   active: TabId;
-  modeLabel: string | null;
   online: boolean;
+  /** Simulation mode: an orange line under the top bar on every tab. */
+  simulation: boolean;
+  /** ?mock=1: a small "Demo" badge in the top bar. */
+  demo: boolean;
+  /** The Live | Simulation toggle (null when the server has no mode switch). */
+  modeControl: ReactNode;
+  /** Shown under the top bar (the mode warning). */
+  banner: ReactNode;
   children: ReactNode;
 }
 
-/** Top bar, offline banner, content, and the tab bar (bottom on phones, a left rail from 768 px). */
-export default function AppShell({ tabs, active, modeLabel, online, children }: Props) {
+/** Top bar, banners, content, and the tab bar (bottom on phones, a left rail from 768 px). */
+export default function AppShell({ tabs, active, online, simulation, demo, modeControl, banner, children }: Props) {
   return (
-    <div className="shell">
+    <div className={`shell${simulation ? " is-simulation" : ""}`} data-mode={simulation ? "sim" : "live"}>
       <header className="top-bar">
         <span className="brand">Orbis</span>
-        {modeLabel && (
-          <span className="mode-chip" data-testid="mode-chip">
-            {modeLabel}
-          </span>
-        )}
+        <div className="top-bar-end">
+          {demo && (
+            <span className="demo-badge" data-testid="demo-badge">
+              Demo
+            </span>
+          )}
+          {modeControl}
+        </div>
+        <span className="sim-line" aria-hidden="true" />
       </header>
+
+      {banner}
 
       {!online && (
         <div className="offline-banner" role="status" data-testid="offline-banner">

@@ -62,9 +62,12 @@ async function waitActive(page, tab) {
 }
 
 for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
-  await check(`mock shell at ${label} px: five tabs switch, mode chip, empty states`, viewport, async (page) => {
+  await check(`mock shell at ${label} px: five tabs switch, mode toggle, empty states`, viewport, async (page) => {
     await page.goto(`${BASE}?mock=1`);
-    await page.getByTestId("mode-chip").filter({ hasText: "Simulation · demo" }).waitFor();
+    await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
+    assert.equal(await page.getByTestId("mode-sim").getAttribute("aria-pressed"), "true", "Simulation selected");
+    assert.equal(await page.getByTestId("demo-badge").textContent(), "Demo", "demo badge");
+    assert.equal(await page.locator(".shell.is-simulation").count(), 1, "orange line state in Simulation");
     assert.equal(await page.locator(".tab").count(), 5, "five tabs");
     assert.equal(await activeTab(page), "tab-plan", "Plan first");
 
@@ -85,7 +88,7 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 12, "all 12 features on in mock");
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 14, "all 14 features on in mock (events and learning added in integration-v2)");
 
     // Layout: bottom bar on phones, left rail on wide screens.
     const bar = await page.locator(".tab-bar").boundingBox();
@@ -125,7 +128,7 @@ await check("offline banner appears and goes", PHONE, async (page, context) => {
   await page.getByTestId("offline-banner").waitFor({ state: "detached" });
 }, { offline: true });
 
-await check("capabilities all false: Group hidden, no mode chip, nothing throws", PHONE, async (page) => {
+await check("capabilities all false: Group hidden, no mode toggle, nothing throws", PHONE, async (page) => {
   await page.goto(`${BASE}#/group`);
   await page.getByTestId("tab-plan").waitFor();
   await page.waitForFunction(() => !document.body.textContent.includes("Checking"), null, { timeout: 5000 }).catch(() => {});
@@ -133,7 +136,7 @@ await check("capabilities all false: Group hidden, no mode chip, nothing throws"
   await page.getByText("Reported by the server.").waitFor();
   assert.equal(await page.locator(".tab").count(), 4, "four tabs");
   assert.equal(await page.getByTestId("tab-group").count(), 0, "Group hidden");
-  assert.equal(await page.getByTestId("mode-chip").count(), 0, "no mode chip");
+  assert.equal(await page.getByTestId("mode-toggle").count(), 0, "no mode toggle");
   // Every gated part of More is hidden: mode switch, push, insights.
   assert.equal(await page.getByTestId("mode-switch").count(), 0, "no mode switch");
   assert.equal(await page.getByTestId("permission-notifications").count(), 0, "no push permission");
@@ -163,10 +166,11 @@ await check("old backend (capabilities 404): v1 fallback, Group hidden", PHONE, 
   assert.equal(await page.getByTestId("tab-group").count(), 0, "Group hidden");
 }, { routes: (route) => route.fulfill({ status: 404, json: { detail: "Not Found" } }), allowFailedLoads: true });
 
-await check("server with groups and mode: Group shown, chip says Live", PHONE, async (page) => {
+await check("server with groups and mode: Group shown, toggle says Live", PHONE, async (page) => {
   await page.goto(BASE);
-  await page.getByTestId("mode-chip").waitFor();
-  assert.equal(await page.getByTestId("mode-chip").textContent(), "Live");
+  await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+  assert.equal(await page.getByTestId("mode-live").getAttribute("aria-pressed"), "true", "Live selected");
+  assert.equal(await page.locator(".shell.is-simulation").count(), 0, "no orange line in Live");
   assert.equal(await page.getByTestId("tab-group").count(), 1, "Group shown");
 }, {
   routes: (route) => {
@@ -177,6 +181,44 @@ await check("server with groups and mode: Group shown, chip says Live", PHONE, a
     return route.abort();
   },
 });
+
+// E5 (docs/webapp/1_INTEGRATION_AND_BUILD.md): switching to Simulation with the simulator stopped switches anyway and
+// shows a clear warning with "Check again" and "Switch back to Live"; nothing throws.
+{
+  const LIVE = { mode: "live", modes: ["live", "sim"], clock: "2026-12-19T09:00:00", weather: "mock", traffic: "osrm", ai: "offline", ai_wanted: "offline", gps: "device", sim_url: "http://localhost:8100", sim_public_url: "http://localhost:8100", sim_reachable: null };
+  const SIM_DOWN = { ...LIVE, mode: "sim", clock: null, traffic: "sim", gps: "simulator", sim_reachable: false, warning: "The simulator is not reachable at http://localhost:8100; checks are skipped until it is." };
+  let current = LIVE;
+  await check("simulator stopped: switching to Simulation warns, Check again and Switch back to Live work", PHONE, async (page) => {
+    current = LIVE;
+    await page.goto(BASE);
+    await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+    await page.getByTestId("mode-toggle").getByTestId("mode-sim").click();
+    await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
+    const warning = page.getByTestId("mode-warning");
+    await warning.filter({ hasText: "The simulator is not reachable at http://localhost:8100. Checks are paused until it is." }).waitFor();
+    assert.equal(await page.locator(".shell.is-simulation").count(), 1, "the switch happened");
+    await page.getByTestId("mode-recheck").click();
+    await warning.waitFor(); // still down: still warned
+    await page.getByTestId("mode-back-live").click();
+    await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+    await warning.waitFor({ state: "detached" });
+    await page.getByTestId("tab-trip").click();
+    await page.getByTestId("tab-more").click();
+    await page.getByTestId("mode-now").filter({ hasText: "Live" }).waitFor();
+  }, {
+    routes: (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.endsWith("/api/capabilities")) return route.fulfill({ json: { version: 2, features: { ...ALL_OFF.features, mode: true } } });
+      if (url.endsWith("/api/mode")) {
+        if (request.method() === "POST") current = JSON.parse(request.postData() ?? "{}").mode === "sim" ? SIM_DOWN : LIVE;
+        return route.fulfill({ json: current });
+      }
+      if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
+      return route.abort();
+    },
+  });
+}
 
 await check("manifest and icons are served and linked", PHONE, async (page) => {
   await page.goto(`${BASE}?mock=1`);

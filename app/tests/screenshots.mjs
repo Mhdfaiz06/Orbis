@@ -58,10 +58,9 @@ async function planned(page) {
 
 async function startScenario(page, name) {
   await tab(page, "trip");
-  await page.getByTestId("simulator").locator("summary").click();
-  await page.getByTestId("sim-scenario").selectOption(name);
-  await page.getByTestId("sim-start").click();
-  await page.getByTestId("sim-run").waitFor();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId(`sim-start-${name}`).click();
+  await page.getByTestId("sim-log").filter({ hasText: `scenario ${name} started` }).waitFor({ timeout: 10000 });
 }
 
 await capture("plan-form", async () => {});
@@ -132,7 +131,6 @@ await capture("proposal", async (page) => {
 await capture("simulator", async (page) => {
   await planned(page);
   await startScenario(page, "rain_at_noon");
-  await page.getByTestId("sim-summary").waitFor({ timeout: 20000 });
   await page.getByTestId("simulator").scrollIntoViewIfNeeded();
 });
 

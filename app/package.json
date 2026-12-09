@@ -15,7 +15,8 @@
     "test:e2e:mock": "node tests/flow-mock.mjs",
     "test:e2e:backend": "node tests/flow-backend.mjs",
     "test:e2e:pwa": "node tests/pwa.mjs",
-    "test:e2e": "npm run test:e2e:shell && npm run test:e2e:flow && npm run test:e2e:mock && npm run build && npm run test:e2e:backend && npm run test:e2e:pwa",
+    "test:e2e:sim": "node tests/flow-sim.mjs",
+    "test:e2e": "npm run test:e2e:shell && npm run test:e2e:flow && npm run test:e2e:mock && npm run build && npm run test:e2e:backend && npm run test:e2e:sim && npm run test:e2e:pwa",
     "screens": "node tests/screenshots.mjs"
   },
   "dependencies": {

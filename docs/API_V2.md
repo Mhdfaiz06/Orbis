@@ -33,7 +33,7 @@ This file is the only agreement between the app (Faiz) and the modules that Laks
 | `sim` | `/api/mode` exists **and** the simulator service at `SIM_URL` answers `GET /health` (1 s timeout, cached 15 s). The backend has no `/api/sim/*` routes (section 4) | Lakshmi |
 | `live` | `/api/itineraries/{itinerary_id}/position` | Vinayak |
 | `reminders` | `/api/reminders/dispatch` | Lakshmi |
-| `push` | `/api/push/subscribe` | Lakshmi |
+| `push` | `/api/push/subscribe` exists **and** push is set up (VAPID keys and `pywebpush`); otherwise `GET /api/push/key` could only answer 503 | Lakshmi |
 | `checkup` | `/api/itineraries/{itinerary_id}/checkup` | Lakshmi |
 | `nl_parse` | `/api/nl/parse` | Meenakshi |
 | `results` | `/api/results` | Meenakshi |
@@ -95,50 +95,52 @@ One switch changes where time, weather, traffic, ranking and position come from.
 | `ai_wanted` | `gemini`, `offline` | what was asked for; differs from `ai` when no Gemini key exists |
 | `gps` | `device`, `simulator` | who supplies the position |
 
-`POST /api/mode` body: `{"mode": "sim"}` or `{"mode": "live", "ai": "offline"}` (`ai` is optional). A bad value gives `422 validation`. Switching mode clears everything the simulation injected (events, closures, traffic).
+Also in the answer (integration-v2): `modes` (`["live", "sim"]`), `sim_url` (the backend's `SIM_URL`, may be internal), `sim_public_url` (`SIM_PUBLIC_URL`, default `sim_url`: the address a browser should call), `sim_reachable` (`true`/`false` in `sim`, `null` in `live`) and, after a switch to `sim` with the simulator down, `warning` in plain words. `clock` is `null` when the simulator cannot be reached.
 
-## 4. Simulation
+`POST /api/mode` body: `{"mode": "sim"}` or `{"mode": "live"}`. A bad value gives `422 validation` (`ai` is not accepted yet: the backend's body forbids extra fields). The switch always happens, even when the simulator is down (then `sim_reachable: false` and `warning`). Switching does not clear the simulated world (section 4).
 
-All `/api/sim/*` calls need Simulation mode; in Live they answer `409`. Owner: Lakshmi.
+## 4. Simulation (a separate service; changed in integration-v2, decision C1)
 
-| Method and path | Body | Answer |
-|---|---|---|
-| `GET /api/sim/clock` | none | `{"now": "2026-12-19T09:00:00"}` |
-| `POST /api/sim/clock` | `{"now": "2026-12-19T11:30:00"}` | `{"now": "2026-12-19T11:30:00"}` |
-| `POST /api/sim/events` | one event (below) | `{"ok": true, "active": 3}` |
-| `GET /api/sim/scenarios` | none | `["landslide_closure", "lingerer_delay", "rain_at_noon", "traffic_jam"]` |
-| `POST /api/sim/scenarios/{name}/start` | `{"itinerary_id": "abc", "speed": 10}` | a run (below) |
-| `POST /api/sim/runs/{run_id}/pause` , `/resume` , `/stop` | none | a run |
-| `GET /api/sim/runs/{run_id}` | none | a run |
+The simulator is its own program, not part of the backend: `uvicorn simulator.server:app --port 8100` (owner: Lakshmi). **The backend has no `/api/sim/*` routes.** The backend reads the simulated world through its runtime adapters when the mode is `sim`; the browser (the app's simulator drawer and the simulator's own panel at `/`) calls the simulator directly at `sim_public_url` from `GET /api/mode`. The capability `sim` is on when `/api/mode` exists and the simulator answers `GET /health`.
 
-**Events.** One object per call, `type` decides the rest. They land where the monitor already looks (`monitor.mock_rain`, closures, the simulated traffic windows), so nothing in the monitor changes.
+Read endpoints (open; the backend calls them):
 
-```json
-{"type": "rain",    "date": "2026-12-19", "from": "11:00", "to": "14:00"}
-{"type": "closure", "poi_id": "munnar_070", "from": "2026-12-19T00:00:00", "to": "2026-12-19T23:59:00", "reason": "Landslide"}
-{"type": "traffic", "factor": 1.8, "from": "2026-12-19T08:00:00", "to": "2026-12-19T20:00:00"}
-{"type": "crowd",   "poi_id": "munnar_012", "level": "high", "from": "2026-12-19T10:00:00", "to": "2026-12-19T15:00:00"}
-{"type": "clear"}
-```
+| Method and path | Answer |
+|---|---|
+| `GET /health` | `{"ok": true, "service": "orbis-simulator"}` |
+| `GET /sim/state` | the whole world (below) |
+| `GET /sim/clock` | `{"now": "2026-12-19T09:00:00", "speed": 60.0, "paused": false}` |
+| `GET /sim/scenarios` | `[{"name": "rain_at_noon", "description": "..."}, ...]` (also `landslide_closure`, `lingerer_delay`, `traffic_jam`) |
+| `GET /sim/weather/hourly?lat=&lon=&date=`, `/sim/traffic/windows`, `/sim/closures`, `/sim/crowd`, `/sim/position?itinerary_id=` | what the backend's sim adapters read |
 
-`factor` multiplies drive time (1.8 means 80% slower). `clear` removes everything injected so far. An unknown `type` gives `409 conflict`.
+Control endpoints (`POST`, each answers the new `/sim/state`; when the simulator has `SIM_CONTROL_TOKEN` set, each needs the header `X-Sim-Token`, else `401 unauthorized`):
 
-**A run** is a scripted scenario playing out on the virtual clock, shifted to the dates of the chosen trip:
+| Path | Body |
+|---|---|
+| `/sim/control/clock` | `{"now": "2026-12-19T11:30", "speed": 60, "paused": false, "jump_minutes": 30}` (every field optional; speed 0 to 3600) |
+| `/sim/control/weather` | `{"date": "2026-12-19", "from": "11:00", "to": "14:00", "condition": "rain"}`; condition one of `clear, cloudy, rain, heavy_rain, storm, hot, unknown` |
+| `/sim/control/traffic` | `{"from": "2026-12-19T08:00", "to": "2026-12-19T20:00", "factor": 1.8}` (factor 1 to 3; 1.8 = drives 80% slower) |
+| `/sim/control/closure` | `{"poi_id": "munnar_070", "from": "2026-12-19T00:00", "to": "2026-12-19T23:59", "reason": "Landslide"}` |
+| `/sim/control/crowd` | `{"poi_id": "munnar_012", "from": "...", "to": "...", "level": "high"}` (`low`, `medium`, `high`) |
+| `/sim/control/traveller` | `{"itinerary_id": "abc", "style": "punctual", "stops": [{"poi_id", "name", "lat", "lon", "arrival", "departure"}]}`; without `stops` a known traveller keeps its stops |
+| `/sim/control/scenario/{name}` | `{"itinerary_id": "abc"}`; the script runs on the simulator clock's current date, so set the clock to a trip day first |
+| `/sim/control/reset` | `{}` |
 
 ```json
 {
-  "run_id": "a1b2c3d4",
-  "now": "2026-12-19T11:30:00",
-  "finished": false,
-  "events": 2,
-  "proposals": 1,
-  "accepted": 0,
-  "declined": 0,
-  "summary": null
+  "clock": {"now": "2026-12-19T09:00:00", "speed": 60.0, "paused": false},
+  "weather": [{"date": "2026-12-19", "from": "11:00", "to": "14:00", "condition": "rain"}],
+  "traffic": [{"from": "2026-12-19T08:00", "to": "2026-12-19T20:00", "factor": 1.8}],
+  "closures": [{"id": "closure-1", "poi_id": "munnar_070", "from": "...", "to": "...", "reason": "Landslide", "region": "munnar"}],
+  "crowd": [],
+  "travellers": [{"itinerary_id": "abc", "style": "punctual", "position": {"status": "at_stop", "poi_id": "munnar_032", "minutes_behind": 0, "lat": 10.08, "lon": 77.06, "...": "..."}}],
+  "log": [{"kind": "weather", "message": "rain on 2026-12-19 11:00-14:00", "virtual_at": "...", "real_at": "...", "data": {}}]
 }
 ```
 
-When `finished` is true, `summary` is an object with at least `stops_visited`, `stops_left_that_day` and `day_complete`. The app polls a running scenario every 2 seconds, so `GET /api/sim/runs/{run_id}` must be cheap.
+Errors use the same envelope as the backend. Browser access: `SIM_CORS_ORIGINS` (comma list; default `http://localhost:5174, http://127.0.0.1:5174, http://localhost:8000, http://127.0.0.1:8000`) and the header `X-Sim-Token` is allowed. Switching the backend's mode does not clear the simulated world; use `/sim/control/reset`.
+
+What the simulator injects reaches the monitor through the runtime (rain, closures, crowd) and the planner's traffic provider (decision C3: in `sim` mode the planner's `SimProvider` reads `/sim/traffic/windows` once per plan). The monitor loop checks active trips by itself (`MONITOR_AUTORUN`, every `MONITOR_INTERVAL_S`, and right after a clock jump in `sim`), so a suggested change appears without n8n.
 
 ## 5. Live tracking
 

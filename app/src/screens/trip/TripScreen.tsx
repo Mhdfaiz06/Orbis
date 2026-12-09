@@ -6,13 +6,15 @@ import { PlannerError } from "@shared/api";
 import { changeLine } from "@shared/editor/diff";
 import { duration, longDate, rupees } from "@shared/format";
 import { ApiError, navigateUrl } from "@shared/runtimeApi";
-import type { AppNotification, CheckupItem, ConditionsReport, FeatureName, Itinerary, LiveState, ModeState, Proposal } from "@shared/types";
+import { virtualNow } from "@shared/simulatorApi";
+import type { AppNotification, CheckupItem, ConditionsReport, FeatureName, Itinerary, LiveState, Proposal } from "@shared/types";
 import { geolocationSupported, watchLocation } from "../../pwa/geolocation";
 import { useWakeLock, wakeLockSupported } from "../../pwa/wakeLock";
 import { runtime } from "../../services";
 import EmptyState from "../../shell/EmptyState";
 import { hrefFor } from "../../shell/routes";
 import { usePoll } from "../../shell/usePoll";
+import { useModeContext } from "../../state/ModeContext";
 import { useTrip } from "../../state/TripContext";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
 import { Sheet } from "../../ui/Sheet";
@@ -64,29 +66,29 @@ export default function TripScreen({ features }: { features: Record<FeatureName,
 function TripView({ itinerary, features }: { itinerary: Itinerary; features: Record<FeatureName, boolean> }) {
   const { editor, backend } = useTrip();
   const id = itinerary.itinerary_id;
-  const [mode, setMode] = useState<ModeState | null>(null);
+  const modeCtx = useModeContext();
+  const mode = features.mode ? modeCtx.state : null;
   const [live, setLive] = useState<LiveState | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [tick, setTick] = useState(0); // bumped by the simulator so every part refreshes at once
-
-  const loadMode = useCallback(async () => {
-    if (!features.mode) return;
-    try {
-      const state = await runtime.getMode();
-      const gaps = modeGaps(state);
-      if (gaps.length) {
-        const fallback = gaps.includes("clock") ? "; using the device clock" : "";
-        warnOnce(`mode:${gaps.join(",")}`, `GET /api/mode lacks ${gaps.join(", ")} (API_V2 section 3)${fallback}.`);
-      }
-      setMode(state);
-    } catch (e) {
-      console.warn(`Mode unavailable: ${message(e, "error")}`);
-    }
-  }, [features.mode]);
+  const [, setSecond] = useState(0);
 
   useEffect(() => {
-    void loadMode();
-  }, [loadMode, tick]);
+    if (!mode) return;
+    const gaps = modeGaps(mode);
+    if (gaps.length) {
+      const fallback = gaps.includes("clock") ? "; using the device clock" : "";
+      warnOnce(`mode:${gaps.join(",")}`, `GET /api/mode lacks ${gaps.join(", ")} (API_V2 section 3)${fallback}.`);
+    }
+  }, [mode]);
+
+  // The simulated clock runs between reads of the simulator: redraw it every second while it is running.
+  const running = !!modeCtx.simClock && !modeCtx.simClock.clock.paused;
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setSecond((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   usePoll(
     async () => {
@@ -102,12 +104,21 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
     `${id}:${tick}:${itinerary.version}`,
   );
 
-  const simulating = features.mode && features.sim && mode?.mode === "sim";
-  const clock = mode ? splitClock(mode.clock) : deviceClock();
+  const simulating = features.mode && mode?.mode === "sim" && !!modeCtx.simulator;
+  const sim = mode?.mode === "sim" ? modeCtx.simClock : null;
+  const simNow = sim ? virtualNow(sim.clock, sim.syncedAt, Date.now()) : null;
+  const clock = simNow ? splitClock(simNow) : mode ? splitClock(mode.clock) : deviceClock();
 
   return (
     <div className="trip-screen" data-testid="trip-screen">
       <h1 className="screen-title">Trip</h1>
+      {mode?.mode === "sim" && (
+        <p className="sim-strip" data-testid="sim-time">
+          Simulated time: <strong className="tabular">{simTimeText(simNow ?? mode.clock)}</strong>
+          {sim && <span className="tabular"> · {sim.clock.paused ? "paused" : `${sim.clock.speed}x`}</span>}
+          <span className="sim-strip-source"> · Position: Simulated traveller</span>
+        </p>
+      )}
       <NextStopCard itinerary={itinerary} live={features.live ? live : null} clock={clock} liveError={liveError} />
       {features.live && mode?.gps !== "simulator" && <ShareLocation itineraryId={id} onState={setLive} />}
       <ProposalsSection itinerary={itinerary} refreshKey={tick} />
@@ -122,7 +133,9 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
       {features.checkup && <Checkup itineraryId={id} refreshKey={`${tick}:${itinerary.version}`} />}
       {features.reminders && <Notifications itineraryId={id} refreshKey={tick} />}
       <ConditionsCard itinerary={itinerary} refreshKey={`${tick}:${itinerary.version}`} />
-      {simulating && <SimulatorDrawer itinerary={itinerary} onStep={() => setTick((t) => t + 1)} />}
+      {simulating && modeCtx.simulator && (
+        <SimulatorDrawer itinerary={itinerary} simulator={modeCtx.simulator} onClock={modeCtx.setSimClock} onStep={() => setTick((t) => t + 1)} />
+      )}
       {editor.busy && <span className="sr-only">Working…</span>}
     </div>
   );
@@ -577,4 +590,12 @@ function ConditionsCard({ itinerary, refreshKey }: { itinerary: Itinerary; refre
       )}
     </section>
   );
+}
+
+/** "Sat 19 Dec, 11:30" from a local "YYYY-MM-DDTHH:MM..." time; "unknown" when the simulator gave none. */
+function simTimeText(value: string | null | undefined): string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return "unknown (simulator not answering)";
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  return `${day.replace(/,/g, "")}, ${value.slice(11, 16)}`;
 }

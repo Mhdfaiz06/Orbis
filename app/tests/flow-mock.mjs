@@ -66,9 +66,8 @@ await check("journey (mock): plan in words -> edit -> undo -> restore -> proposa
   // Trip: run the rain scenario and apply the proposal it makes.
   await tab(page, "trip");
   await page.getByTestId("next-stop-name").waitFor();
-  await page.getByTestId("simulator").locator("summary").click();
-  await page.getByTestId("sim-scenario").selectOption("rain_at_noon");
-  await page.getByTestId("sim-start").click();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("sim-start-rain_at_noon").click();
   await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
   await page.getByTestId("proposal-apply").first().click();
   await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor();

@@ -208,10 +208,9 @@ await check("itinerary: a change made elsewhere shows the reload dialog (409)", 
 
 async function startScenario(page, name) {
   await tab(page, "trip");
-  await page.getByTestId("simulator").locator("summary").click();
-  await page.getByTestId("sim-scenario").selectOption(name);
-  await page.getByTestId("sim-start").click();
-  await page.getByTestId("sim-run").waitFor();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId(`sim-start-${name}`).click();
+  await page.getByTestId("sim-log").filter({ hasText: `scenario ${name} started` }).waitFor({ timeout: 10000 });
 }
 
 await check("trip: next stop, live lateness and the Navigate link", async (page) => {
@@ -236,10 +235,42 @@ await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", as
   await page.screenshot({ path: `${SHOTS}proposal-390.png` });
   await page.getByTestId("proposal-apply").first().click();
   await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor();
-  await page.getByTestId("sim-run").filter({ hasText: "1 applied" }).waitFor({ timeout: 10000 });
   await page.getByTestId("undo").click();
   await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor({ state: "detached" });
-  await page.getByTestId("sim-summary").waitFor({ timeout: 15000 });
+});
+
+await check("trip: simulator drawer: speed, jump, rain and closure tiles, log, key field", async (page) => {
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("sim-time").filter({ hasText: "paused" }).waitFor();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("sim-speed-60").click();
+  await page.getByTestId("sim-speed-60").and(page.locator('[aria-pressed="true"]')).waitFor();
+  await page.getByTestId("sim-pause").click();
+  await page.getByTestId("sim-pause").filter({ hasText: "Resume" }).waitFor();
+  await page.getByTestId("sim-jump-input").fill(await page.getByTestId("sim-jump-input").inputValue().then((v) => v.slice(0, 11) + "10:15"));
+  await page.getByTestId("sim-jump").click();
+  await page.getByTestId("sim-clock-now").filter({ hasText: "10:15" }).waitFor();
+  await page.getByTestId("sim-time").filter({ hasText: "10:15" }).waitFor();
+
+  await page.getByTestId("sim-tile-rain").click();
+  await page.getByTestId("sim-rain-add").click();
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  await page.getByTestId("sim-tile-closure").click();
+  await page.getByTestId("sim-closure-add").click();
+  await page.getByTestId("sim-log").filter({ hasText: "closed (Landslide)" }).waitFor();
+  await page.getByTestId("sim-log").filter({ hasText: "rain on" }).waitFor();
+  await page.getByTestId("sim-monitor").filter({ hasText: "Monitor last ran" }).waitFor();
+  assert.equal(await page.getByTestId("sim-panel-link").count(), 0, "no panel link in the demo (no simulator address)");
+  await page.locator(".sim-key summary").click();
+  await page.getByTestId("sim-key").fill("team-key");
+  await page.getByTestId("sim-key-save").click();
+  assert.equal(await page.evaluate(() => localStorage.getItem("orbis.sim.key")), "team-key", "key kept on this device");
+
+  await page.getByTestId("sim-reset").click();
+  await page.getByTestId("sim-reset-dialog").getByRole("button", { name: "Reset world" }).click();
+  await page.getByTestId("sim-log").filter({ hasText: "world reset" }).waitFor();
+  await noOverflow(page);
 });
 
 await check("trip: decline a closure proposal with a note", async (page) => {
@@ -262,7 +293,7 @@ await check("trip: running late, notifications and check-up", async (page) => {
   await page.getByTestId("snackbar").filter({ hasText: "Everything still fits" }).waitFor();
 
   await startScenario(page, "rain_at_noon");
-  await page.getByTestId("notification").filter({ hasText: "Rain expected around noon" }).waitFor({ timeout: 15000 });
+  await page.getByTestId("notification").filter({ hasText: "Rain expected from 12:00" }).waitFor({ timeout: 15000 });
   await page.getByTestId("checkup").filter({ hasText: "Rain expected on day 1" }).waitFor({ timeout: 10000 });
   await page.screenshot({ path: `${SHOTS}simulator-390.png`, fullPage: true });
 });
@@ -348,16 +379,18 @@ await check("my trips: a trip the server no longer has offers removal", async (p
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1")).length), 0);
 });
 
-await check("more: mode switch asks first; Live shows the location toggle and sends a position", async (page, context) => {
+// Doc 2 section 6: tapping the other segment switches at once (spinner, then a toast); no confirm dialog any more.
+await check("more: mode switch with a toast; Live shows the location toggle and sends a position", async (page, context) => {
   await context.grantPermissions(["geolocation"]);
   await context.setGeolocation({ latitude: 10.0889, longitude: 77.0595 });
   await planTrip(page);
   await tab(page, "more");
   assert.equal(await page.getByTestId("mode-now").textContent(), "Simulation");
-  await page.getByTestId("mode-switch").click();
-  await page.getByTestId("mode-dialog").getByRole("button", { name: "Switch to Live" }).click();
+  await page.getByTestId("mode-switch").getByTestId("mode-live").click();
+  await page.getByTestId("mode-toast").filter({ hasText: "Live mode." }).waitFor();
   await page.getByTestId("mode-now").filter({ hasText: "Live" }).waitFor();
-  await page.getByTestId("mode-chip").filter({ hasText: "Live · demo" }).waitFor();
+  await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+  assert.equal(await page.locator(".shell.is-simulation").count(), 0, "orange line gone");
   await tab(page, "trip");
   await page.getByTestId("share-toggle").check();
   await page.getByTestId("share-location").filter({ hasText: "Position sent 1 time" }).waitFor({ timeout: 10000 });
