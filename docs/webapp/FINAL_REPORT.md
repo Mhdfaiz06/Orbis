@@ -1,7 +1,7 @@
 # integration-v2: final report
 
 Branch `integration-v2` (from `origin/faiz-v2` f0857cf), Wed 9 Dec 2026. Step-by-step log with every command and result:
-`docs/webapp/PROGRESS.md`. Pull request: into `v1-integration`, "Integrate v2 branches and new web app".
+`docs/webapp/PROGRESS.md`. Pull request: https://github.com/Mhdfaiz06/Orbis/pull/15 into `v1-integration`, "Integrate v2 branches and new web app".
 
 ## 1. What was merged
 
@@ -16,7 +16,7 @@ Branch `integration-v2` (from `origin/faiz-v2` f0857cf), Wed 9 Dec 2026. Step-by
 | 8227553 | phase 1: notifications, check-up, push, monitor-loop reminders, truthful capabilities |
 | 4fd457d | phase 2: separate simulator service, mode toggle, simulator drawer, end-to-end Simulation test |
 | 6a16d96 | phase 3: new look, intro and onboarding, motion, Discover and Learning, Lighthouse fixes |
-| (phase 4) | deployment files, production check, live tracking bound to the runtime, this report |
+| 1b80857 | phase 4: deployment files, production check, live tracking bound to the runtime, this report |
 
 Not merged, as instructed: `lakshmi-new`, `lakshmi`, `main`, `vinayakAS`. No secrets found in the three merged
 branches (diff scan). `lakshmi-v1` adds `node_modules` in 0e06610 and deletes it in 80a6457, so those blobs are in
@@ -121,3 +121,20 @@ services and printed health, capabilities and mode. Contrast of every text pair:
    then add the custom domain `orbis.<yourdomain>` in Pages.
 6. Start: `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1` (or `-Demo -NoTunnel` offline).
 7. Verify on a phone: the 14 checks in `docs/DEPLOYMENT.md` section 7.
+
+## 7. Acceptance rows (doc 1, part E)
+
+| # | Result | Evidence |
+|---|---|---|
+| E1 `pytest -q` green | PASS | 862 passed (after the live fix; the first gate run had 1 failure, explained in section 3) |
+| E2 typecheck and build | PASS | `npm run typecheck`: 0 errors; `npm run build`: tokens up to date, built, sw.js 20 files |
+| E3 browser tests | PASS | shell 13, flow 22, mock 1, backend 2, pwa 8 (+ sim 2, prod 1) |
+| E4 Live and Simulation both work | PASS (local) | Live: `flow-backend` plans and edits on the real backend (mock weather); Simulation: `flow-sim` rain at 11:00 → proposal in 2 s → accepted → version from the monitor. Real live weather not run |
+| E5 simulator stopped: clear warning, no crash | PASS | `shell.mjs` (stubbed) and `flow-sim.mjs` (real simulator stopped): warning, Check again, Switch back to Live |
+| E6 panel and drawer change the same world | PASS (automated) | `flow-sim.mjs`: the clock set through the simulator's own API (what its panel calls) shows in the drawer and the Trip strip. Not clicked by hand in the panel |
+| E7 `?mock=1` with no backend | PASS | shell, flow and mock suites run on the Vite dev server with no backend |
+| E8 Lighthouse mobile | PASS | Performance 83 (welcome) / 88 (Plan), Accessibility 100, Best practices 100; installable per Chrome in `pwa.mjs` (Lighthouse 12+ has no PWA category) |
+| E9 intro once, skippable, never blocks; reduced motion | PASS | `shell.mjs` intro checks (4) |
+| E10 deployed, phone, tunnel | NOT RUN | no Cloudflare login, domain, cloudflared or phone here; steps in section 6 |
+| E11 no secrets or `.env` in git | PASS | `git ls-files` check empty |
+| E12 commits by Faiz only, no co-author lines | FAIL as written | every commit made here: mhdfaiz, no trailers. The range also holds the teammates' merged commits (their own names), and Lakshmi's 8ebdd90 has a `Co-Authored-By` line; removing it needs a history rewrite, which was ruled out |
