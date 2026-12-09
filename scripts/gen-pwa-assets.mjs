@@ -103,8 +103,7 @@ const files = {
   "icons/icon-512.png": ringIcon(512, 0.32, 0.2),
   "icons/icon-maskable-512.png": ringIcon(512, 0.26, 0.16),
   "icons/apple-touch-icon.png": ringIcon(180, 0.3, 0.19),
-  "icons/icon.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${PAGE}"/><circle cx="32" cy="32" r="18" fill="none" stroke="${RING}" stroke-width="6.5"/><circle cx="32" cy="14" r="6.2" fill="${DOT}" stroke="${PAGE}" stroke-width="2.4"/></svg>
-`,
+  "icons/icon.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${PAGE}"/><circle cx="32" cy="32" r="18" fill="none" stroke="${RING}" stroke-width="6.5"/><circle cx="32" cy="14" r="6.2" fill="${DOT}" stroke="${PAGE}" stroke-width="2.4"/></svg>\n`,
   "manifest.webmanifest": `${JSON.stringify(
     {
       name: "Orbis",
