@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
-from ..config import get_settings
+from recommender.nl_preferences import gemini_nl, parse_preferences
+
+from ..config import REPO_ROOT, get_settings
 from ..observability import get_trace_store, record_span
 from ..schemas import (
     BreakOut,
@@ -20,6 +25,8 @@ from ..schemas import (
     EditResponse,
     HeadOut,
     ItineraryOut,
+    NlParseIn,
+    NlParseOut,
     PlanRequest,
     PlanResponse,
     RouteOut,
@@ -450,6 +457,67 @@ def weather(
             for h in hours
         ],
     }
+
+
+# v2 nl parse & evaluation results (API_V2.md section 7)
+
+_NL_PREFERENCE_FIELDS = frozenset(
+    {
+        "destination",
+        "start_date",
+        "number_of_days",
+        "budget",
+        "currency",
+        "daily_start_time",
+        "daily_end_time",
+        "travel_mode",
+        "interests",
+        "preferred_categories",
+        "must_visit",
+        "group_size",
+        "accessibility_required",
+        "weather_condition",
+    }
+)
+
+
+def _results_file() -> Path:
+    return REPO_ROOT / "evaluation" / "results.json"
+
+
+@router.post("/api/nl/parse", response_model=NlParseOut)
+def nl_parse(body: NlParseIn):
+    """Parse plain-language travel text into Preferences fields without planning an itinerary."""
+    text = body.text.strip()[:600]
+    if not text:
+        return _error_body(422, "validation", "Text must not be empty.")
+
+    settings = get_settings()
+    use_llm = settings.recommender_mode == "live" and bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    parsed = parse_preferences(text, date.today(), llm=gemini_nl if use_llm else None)
+    preferences = {k: v for k, v in parsed.preferences.items() if k in _NL_PREFERENCE_FIELDS}
+
+    return NlParseOut(
+        preferences=preferences,
+        missing=parsed.missing,
+        assumptions=parsed.assumptions,
+        source=parsed.source,
+    )
+
+
+@router.get("/api/results")
+def get_results():
+    """Return evaluation/results.json unchanged, or HTTP 404 when no results exist yet."""
+    path = _results_file()
+    if not path.is_file():
+        return _error_body(404, "not_found", "No evaluation results yet.")
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return _error_body(500, "internal", f"Could not read evaluation results: {e}")
+
+    return JSONResponse(content=data)
 
 
 # traces
