@@ -26,6 +26,8 @@ from .events.store import make_event_store
 from .monitor.loop import MonitorLoop
 from .reminders.routes import ReminderDispatcher
 from .reminders.routes import router as reminders_router
+from .push.routes import router as push_router
+from .push.service import make_push_service
 from .observability import TraceMiddleware, configure_trace_store
 from .runtime.mode import RuntimeState, set_runtime
 from .runtime.routes import router as runtime_router
@@ -85,6 +87,9 @@ def create_app() -> FastAPI:
     set_runtime(app.state.runtime)
     app.state.monitor_loop = MonitorLoop(app.state.monitor, app.state.runtime)
     app.state.reminders = ReminderDispatcher(repository)
+    app.state.push, app.state.push_reason = make_push_service()
+    app.state.reminders.push = app.state.push
+    app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
@@ -101,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(events_router)
     app.include_router(learning_router)
     app.include_router(reminders_router)
+    app.include_router(push_router)
 
     if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead
         @app.get("/")

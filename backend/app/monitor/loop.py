@@ -52,6 +52,9 @@ class MonitorLoop:
         self.last_proposals: list[str] = []
         self.last_skipped: list[dict] = []
         self.ticks = 0
+        # Called with the checked time after every step that had a clock (main.py: dispatch due reminders), so
+        # notifications appear without n8n. Its failure is logged and reported in `warnings`, never raised.
+        self.after_step: Optional[Callable[[datetime], None]] = None
 
     # -- which trips ----------------------------------------------------------------
     def active_ids(self, now: datetime) -> list[str]:
@@ -128,6 +131,13 @@ class MonitorLoop:
                         warnings += [f"{itinerary_id}: {w}" for w in state.get("warnings", [])]
 
                     s.output = {"checked": len(targets), "proposals_created": created, "skipped": skipped}
+
+            if self.after_step is not None:
+                try:
+                    self.after_step(now)
+                except Exception as e:
+                    logger.exception("Monitor after-step hook failed")
+                    warnings.append(f"reminders: {type(e).__name__}: {e}")
 
             return self._record(trigger, now, targets, created, skipped, warnings, trace_id, error)
 

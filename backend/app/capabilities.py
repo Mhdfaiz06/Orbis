@@ -10,6 +10,11 @@ FastAPI 0.141 keeps included routers as nested objects in `app.routes` (no `path
 
 import logging
 import os
+import threading
+import time
+from typing import Callable, Optional
+
+import requests
 
 from fastapi import APIRouter, FastAPI, Request
 
@@ -18,7 +23,6 @@ router = APIRouter()
 
 FEATURE_PATHS = {
     "mode": "/api/mode",
-    "sim": "/api/sim/events",
     "live": "/api/itineraries/{itinerary_id}/position",
     "reminders": "/api/reminders/dispatch",
     "push": "/api/push/subscribe",
@@ -28,7 +32,38 @@ FEATURE_PATHS = {
     "split": "/api/itineraries/{itinerary_id}/split",
     "groups": "/api/trips",
     "agent": "/api/agent/graph",
+    "events": "/api/events",
+    "learning": "/api/learning/summary",
 }
+
+# `sim` is not a backend route any more (decision C1: the simulator is a separate service). It is on when the backend
+# has the mode switch AND the simulator at SIM_URL answers GET /health, checked with a short timeout and cached.
+SIM_CHECK_TIMEOUT_S = 1.0
+SIM_CHECK_TTL_S = 15.0
+_sim_cache: dict[str, tuple[float, bool]] = {}
+_sim_lock = threading.Lock()
+
+
+def _http_ok(url: str) -> bool:
+    try:
+        return requests.get(url, timeout=SIM_CHECK_TIMEOUT_S).ok
+    except requests.RequestException:
+        return False
+
+
+def simulator_answers(sim_url: Optional[str], probe: Optional[Callable[[str], bool]] = None,
+                      clock: Callable[[], float] = time.monotonic) -> bool:
+    probe = probe or _http_ok  # looked up at call time, so tests can replace _http_ok
+    if not sim_url:
+        return False
+    with _sim_lock:
+        hit = _sim_cache.get(sim_url)
+        if hit and clock() - hit[0] < SIM_CHECK_TTL_S:
+            return hit[1]
+    ok = probe(sim_url.rstrip("/") + "/health")
+    with _sim_lock:
+        _sim_cache[sim_url] = (clock(), ok)
+    return ok
 
 
 def registered_paths(app: FastAPI) -> set:
@@ -42,8 +77,9 @@ def registered_paths(app: FastAPI) -> set:
     return have
 
 
-def detect_features(have: set) -> dict[str, bool]:
+def detect_features(have: set, sim_url: Optional[str] = None) -> dict[str, bool]:
     features = {name: path in have for name, path in FEATURE_PATHS.items()}
+    features["sim"] = features["mode"] and simulator_answers(sim_url)
     features["traffic_google"] = (os.getenv("TRAFFIC_PROVIDER") or "").strip().lower() == "google" and bool(
         (os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
     )
@@ -52,4 +88,5 @@ def detect_features(have: set) -> dict[str, bool]:
 
 @router.get("/api/capabilities")
 def capabilities(request: Request):
-    return {"version": 2, "features": detect_features(registered_paths(request.app))}
+    runtime = getattr(request.app.state, "runtime", None)
+    return {"version": 2, "features": detect_features(registered_paths(request.app), getattr(runtime, "sim_url", None))}

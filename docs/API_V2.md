@@ -22,7 +22,7 @@ This file is the only agreement between the app (Faiz) and the modules that Laks
   "features": {
     "mode": false, "sim": false, "live": false, "reminders": false, "push": false,
     "checkup": false, "nl_parse": false, "results": false, "split": false,
-    "traffic_google": false, "groups": true, "agent": true
+    "traffic_google": false, "groups": true, "agent": true, "events": false, "learning": false
   }
 }
 ```
@@ -30,7 +30,7 @@ This file is the only agreement between the app (Faiz) and the modules that Laks
 | Feature | On when this path exists | Owner (proposed) |
 |---|---|---|
 | `mode` | `/api/mode` | Lakshmi |
-| `sim` | `/api/sim/events` | Lakshmi |
+| `sim` | `/api/mode` exists **and** the simulator service at `SIM_URL` answers `GET /health` (1 s timeout, cached 15 s). The backend has no `/api/sim/*` routes (section 4) | Lakshmi |
 | `live` | `/api/itineraries/{itinerary_id}/position` | Vinayak |
 | `reminders` | `/api/reminders/dispatch` | Lakshmi |
 | `push` | `/api/push/subscribe` | Lakshmi |
@@ -39,6 +39,8 @@ This file is the only agreement between the app (Faiz) and the modules that Laks
 | `results` | `/api/results` | Meenakshi |
 | `split` | `/api/itineraries/{itinerary_id}/split` | Vinayak (optional) |
 | `traffic_google` | `TRAFFIC_PROVIDER=google` and `GOOGLE_MAPS_API_KEY` are set | Vinayak |
+| `events` | `/api/events` | Lakshmi |
+| `learning` | `/api/learning/summary` | Lakshmi |
 | `groups`, `agent` | already in the repo | done |
 
 Faiz adds this endpoint (about 15 lines, a sketch, not yet run):
@@ -174,7 +176,7 @@ The phone (Live mode) or the simulator (Simulation mode) sends a position; the b
 
 Owner: Lakshmi (reminder engine, dispatch, n8n flow).
 
-**Check-up.** `GET /api/itineraries/{itinerary_id}/checkup` returns plain checks on the current plan, an empty list when all is well:
+**Check-up.** `GET /api/itineraries/{itinerary_id}/checkup` returns plain checks on the current plan, an empty list when all is well. It reports stops that are closed (`warn`) or close soon after the planned arrival (`info`) from the conditions report, the day check-up once the day's third stop is done (`info`), and one `info` line when conditions cannot be read. Unknown itinerary: `404`.
 
 ```json
 [{"id": "closed_day2_munnar_070", "severity": "warn", "text": "Mattupetty Dam is closed on day 2.", "day": 2}]
@@ -182,7 +184,16 @@ Owner: Lakshmi (reminder engine, dispatch, n8n flow).
 
 `severity` is `info` or `warn`; `day` is a number or `null`.
 
-**Dispatch.** `POST /api/reminders/dispatch` with header `X-Monitor-Token`, no body. Stores every reminder that is due in the last 5 minutes (once only, by reminder id), pushes it to subscribed phones, and returns the new notifications as a list. n8n calls it every minute in Live; the simulator calls it after every virtual step. No token gives `401 unauthorized`; no `MONITOR_TOKEN` on the server gives `503 unavailable`.
+**Dispatch.** `POST /api/reminders/dispatch` with header `X-Monitor-Token`; the body is optional (`{"itinerary_ids": ["abc"]}` limits it to those trips; without it, every trip with a day today). Each due reminder is sent once (by itinerary, version and reminder key), stored as a notification, and pushed to subscribed phones when push is set up. Answer (changed in integration-v2 to Lakshmi's implemented shape):
+
+```json
+{"now": "2026-12-19T08:50:00", "count": 1, "reminders": [{"kind": "leave_now", "key": "leave_now:1:munnar_032", "day": 1,
+  "poi_id": "munnar_032", "name": "Devi Malai", "at": "2026-12-19T08:45:00", "leave_by": "2026-12-19T09:00:00",
+  "arrive_at": "2026-12-19T09:27:00", "message": "Leave in 10 min (by 09:00) to reach Devi Malai at 09:27 (27 min drive).",
+  "itinerary_id": "abc", "version": 1}]}
+```
+
+The monitor loop dispatches after every check by itself, so notifications appear without n8n; n8n may still call it. No token gives `401 unauthorized`; no `MONITOR_TOKEN` on the server gives `503 unavailable`. Kinds today: `leave_now` and `checkup`.
 
 **Notifications.** `GET /api/notifications?itinerary_id=abc&since=12` returns notifications with `id` greater than `since`, oldest first, at most 50. The app polls this every 5 seconds, so it is the guaranteed channel even when push is blocked.
 
@@ -200,8 +211,8 @@ Owner: Lakshmi (reminder engine, dispatch, n8n flow).
 
 | Call | Answer |
 |---|---|
-| `GET /api/push/key` | `{"key": "<VAPID public key>"}`, or `503 unavailable` with a message when push is not set up |
-| `POST /api/push/subscribe` with the browser's `PushSubscription` JSON (`endpoint`, `keys`) | `{"ok": true}`; a body without `endpoint` gives `422` |
+| `GET /api/push/key` | `{"key": "<VAPID public key>"}`, or `503 unavailable` "Push notifications are not set up on this server." when `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` are not set or the optional package `pywebpush` is missing |
+| `POST /api/push/subscribe` with the browser's `PushSubscription` JSON (`endpoint`, `keys`) | `{"ok": true}`; a body without an `https` `endpoint` gives `422`; `503` when push is not set up. Subscriptions are kept in memory (lost on restart) |
 
 The push message itself is `{"title": "...", "body": "...", "tag": "<kind>"}`. A dead phone (HTTP 404 or 410) is removed and must not stop delivery to the others.
 

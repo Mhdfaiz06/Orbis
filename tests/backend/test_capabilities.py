@@ -3,10 +3,14 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.capabilities import FEATURE_PATHS, registered_paths, router as capabilities_router
+from backend.app import capabilities as caps
+from backend.app.capabilities import FEATURE_PATHS, registered_paths, router as capabilities_router, simulator_answers
 
+# events and learning added in integration-v2 (docs/webapp/4_CLAUDE_CODE_PROMPT.md step 1.5, docs/API_V2.md section 2)
 KEYS = {"mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google",
-        "groups", "agent"}
+        "groups", "agent", "events", "learning"}
+
+# tests/conftest.py (offline_simulator_probe) makes the simulator probe answer 'down' by default.
 
 
 def test_capabilities_shape(client):
@@ -85,3 +89,38 @@ def test_route_inside_an_included_router_is_detected():
     app.include_router(sub)
 
     assert TestClient(app).get("/api/capabilities").json()["features"]["nl_parse"] is True
+
+
+def test_merged_server_reports_every_module_truthfully(client):
+    features = client.get("/api/capabilities").json()["features"]
+    for name in ("mode", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "groups", "agent",
+                 "events", "learning"):
+        assert features[name] is True, name
+    assert features["sim"] is False  # the simulator is not answering in tests
+
+
+def test_sim_is_on_only_when_the_simulator_answers(client, monkeypatch):
+    monkeypatch.setattr(caps, "_http_ok", lambda url: url.endswith("/health"))
+    caps._sim_cache.clear()
+    assert client.get("/api/capabilities").json()["features"]["sim"] is True
+
+
+def test_sim_needs_the_mode_route():
+    assert caps.detect_features(set(), "http://sim.test")["sim"] is False
+
+
+def test_simulator_probe_is_cached():
+    calls = []
+    now = [100.0]
+
+    def probe(url):
+        calls.append(url)
+        return True
+
+    assert simulator_answers("http://sim.test", probe, lambda: now[0]) is True
+    assert simulator_answers("http://sim.test", probe, lambda: now[0]) is True
+    assert calls == ["http://sim.test/health"]
+    now[0] += caps.SIM_CHECK_TTL_S + 1
+    simulator_answers("http://sim.test", probe, lambda: now[0])
+    assert len(calls) == 2
+    assert simulator_answers(None, probe) is False

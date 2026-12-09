@@ -275,21 +275,26 @@ def itinerary_conditions(itinerary_id: str, refresh: bool = Query(False), monito
 
     try:
         with trace():
-            stored = monitor.repository.get(itinerary_id)
-            now = _now(monitor)
-            defaults, calendar, metas, closures = monitor.condition_inputs(stored)
-
-            for closure in closures:
-                if closure["poi_id"] in metas:
-                    metas[closure["poi_id"]]["closures"].append(closure)
-
-            first = stored.itinerary.trip_request.start_date
-            dates = [first + timedelta(days=d - 1) for d in sorted(stored.itinerary.daily_routes)]
-            forecast = monitor.forecast(stored, dates, now.date())
-            return build_itinerary_conditions(stored, forecast, calendar, defaults=defaults, metas=metas, now=now,
-                                              stage_hook=conditions_hook)
+            return compute_conditions(monitor, monitor.repository.get(itinerary_id))
     except Exception as e:
         return _error(e)
+
+
+def compute_conditions(monitor: MonitorService, stored) -> dict:
+    """Conditions for every stop of a stored itinerary, in the ConditionsOut shape (also used by GET .../checkup)."""
+
+    now = _now(monitor)
+    defaults, calendar, metas, closures = monitor.condition_inputs(stored)
+
+    for closure in closures:
+        if closure["poi_id"] in metas:
+            metas[closure["poi_id"]]["closures"].append(closure)
+
+    first = stored.itinerary.trip_request.start_date
+    dates = [first + timedelta(days=d - 1) for d in sorted(stored.itinerary.daily_routes)]
+    forecast = monitor.forecast(stored, dates, now.date())
+    return build_itinerary_conditions(stored, forecast, calendar, defaults=defaults, metas=metas, now=now,
+                                      stage_hook=conditions_hook)
 
 
 # dev: mocked weather for the demo
