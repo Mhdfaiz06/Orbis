@@ -346,7 +346,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {
@@ -522,4 +522,68 @@ export interface LearningSummary {
   events: number;
   simulated_share: number;
   last_run: string | null;
+}
+
+/** One field's origin in a curated place (docs/API_V2.md section 7b). */
+export interface Provenance {
+  source: string;
+  fetched_at: string | null;
+  confidence: "source" | "rule" | "llm" | "verified" | string;
+}
+
+export interface OpeningPeriod {
+  day: "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+  open: string;
+  close: string;
+}
+
+/** A place after the six-stage conflation. Unknown fields are null. */
+export interface CuratedPlace {
+  id: string;
+  name: string | null;
+  lat: number | null;
+  lon: number | null;
+  names_alt: string[];
+  address: { line: string; parts: Record<string, string> } | null;
+  category: string | null;
+  subcategory: string | null;
+  phone: string | null;
+  website: string | null;
+  opening_hours: { periods: OpeningPeriod[]; open_now: boolean | null; special_days: string[]; text: string[] } | null;
+  entry_fee: { amount: number | null; currency: string | null; per: string | null; notes: string | null; source: string } | null;
+  booking: { url: string; required: boolean | null; source: string } | null;
+  rating: number | null;
+  rating_count: number | null;
+  price_level: string | null;
+  status: string | null;
+  maps_url: string | null;
+  tags: string[];
+  safety: string | null;
+  accessibility: string | null;
+  monsoon_risk: string | null;
+  source_ids: Record<string, string>;
+  provenance: Record<string, Provenance>;
+  conflicts: { field: string; chosen: unknown; chosen_source: string; other: unknown; other_source: string }[];
+  match_log: Record<string, unknown>[];
+  requires_verification: boolean;
+  verification_reasons: string[];
+  completeness: number;
+  fetched_at: string | null;
+}
+
+/** GET /api/places/{poi_id} */
+export interface PlaceDetails {
+  place: CuratedPlace;
+  stale: boolean;
+  enrichment: "done" | "pending" | "base_only" | "cap_reached" | string;
+  cache: "hit" | "miss" | "stale" | "none" | string;
+  fetched_at: string | null;
+  expires_at: string | null;
+}
+
+/** GET /api/places/review items */
+export interface PlaceReviewItem extends PlaceDetails {
+  poi_id: string;
+  raw: { source: string; payload: unknown; fetched_at: string }[];
+  reviews: { action: string; fields: Record<string, unknown>; note: string; at: string }[];
 }

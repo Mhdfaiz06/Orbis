@@ -119,3 +119,14 @@ test("check-up lists an injected closure; push key is 503 in demo; results are a
   const results = await runtime.getResults();
   equal(results.placeholder, true, "placeholder flag");
 });
+
+test("demo place details: only what the plan knows, unknowns stay null, flagged as demo data", async () => {
+  const { runtime } = setup();
+  const visit = MOCK_PLAN.itinerary.days[0].visits[0];
+  const details = await runtime.getPlace(visit.poi_id);
+  equal([details.place.name, details.place.phone, details.place.rating, details.place.entry_fee], [visit.name, null, null, null], "no invented contact or rating");
+  equal([details.place.requires_verification, details.place.verification_reasons], [true, ["demo_data"]], "flagged");
+  equal(details.place.provenance.website.source, "demo", "website marked as example");
+  await rejects(runtime.getPlace("nope"), (e) => equal((e as ApiError).status, 404, "unknown"), "404");
+  await rejects(runtime.reviewPlace(visit.poi_id, { action: "approve" }, ""), (e) => equal((e as ApiError).status, 401, "no token"), "401");
+});

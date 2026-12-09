@@ -90,7 +90,7 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 15, "all 15 features on in mock (events, learning and discover added in integration-v2)");
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 16, "all 16 features on in mock (events, learning, discover, places added in integration-v2)");
 
     // Layout: bottom bar on phones, left rail on wide screens.
     const bar = await page.locator(".tab-bar").boundingBox();

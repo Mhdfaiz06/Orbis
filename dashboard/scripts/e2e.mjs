@@ -490,6 +490,21 @@ for (const width of [390, 900, 1280]) {
   }, { width, height: 900 });
 }
 
+for (const width of [390, 1280]) {
+  await test(`places review page at ${width} px: queue, sources, approve with the token`, async (page) => {
+    await page.goto(BASE);
+    await page.getByRole("button", { name: "Places", exact: true }).click();
+    await page.getByTestId("review-item").first().waitFor();
+    assert.match(await page.getByTestId("review-item").first().textContent(), /demo_data/);
+    await page.getByTestId("review-token").fill("console-token");
+    await page.getByTestId("review-approve").first().click();
+    await page.getByTestId("review-empty").waitFor();
+    const o = await overflow(page);
+    assert.ok(!o.scroll && o.offenders.length === 0, `overflow on the places page: ${o.offenders.join(", ")}`);
+    await page.screenshot({ path: `${OUT}places-${width}.png`, fullPage: true });
+  }, { width, height: 900 });
+}
+
 await browser.close();
 await server.close();
 

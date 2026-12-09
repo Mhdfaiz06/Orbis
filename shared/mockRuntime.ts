@@ -17,6 +17,8 @@ import type {
   DiscoverItem,
   DispatchResult,
   LearningSummary,
+  PlaceDetails,
+  PlaceReviewItem,
   FeatureName,
   Health,
   Itinerary,
@@ -35,7 +37,7 @@ import type {
 
 export const FEATURES: FeatureName[] = [
   "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
-  "events", "learning", "discover",
+  "events", "learning", "discover", "places",
 ];
 
 /** `?mock=1`: every feature on. */
@@ -639,6 +641,43 @@ export class MockRuntime implements RuntimeApi {
       hidden_gem: i % 5 === 4,
       day: s.slot.day,
     }));
+  }
+
+  /** Demo place details: only what the example plan knows (name, position, category) plus clearly marked example
+   * hours and the official Kerala Tourism site; phone, rating and fee stay unknown. Flagged "demo_data" so the
+   * "unverified" tag shows. No real contact details are invented. */
+  async getPlace(poiId: string): Promise<PlaceDetails> {
+    await this.wait();
+    const visit = this.plan().days.flatMap((d) => d.visits).find((v) => v.poi_id === poiId);
+    if (!visit) throw new ApiError("not_found", `Place ${poiId} not found.`, 404);
+    const at = `${this.plan().days[0]?.date ?? deviceNow().date}T08:00:00`;
+    const demo = { source: "demo", fetched_at: at, confidence: "source" };
+    const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+    const place = {
+      id: poiId, name: visit.name, lat: visit.lat, lon: visit.lon, names_alt: [], address: null,
+      category: visit.category, subcategory: null, phone: null, website: "https://www.keralatourism.org",
+      opening_hours: { periods: days.map((day) => ({ day, open: visit.arrival < "09:00" ? visit.arrival : "09:00", close: "17:30" })), open_now: null, special_days: [], text: [] },
+      entry_fee: null, booking: null, rating: null, rating_count: null, price_level: null, status: "OPERATIONAL",
+      maps_url: null, tags: [], safety: null, accessibility: null, monsoon_risk: visit.outdoor ? "medium" : null,
+      source_ids: {}, provenance: { name: demo, website: demo, opening_hours: demo, status: demo, category: { ...demo, confidence: "rule" } },
+      conflicts: [], match_log: [], requires_verification: true, verification_reasons: ["demo_data"], completeness: 0.4, fetched_at: at,
+    };
+    return { place, stale: false, enrichment: "base_only", cache: "hit", fetched_at: at, expires_at: null };
+  }
+
+  async getPlaceReview(): Promise<PlaceReviewItem[]> {
+    await this.wait();
+    const first = this.plan().days[0]?.visits[0];
+    if (!first) return [];
+    const details = await this.getPlace(first.poi_id);
+    return [{ ...details, poi_id: first.poi_id, raw: [], reviews: [] }];
+  }
+
+  async reviewPlace(poiId: string, body: { action: "approve" | "edit"; fields?: Record<string, unknown> }, token: string): Promise<PlaceDetails> {
+    await this.wait();
+    if (!token) throw new ApiError("unauthorized", "Missing or wrong X-Monitor-Token.", 401);
+    const details = await this.getPlace(poiId);
+    return { ...details, place: { ...details.place, ...(body.fields ?? {}), requires_verification: false, verification_reasons: [] } };
   }
 
   async getLearningSummary(): Promise<LearningSummary> {

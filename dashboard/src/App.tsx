@@ -13,6 +13,7 @@ import { MOCK_PLAN, MOCK_POIS, MockBackend, mockRequested } from "@shared/mock";
 import { groupApi, savedMembership } from "@shared/groups";
 import { FitsContext, GroupStart, MembersPanel, fitsByName, type Membership, type TripView } from "./groups/GroupPanel";
 import { PipelineView } from "./pipeline/PipelineView";
+import { PlacesReview } from "./places/PlacesReview";
 import type { ConditionsReport, Itinerary, PlanRequest, PlanResponse, PoiSummary, Proposal, Suggestion } from "@shared/types";
 
 /** Pending proposals can also come from the scheduled monitor (n8n), so they are polled. */
@@ -47,7 +48,7 @@ const STAGES: [number, string][] = [
   [26, "Still working. Live ranking can take up to a minute."],
 ];
 
-type View = "plan" | "pipeline";
+type View = "plan" | "pipeline" | "places";
 type DayTab = number | "all";
 type Drawer = "none" | "history" | "add";
 
@@ -406,11 +407,16 @@ export default function App() {
           <button type="button" className={view === "pipeline" ? "nav on" : "nav"} aria-current={view === "pipeline"} onClick={() => setView("pipeline")}>
             Pipeline
           </button>
+          <button type="button" className={view === "places" ? "nav on" : "nav"} aria-current={view === "places"} onClick={() => setView("places")}>
+            Places
+          </button>
         </nav>
         {mock && <span className="mode">Example data</span>}
       </header>
 
-      {view === "pipeline" ? (
+      {view === "places" ? (
+        <PlacesReview example={mock} />
+      ) : view === "pipeline" ? (
         <PipelineView example={mock} />
       ) : (
         <FitsContext.Provider value={groupTrip ? fitsByName(tripView) : null}>

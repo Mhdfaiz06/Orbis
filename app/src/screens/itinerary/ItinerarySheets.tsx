@@ -10,6 +10,7 @@ import { ErrorLine, Spinner } from "../../ui/Feedback";
 import { Skeleton } from "../../ui/Brand";
 import { Sheet } from "../../ui/Sheet";
 import { DURATIONS, moveToDay, setDuration } from "./editActions";
+import PlaceDetails from "./PlaceDetails";
 
 interface StopSheetProps {
   editor: Editor;
@@ -18,10 +19,12 @@ interface StopSheetProps {
   day: number;
   index: number;
   onClose: () => void;
+  /** Show the curated place details (capability `places`). */
+  showPlace?: boolean;
 }
 
 /** Remove, Replace, Move to another day, Change how long. */
-export function StopSheet({ editor, itinerary, visit, day, onClose }: StopSheetProps) {
+export function StopSheet({ editor, itinerary, visit, day, onClose, showPlace = false }: StopSheetProps) {
   const [view, setView] = useState<"menu" | "day" | "duration">("menu");
   const [minutes, setMinutes] = useState(visit.stay_minutes);
   const otherDays = itinerary.days.filter((d) => d.day !== day);
@@ -40,6 +43,7 @@ export function StopSheet({ editor, itinerary, visit, day, onClose }: StopSheetP
           <p className="muted small sheet-sub">
             Day {day} · {visit.arrival}–{visit.departure} · {categoryLabel(visit.category)}
           </p>
+          {showPlace && <PlaceDetails poiId={visit.poi_id} date={itinerary.days.find((d) => d.day === day)?.date ?? itinerary.days[0].date} />}
           {visit.locked && <p className="small">This stop is locked, so it cannot be moved or removed.</p>}
           <button type="button" className="menu-item" onClick={() => remove(true)} disabled={visit.locked} data-testid="action-replace">
             Replace with another place
