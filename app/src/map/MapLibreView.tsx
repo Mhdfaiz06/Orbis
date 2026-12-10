@@ -90,6 +90,18 @@ export default function MapLibreView(props: MapViewProps) {
       userPanned.current = true;
       latest.current.onUserPan?.();
     };
+    // right-click, or a 600 ms press without moving (touch): a point for "Set simulated location here"
+    m.on("contextmenu", (e) => latest.current.onLongPress?.(e.lngLat.lat, e.lngLat.lng));
+    let press: number | undefined;
+    m.on("touchstart", (e) => {
+      if (e.originalEvent.touches.length !== 1) return;
+      const at = e.lngLat;
+      press = window.setTimeout(() => latest.current.onLongPress?.(at.lat, at.lng), 600);
+    });
+    const cancel = () => window.clearTimeout(press);
+    m.on("touchend", cancel);
+    m.on("touchmove", cancel);
+    m.on("dragstart", cancel);
     m.on("dragstart", onUser);
     m.on("rotatestart", onUser);
     m.on("zoomstart", onUser);
@@ -156,6 +168,14 @@ export default function MapLibreView(props: MapViewProps) {
 
   // route, stops, colours
   useEffect(draw, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour]);
+  // a faster clock widens the view a little (spec 8): the next turns stay on screen
+  useEffect(() => {
+    const m = map.current;
+    if (!m || props.mode !== "navigate" || userPanned.current) return;
+    m.easeTo({ zoom: NAV_ZOOM - (props.zoomOut ?? 0), duration: props.reducedMotion ? 0 : 600 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.zoomOut]);
+
   // a swapped route fades in (camera and arrow stay as they are)
   useEffect(() => {
     const m = map.current;
@@ -231,7 +251,7 @@ export default function MapLibreView(props: MapViewProps) {
       center: [t.lon, t.lat],
       bearing: t.heading,
       pitch: p.reducedMotion ? 0 : NAV_PITCH,
-      zoom: force ? NAV_ZOOM : Math.max(m.getZoom(), 15),
+      zoom: force ? NAV_ZOOM - (p.zoomOut ?? 0) : Math.max(m.getZoom(), 15 - (p.zoomOut ?? 0)),
       padding: { ...safePadding(m, p), top: Math.round(m.getContainer().clientHeight * 0.35) },
       duration: p.reducedMotion ? 0 : ms ?? 800,
       easing: (x) => x,

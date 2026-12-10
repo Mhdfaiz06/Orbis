@@ -12,6 +12,7 @@ KINDS = (
     "traffic",
     "closure",
     "crowd",
+    "vehicle",
     "traveller",
     "scenario",
     "reset",

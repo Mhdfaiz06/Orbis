@@ -47,6 +47,8 @@ export interface MapViewProps {
   padding: MapPadding;
   /** The overview camera refits when this changes (day, plan version). */
   fitKey: string;
+  /** Navigation: zoom levels out from the close-up (higher clock speeds see further ahead). */
+  zoomOut?: number;
   /** Bumps when the route is swapped (a reroute): the new line fades in. */
   routeKey?: number;
   /** Navigation: re-follow the traveller after the user panned away (bump to recenter). */
@@ -54,6 +56,8 @@ export interface MapViewProps {
   /** Navigation: the user moved the map by hand (show the Recenter button). */
   onUserPan?: () => void;
   onStopClick?: (id: string) => void;
+  /** Long-press (touch) or right-click on the map: a point (Simulation: "Set simulated location here"). */
+  onLongPress?: (lat: number, lon: number) => void;
   /** Milliseconds between position updates; the arrow and camera animate over it (no jumps). */
   followMs?: number;
   reducedMotion?: boolean;

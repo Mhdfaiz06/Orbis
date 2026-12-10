@@ -1,7 +1,7 @@
 // Navigation mode UI over the map (docs/webapp/5_MAPS_UX_PROMPT.md): next-maneuver banner (icon, distance, street),
 // bottom bar (ETA, remaining distance and time, next stop, End), Recenter after a pan, "Arrived at X" and the dwell
 // timer at a stop. Limits are said plainly: the screen must stay on and the app in front.
-import { distanceText, maneuverIcon } from "@shared/navigation";
+import { distanceText, maneuverIcon, showThen, type NavLeg } from "@shared/navigation";
 import { duration, toMinutes } from "@shared/format";
 import { Icon } from "../shell/icons";
 import Maneuver from "./Maneuver";
@@ -18,14 +18,20 @@ interface Props {
   voiceSupported: boolean;
   /** The Reroute button (absent while a reroute card is open). */
   onReroute?: () => void;
+  /** Simulation: "voice is off above 10x". */
+  voiceNote?: string | null;
+  /** Simulation: the clock chip with a quick 1x / 10x / 60x switch. */
+  sim?: { speed: number; paused: boolean; setSpeed: (x: number) => void } | null;
 }
+
+const SPEEDS = [1, 10, 60];
 
 function addMinutes(hhmm: string, minutes: number): string {
   const m = (toMinutes(hhmm) + Math.round(minutes)) % (24 * 60);
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
-export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported, onReroute }: Props) {
+export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported, onReroute, voiceNote, sim }: Props) {
   const { leg, progress, arrival } = nav;
   const step = leg && progress ? leg.steps[progress.next] : undefined;
   const after = leg && progress ? leg.steps[progress.next + 1] : undefined;
@@ -56,7 +62,11 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
                 {distanceText(progress.toNext_m)}
               </strong>
               <span data-testid="nav-instruction">{step.instruction}</span>
-              {after && after.type !== "arrive" && progress.toNext_m < 400 && <span className="nav-then">Then {after.instruction.toLowerCase()}</span>}
+              {after && after.type !== "arrive" && showThen(nav.leg as NavLeg, progress, realMps(sim)) && (
+                <span className="nav-then" data-testid="nav-then">
+                  Then {after.instruction.toLowerCase()}
+                </span>
+              )}
             </div>
           </>
         ) : (
@@ -69,7 +79,26 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
       {arrival && arrival.at > 0 && (
         <div className="nav-toast" role="status" data-testid="nav-arrived">
           Arrived at {arrival.name}
+          {arrival.simAt ? ` · ${arrival.simAt}` : ""}
         </div>
+      )}
+
+      {sim && (
+        <div className="nav-sim" role="group" aria-label="Simulated clock speed" data-testid="nav-sim">
+          <span className="clock-chip clock-sim" data-testid="nav-sim-chip">
+            Sim {sim.paused ? "paused" : `${sim.speed}×`}
+          </span>
+          {SPEEDS.map((x) => (
+            <button key={x} type="button" className={`chip${!sim.paused && sim.speed === x ? " is-selected" : ""}`} aria-pressed={!sim.paused && sim.speed === x} onClick={() => sim.setSpeed(x)} data-testid={`nav-speed-${x}`}>
+              {x}×
+            </button>
+          ))}
+        </div>
+      )}
+      {voiceNote && (
+        <p className="nav-voice-note small" data-testid="nav-voice-note">
+          {voiceNote}
+        </p>
       )}
 
       <div className="nav-side">
@@ -114,4 +143,9 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
       </div>
     </>
   );
+}
+
+/** Real metres per second of the car: 50 km/h times the clock speed in Simulation (assumed 50 km/h in Live). */
+function realMps(sim: Props["sim"]): number {
+  return (50 / 3.6) * (sim && !sim.paused ? sim.speed : 1);
 }

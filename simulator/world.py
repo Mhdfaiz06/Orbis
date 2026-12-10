@@ -15,6 +15,7 @@ from typing import Optional
 from .clock import Clock
 from .events import EventLog, WorldEvent
 from .tracker import Stop, Traveller, demo_stops
+from .vehicle import Segment, Vehicle, public
 
 # Same values as backend WeatherCondition (backend/app/scheduling/models.py).
 CONDITIONS = ("clear", "cloudy", "rain", "heavy_rain", "storm", "hot", "unknown")
@@ -63,6 +64,7 @@ class World:
         self.closures: list[dict] = []
         self.crowd: list[dict] = []
         self.travellers: dict[str, Traveller] = {}
+        self.vehicle: Optional[Vehicle] = None  # the car the person drives (one per world)
 
     def _record(self, kind: str, message: str, **data) -> None:
         self.log.add(WorldEvent(kind=kind, message=message, virtual_at=self.clock.now(),
@@ -189,11 +191,77 @@ class World:
         return t.to_dict()
 
     def position_for(self, itinerary_id: str) -> Optional[dict]:
+        """The vehicle when it drives this trip; else this trip's timetable traveller; else an unassigned vehicle."""
         with self.lock:
+            v = self.vehicle
+            if v is not None and v.itinerary_id == itinerary_id:
+                return public(v.position(self.clock.now(), self.traffic))
             t = self.travellers.get(itinerary_id)
-            if t is None:
-                return None
-            return t.position(self.clock.now(), self.traffic_factor)
+            if t is not None:
+                return t.position(self.clock.now(), self.traffic_factor)
+            if v is not None and v.itinerary_id is None:
+                return {**public(v.position(self.clock.now(), self.traffic)), "itinerary_id": itinerary_id}
+            return None
+
+    # -- vehicle -------------------------------------------------------------
+    def set_vehicle(self, lat: float, lon: float, speed_kmh: Optional[float] = None,
+                    itinerary_id: Optional[str] = None) -> dict:
+        """Put the parked vehicle at a point (the start chosen on the panel), creating it if needed."""
+        if not (-90 <= float(lat) <= 90 and -180 <= float(lon) <= 180):
+            raise ValueError("lat/lon out of range")
+        with self.lock:
+            v = self.vehicle
+            if v is None:
+                v = self.vehicle = Vehicle(lat, lon, speed_kmh if speed_kmh is not None else 50.0, itinerary_id)
+            else:
+                v.move_to(lat, lon)
+                if speed_kmh is not None:
+                    v.set_speed(speed_kmh, self.clock.now(), self.traffic)
+                if itinerary_id is not None:
+                    v.itinerary_id = itinerary_id
+            self._record("vehicle", f"vehicle parked at {float(lat):.5f},{float(lon):.5f}", lat=float(lat), lon=float(lon))
+            return self.vehicle_dict()
+
+    def _need_vehicle(self) -> Vehicle:
+        if self.vehicle is None:
+            raise ValueError("there is no vehicle; set a start point first")
+        return self.vehicle
+
+    def vehicle_drive(self, itinerary_id: str, segments: list[dict]) -> dict:
+        parsed = [Segment.from_dict(x) for x in segments]
+        with self.lock:
+            v = self._need_vehicle()
+            v.drive(parsed, self.clock.now(), self.traffic, itinerary_id=str(itinerary_id))
+            stops = sum(1 for x in parsed if x.kind == "drive")
+            self._record("vehicle", f"vehicle driving {itinerary_id}: {stops} leg(s) at {v.speed_kmh:g} km/h",
+                         itinerary_id=str(itinerary_id), legs=stops)
+            return self.vehicle_dict()
+
+    def vehicle_reroute(self, segments: list[dict]) -> dict:
+        parsed = [Segment.from_dict(x) for x in segments]
+        with self.lock:
+            v = self._need_vehicle()
+            v.reroute(parsed, self.clock.now(), self.traffic)
+            self._record("vehicle", f"vehicle rerouted ({len(parsed)} segment(s))")
+            return self.vehicle_dict()
+
+    def vehicle_park(self) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.park(self.clock.now(), self.traffic)
+            self._record("vehicle", "vehicle parked")
+            return self.vehicle_dict()
+
+    def vehicle_speed(self, speed_kmh: float) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.set_speed(speed_kmh, self.clock.now(), self.traffic)
+            self._record("vehicle", f"vehicle speed {v.speed_kmh:g} km/h")
+            return self.vehicle_dict()
+
+    def vehicle_dict(self) -> Optional[dict]:
+        with self.lock:
+            return self.vehicle.to_dict(self.clock.now(), self.traffic) if self.vehicle else None
 
     # -- whole world -------------------------------------------------------
     def reset(self) -> None:
@@ -213,6 +281,7 @@ class World:
                 "crowd": list(self.crowd),
                 "travellers": [{"itinerary_id": i, "style": t.style, "position": self.position_for(i)}
                                for i, t in self.travellers.items()],
+                "vehicle": self.vehicle_dict(),
                 "log": [e.to_dict() for e in self.log.items()][-50:],
             }
 

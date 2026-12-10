@@ -30,6 +30,7 @@ export default function LeafletView(props: MapViewProps) {
     }).addTo(m);
     m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     layer.current = L.layerGroup().addTo(m);
+    m.on("contextmenu", (e: L.LeafletMouseEvent) => latest.current.onLongPress?.(e.latlng.lat, e.latlng.lng)); // also a touch long-press
     m.on("dragstart", () => {
       if (latest.current.mode !== "navigate") return;
       userPanned.current = true;

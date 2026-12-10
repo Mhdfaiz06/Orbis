@@ -24,3 +24,14 @@ def test_panel_inline_script_parses(tmp_path):
     source.write_text("\n".join(scripts), encoding="utf-8")
     result = subprocess.run([node, "--check", str(source)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
+
+
+def test_panel_has_the_vehicle_map_with_a_fallback():
+    """Spec 8: the vehicle card, a pinned MapLibre from an allowed CDN, and a fallback when the map cannot load."""
+    html = PANEL.read_text(encoding="utf-8")
+    assert 'src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"' in html
+    for needle in ("function initMap", "function vehicleFallback", 'id="v-fallback"', 'id="v-set"', 'id="v-poi"',
+                   'id="v-speed"', 'id="v-park"', "/sim/control/vehicle", "setInterval(pollVehicle, 1000)"):
+        assert needle in html, needle
+    # the map is optional: without the library the panel says so instead of throwing
+    assert 'if (!window.maplibregl) return vehicleFallback(' in html

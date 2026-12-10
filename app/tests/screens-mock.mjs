@@ -323,6 +323,35 @@ await check("reroute: a traffic jam's proposal pops up while navigating; Accept 
   await card.waitFor({ state: "detached" });
 });
 
+await check("sim drive: set the start on the map, Start, 60x arrives with the toast, End parks and the dot stays", async (page) => {
+  await planTrip(page);
+  // lower the sheet to its summary so the map is free
+  await page.getByTestId("sheet-handle").focus();
+  await page.keyboard.press("ArrowDown"); // half -> peek
+  await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor();
+  const map = await page.getByTestId("trip-map").boundingBox();
+  await page.mouse.click(map.x + map.width / 2, map.y + 200, { button: "right" }); // "Set simulated location here"
+  await page.getByTestId("sim-location-note").waitFor();
+  await page.getByTestId("map-me").waitFor({ timeout: 5000 }); // the parked car is "you are here" (V1)
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  assert.equal(await page.getByTestId("nav-notice").count(), 0, "a chosen start needs no notice");
+  await page.getByTestId("nav-speed-60").click();
+  await page.getByTestId("nav-sim-chip").filter({ hasText: "60×" }).waitFor();
+  await page.getByTestId("nav-arrived").waitFor({ timeout: 30000 }); // progress-based arrival at 60x (V4)
+  await page.screenshot({ path: `${SHOTS}sim-drive-60x-390.png` });
+  await page.getByTestId("nav-end").click();
+  await page.getByTestId("bottom-sheet").waitFor();
+  await page.getByTestId("map-me").waitFor({ timeout: 5000 }); // parked where it was (V8)
+});
+
+await check("sim drive: Start without a chosen start says where the car starts", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-notice").filter({ hasText: "No start was chosen" }).waitFor();
+  await page.getByTestId("nav-end").click();
+});
+
 await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
   await planTrip(page);
   await startScenario(page, "rain_at_noon");

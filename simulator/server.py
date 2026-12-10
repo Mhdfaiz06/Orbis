@@ -124,6 +124,35 @@ class StopIn(_Body):
     path: Optional[list[list[float]]] = Field(default=None, max_length=20000)
 
 
+class VehicleIn(_Body):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    speed_kmh: Optional[float] = Field(default=None, ge=20, le=120)
+    itinerary_id: Optional[str] = None
+
+
+class SegmentIn(_Body):
+    kind: Literal["drive", "dwell"]
+    path: Optional[list[list[float]]] = Field(default=None, max_length=20000)
+    dwell_minutes: Optional[float] = Field(default=None, ge=0, le=24 * 60)
+    to_poi_id: Optional[str] = None
+    poi_id: Optional[str] = None
+    name: str = ""
+
+
+class DriveIn(_Body):
+    itinerary_id: str = Field(min_length=1)
+    segments: list[SegmentIn] = Field(min_length=1, max_length=100)
+
+
+class RerouteIn(_Body):
+    segments: list[SegmentIn] = Field(min_length=1, max_length=100)
+
+
+class SpeedIn(_Body):
+    speed_kmh: float = Field(ge=20, le=120)
+
+
 class TravellerIn(_Body):
     itinerary_id: str = Field(min_length=1)
     style: Literal[tuple(STYLES)] = "punctual"  # type: ignore[valid-type]
@@ -198,6 +227,37 @@ def get_position(itinerary_id: str):
     return p
 
 
+@app.get("/sim/vehicle")
+def get_vehicle():
+    """The vehicle, or null when no start point has been set (not a 404: the panel polls this every second)."""
+    return world.vehicle_dict()
+
+
+@app.post("/sim/control/vehicle")
+def control_vehicle(body: VehicleIn):
+    return world.set_vehicle(body.lat, body.lon, body.speed_kmh, body.itinerary_id)
+
+
+@app.post("/sim/control/vehicle/drive")
+def control_vehicle_drive(body: DriveIn):
+    return world.vehicle_drive(body.itinerary_id, [x.model_dump() for x in body.segments])
+
+
+@app.post("/sim/control/vehicle/reroute")
+def control_vehicle_reroute(body: RerouteIn):
+    return world.vehicle_reroute([x.model_dump() for x in body.segments])
+
+
+@app.post("/sim/control/vehicle/park")
+def control_vehicle_park():
+    return world.vehicle_park()
+
+
+@app.post("/sim/control/vehicle/speed")
+def control_vehicle_speed(body: SpeedIn):
+    return world.vehicle_speed(body.speed_kmh)
+
+
 @app.get("/sim/state")
 def get_state():
     return world.state()
@@ -217,13 +277,15 @@ def get_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
         r.raise_for_status()
         data = r.json()
         items = data.get("pois", data) if isinstance(data, dict) else data
-        pois = [{"poi_id": str(p.get("poi_id") or p.get("id") or p.get("key")), "name": p.get("name", "")}
+        pois = [{"poi_id": str(p.get("poi_id") or p.get("id") or p.get("key")), "name": p.get("name", ""),
+                 "lat": p.get("latitude", p.get("lat")), "lon": p.get("longitude", p.get("lon"))}
                 for p in items if isinstance(p, dict)]
         if pois:
             return {"source": "backend", "pois": pois}
     except (requests.RequestException, ValueError):
         pass
-    return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name} for s in demo_stops(world.clock.now())]}
+    return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name, "lat": s.lat, "lon": s.lon}
+                                       for s in demo_stops(world.clock.now())]}
 
 
 @app.get("/sim/monitor")
