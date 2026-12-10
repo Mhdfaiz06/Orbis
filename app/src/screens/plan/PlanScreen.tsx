@@ -60,7 +60,9 @@ export default function PlanScreen({ features, onPlanned }: Props) {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planning, setPlanning] = useState<{ started: number; controller: AbortController } | null>(null);
 
+  const dateTouched = useRef(false);
   const set = <K extends FieldName>(field: K, value: FormValues[K]) => {
+    if (field === "start_date") dateTouched.current = true;
     setValues((v) => ({ ...v, [field]: value }));
     setAttention((a) => a.filter((f) => f !== field));
     setErrors((e) => ({ ...e, [field]: undefined }));
@@ -73,7 +75,14 @@ export default function PlanScreen({ features, onPlanned }: Props) {
     const now = readNow();
     const e = earliestStart(datePart(now), now);
     const slot = e === "" ? null : e;
-    const found = validate(values, datePart(now), slot);
+    // A default date the clock has just moved past (Simulation's clock arriving) follows the clock, like the effect.
+    let form = values;
+    if (!dateTouched.current && form.start_date < datePart(now)) {
+      const d = defaultValues(datePart(now), slot);
+      form = { ...form, start_date: d.start_date, daily_start_time: d.daily_start_time, start_now: d.start_now };
+      setValues(form);
+    }
+    const found = validate(form, datePart(now), slot);
     setErrors(found);
     if (Object.values(found).some(Boolean)) return;
 
@@ -83,10 +92,10 @@ export default function PlanScreen({ features, onPlanned }: Props) {
     try {
       // Hard rule 0: a trip today starts where the traveller is (GPS in Live, the simulator traveller in Simulation),
       // else at the default start point.
-      const found = values.start_date === datePart(now) && !IS_MOCK ? await whereAmI(mode, simulator) : null;
-      const centre = DESTINATIONS.find((d) => d.region === values.region)?.center;
-      const here = found && centre && kmBetween(found, centre) <= NEAR_KM ? found : null; // far away: the default start
-      const response = await plan(toRequest(values, slot, here ?? undefined), controller.signal);
+      const position = form.start_date === datePart(now) && !IS_MOCK ? await whereAmI(mode, simulator) : null;
+      const centre = DESTINATIONS.find((d) => d.region === form.region)?.center;
+      const here = position && centre && kmBetween(position, centre) <= NEAR_KM ? position : null; // far away: the default start
+      const response = await plan(toRequest(form, slot, here ?? undefined), controller.signal);
       trip.adopt(response.itinerary, { kind: "solo", facts: { recommender_mode: response.recommender_mode, warnings: response.itinerary.warnings } });
       onPlanned();
     } catch (e) {
@@ -110,6 +119,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
         <PlainLanguageBox
           onFilled={(result) => {
             const applied = applyParse(values, result);
+            if (result.preferences.start_date) dateTouched.current = true; // a date the person gave is kept
             setValues(applied.values);
             setAttention(applied.attention);
             setErrors({});
@@ -221,6 +231,10 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           <ErrorLine text={errors.interests ?? null} />
         </fieldset>
 
+        {/* Step 2 (spec 5: the plan is a sheet with 1-2 compact steps): everything with a sensible default. */}
+        <details className="plan-more" data-testid="plan-more" open={attention.includes("travel_mode") || values.must_visit.length > 0 || undefined}>
+          <summary>More options</summary>
+          <div className="stack">
         <MustVisit region={values.region} selected={values.must_visit} onChange={(list) => set("must_visit", list)} />
 
         <div className="field-row">
@@ -254,6 +268,8 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           <span>Keep a lunch break</span>
           <input type="checkbox" checked={values.include_lunch} onChange={(e) => set("include_lunch", e.target.checked)} />
         </label>
+          </div>
+        </details>
 
         <ErrorLine text={planError} testId="plan-error" />
         <div className="plan-submit-bar">

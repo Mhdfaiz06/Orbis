@@ -1,0 +1,399 @@
+/* Map home (docs/webapp/5_MAPS_UX_PROMPT.md): full-screen map, floating top bar, bottom sheet (side panel from
+   1024 px). Tokens from theme.css. */
+
+.home {
+  --sheet-covered: 148px;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--color-page);
+}
+
+.home-map {
+  position: absolute;
+  inset: 0;
+}
+
+.map-view {
+  width: 100%;
+  height: 100%;
+  background: var(--color-surface);
+}
+
+.map-loading {
+  background: linear-gradient(120deg, var(--color-surface), var(--color-page));
+}
+
+/* the floating top bar */
+.home-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: calc(var(--space-3) + env(safe-area-inset-top)) calc(var(--space-3) + env(safe-area-inset-right)) var(--space-2)
+    calc(var(--space-3) + env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.home-top > * {
+  pointer-events: auto;
+}
+
+.home-top .sim-line {
+  top: 0;
+  bottom: auto;
+}
+
+.search-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+}
+
+.search-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-top-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+/* phones: search and More on the first row, clock and Live/Simulation under them on the right */
+@media (max-width: 719px) {
+  .home-top {
+    flex-wrap: wrap;
+  }
+  .search-pill {
+    order: 1;
+    flex-basis: calc(100% - 56px);
+  }
+  .home-top .round-button {
+    order: 2;
+  }
+  .home-top-end {
+    order: 3;
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .home-banners {
+    top: calc(116px + env(safe-area-inset-top));
+  }
+}
+
+.home-top .clock-chip,
+.home-top .mode-toggle,
+.home-top .demo-badge {
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+}
+
+.round-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-card);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+}
+
+.round-button .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.home-banners {
+  position: absolute;
+  top: calc(64px + env(safe-area-inset-top));
+  left: var(--space-3);
+  right: var(--space-3);
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.home-banners > * {
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-card);
+}
+
+/* the sheet */
+.bottom-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--color-page);
+  box-shadow: 0 -6px 24px rgba(31, 42, 28, 0.16);
+  transition: height var(--motion-base) var(--motion-ease);
+  will-change: height;
+}
+
+.bottom-sheet.is-dragging {
+  transition: none;
+}
+
+.sheet-grip {
+  flex: none;
+  touch-action: none;
+  padding: 0 calc(var(--space-4) + env(safe-area-inset-right)) 0 calc(var(--space-4) + env(safe-area-inset-left));
+  cursor: grab;
+}
+
+.sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+
+.sheet-handle span {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--color-line);
+}
+
+.sheet-handle:focus-visible span {
+  background: var(--color-sage-deep);
+}
+
+.sheet-summary p {
+  margin: 0;
+}
+
+.sheet-title {
+  font-family: var(--font-serif, inherit);
+  font-size: var(--text-lg, 18px);
+  font-weight: var(--weight-bold);
+  line-height: 1.25;
+}
+
+.sheet-next {
+  color: var(--color-sage-deep);
+  font-weight: var(--weight-medium);
+}
+
+.sheet-tabs {
+  display: flex;
+  margin: var(--space-1) calc(-1 * var(--space-2)) 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.sheet-tabs .tab {
+  min-height: 56px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.sheet-tabs .tab .icon {
+  width: 48px;
+  height: 28px;
+  padding: 3px 12px;
+}
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.snap-peek .sheet-body {
+  visibility: hidden;
+}
+
+.bottom-sheet .content {
+  animation: none;
+  max-width: none;
+  padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
+}
+
+.bottom-sheet .screen-title {
+  font-size: var(--text-xl, 22px);
+}
+
+/* screens inside the sheet: one column, bars stick to the sheet's bottom */
+.bottom-sheet .itinerary {
+  display: block;
+}
+
+.bottom-sheet .plan-submit-bar {
+  bottom: 0;
+}
+
+/* floating messages sit above the sheet */
+.home .snackbar,
+.home .mode-toast-region {
+  bottom: calc(min(var(--sheet-covered), 70vh) + var(--space-3));
+}
+
+.home .notification-toast {
+  top: calc(64px + env(safe-area-inset-top) + var(--space-2));
+}
+
+@media (min-width: 768px) {
+  .home .snackbar {
+    left: var(--space-5);
+  }
+}
+
+/* wide screens: the sheet is a side panel under the top bar, the map fills the rest */
+@media (min-width: 1024px) {
+  .home {
+    --sheet-covered: 0px;
+  }
+
+  .bottom-sheet {
+    top: calc(72px + env(safe-area-inset-top));
+    right: auto;
+    width: 440px;
+    height: auto !important;
+    margin: 0 0 var(--space-3) var(--space-3);
+    border-radius: var(--radius-sheet);
+    box-shadow: var(--shadow-raised);
+  }
+
+  .snap-peek .sheet-body {
+    visibility: visible;
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+
+  .sheet-grip {
+    padding-top: var(--space-3);
+    cursor: default;
+  }
+
+  .search-pill {
+    flex: 0 1 440px;
+  }
+
+  .home-top-end {
+    margin-left: auto;
+  }
+
+  .home-banners {
+    left: calc(440px + var(--space-5));
+    right: var(--space-4);
+  }
+
+  .home .snackbar {
+    left: calc(440px + var(--space-6));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-sheet {
+    transition: none;
+  }
+}
+
+/* map pins and the traveller */
+.map-pin {
+  cursor: pointer;
+}
+
+.map-pin.is-done span {
+  background: var(--color-grey);
+  color: var(--color-muted);
+}
+
+.map-pin.is-active span {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 1px;
+}
+
+.map-me {
+  width: 40px;
+  height: 40px;
+}
+
+.map-me-halo {
+  fill: rgba(75, 90, 54, 0.18);
+  stroke: var(--color-card);
+  stroke-width: 2;
+}
+
+.map-me-arrow {
+  fill: var(--color-sage-deep);
+  stroke: var(--color-card);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.map-me:not(.has-heading) .map-me-arrow {
+  transform: scale(0.6);
+  transform-origin: 20px 20px;
+}
+
+.map-me-wrap {
+  background: transparent;
+  border: 0;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 11px;
+}
+
+/* the Plan sheet's second step */
+.plan-more {
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--space-3);
+}
+
+.plan-more > summary {
+  min-height: var(--size-tap);
+  display: flex;
+  align-items: center;
+  font-weight: var(--weight-medium);
+  color: var(--color-sage-deep);
+  cursor: pointer;
+}
+
+.plan-more[open] > summary {
+  margin-bottom: var(--space-3);
+}

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { APP, FIXED_NOW, dayStops, makeRunner, noOverflow, stopCount, stubTiles, tab } from "./helpers.mjs";
+import { APP, FIXED_NOW, dayStops, makeRunner, noOverflow, stopCount, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 5186;
 const BASE = `http://localhost:${PORT}/?mock=1`;
@@ -32,6 +32,7 @@ await check("journey (mock): plan in words -> edit -> undo -> restore -> proposa
   await page.getByTestId("planning").waitFor();
   await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+  await raiseItinerary(page);
   await page.getByTestId("itinerary").waitFor();
   await noOverflow(page);
 
@@ -83,9 +84,13 @@ await check("journey (mock): plan in words -> edit -> undo -> restore -> proposa
   assert.equal(saved.length, 1);
   assert.match(saved[0].title, /^Munnar · /);
 
-  // A month later the trip is over: it opens read-only, with no edit buttons.
+  // A month later the trip is over: it opens read-only, with no edit buttons. One clock (spec 5): in Simulation the
+  // simulator's date counts, so switch to Live, where the (device) date does.
   await page.clock.setFixedTime(new Date("2027-01-20T09:00:00+05:30"));
   await page.reload();
+  await page.getByTestId("mode-toggle").getByTestId("mode-live").click();
+  await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
+  await page.getByTestId("clock-chip").filter({ hasText: "Live" }).waitFor();
   await tab(page, "itinerary");
   await page.getByTestId("read-only").waitFor();
   assert.equal(await page.getByTestId("stop-actions").count(), 0, "no stop menus on a past trip");

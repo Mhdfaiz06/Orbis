@@ -12,7 +12,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { dayColour, dayTextColour } from "@shared/colours";
 import { changeSummary, diffItineraries } from "@shared/editor/diff";
 import type { Editor } from "@shared/editor/useEditor";
@@ -27,7 +27,8 @@ import { datePart } from "@shared/clock";
 import { DiscoverCard } from "./Discover";
 import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
 import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
-import TripMap from "./TripMap";
+const TripMap = lazy(() => import("./TripMap")); // only when the screen is used outside the map home
+import { useHome } from "../../home/HomeContext";
 
 type MapSize = "half" | "full" | "hidden";
 
@@ -85,7 +86,14 @@ export default function ItineraryScreen({ features }: { features?: Partial<Recor
 
 function ItineraryView({ itinerary, editor, title, discover, places }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean; places: boolean }) {
   const today = datePart(useAppNow(60000)); // the app clock: simulator date in Simulation
-  const [dayNumber, setDayNumber] = useState(() => initialDay(itinerary, today));
+  // On the map home the day is shared with the map; on its own the screen keeps it.
+  const home = useHome();
+  const [localDay, setLocalDay] = useState(() => initialDay(itinerary, today));
+  const dayNumber = home?.day ?? localDay;
+  const setDayNumber = (d: number) => {
+    setLocalDay(d);
+    home?.setDay(d);
+  };
   const [mapSize, setMapSize] = useState<MapSize>("half");
   const [sheet, setSheet] = useState<{ visit: Visit; day: number; index: number } | null>(null);
   const [history, setHistory] = useState(false);
@@ -95,7 +103,22 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
 
   useEffect(() => {
     if (!itinerary.days.some((d) => d.day === dayNumber)) setDayNumber(itinerary.days[0]?.day ?? 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itinerary, dayNumber]);
+
+  // A stop tapped on the map opens its sheet.
+  useEffect(() => {
+    if (!home?.focus) return;
+    for (const d of itinerary.days) {
+      const index = d.visits.findIndex((v) => v.poi_id === home.focus?.poiId);
+      if (index >= 0) {
+        setDayNumber(d.day);
+        setSheet({ visit: d.visits[index], day: d.day, index });
+        return;
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [home?.focus?.n]);
 
   return (
     <div className="itinerary" data-testid="itinerary">
@@ -142,8 +165,12 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
         ))}
       </div>
 
-      <section className={`map-panel map-${mapSize}`} aria-label="Map">
-        {mapSize !== "hidden" && <TripMap itinerary={itinerary} day={day} size={mapSize} />}
+      {!home && <section className={`map-panel map-${mapSize}`} aria-label="Map">
+        {mapSize !== "hidden" && (
+          <Suspense fallback={null}>
+            <TripMap itinerary={itinerary} day={day} size={mapSize} />
+          </Suspense>
+        )}
         <div className="map-controls">
           {mapSize !== "full" && (
             <button type="button" className="button button-small" onClick={() => setMapSize("full")} data-testid="map-bigger">
@@ -161,7 +188,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
             </button>
           )}
         </div>
-      </section>
+      </section>}
 
       <DayList
         day={day}

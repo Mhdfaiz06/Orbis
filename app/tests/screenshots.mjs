@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { APP, FIXED_NOW, LAPTOP, PHONE, returningUser, stubTiles, tab } from "./helpers.mjs";
+import { APP, FIXED_NOW, LAPTOP, PHONE, returningUser, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const OUT = process.env.ORBIS_SCREENS_OUT ?? fileURLToPath(new URL("../../docs/screens/", import.meta.url));
 const PORT = 5187;
@@ -56,6 +56,7 @@ async function planned(page) {
   await page.getByTestId("field-group-size").fill("2");
   await page.getByTestId("plan-submit").click();
   await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+  await raiseItinerary(page);
   await page.getByTestId("itinerary").waitFor();
 }
 

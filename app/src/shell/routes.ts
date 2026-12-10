@@ -33,3 +33,13 @@ export function tabFromHash(hash: string, visible: TabDef[]): TabId {
 }
 
 export const hrefFor = (id: TabId): string => `#/${id}`;
+
+/** The map home (docs/webapp/5_MAPS_UX_PROMPT.md): "#/" is the map; an old route ("#/trip") names a sheet section.
+ * Returns the section a hash asks for (a hidden or unknown one gives Plan), or null for "#/" and "". */
+export function sectionFromHash(hash: string, visible: TabDef[]): TabId | null {
+  const id = hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+  if (!id) return null;
+  return visible.find((t) => t.id === id)?.id ?? DEFAULT_TAB;
+}
+
+export const HOME_HASH = "#/";
