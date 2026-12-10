@@ -261,6 +261,16 @@ def shortlist_recommendation(poi: dict, trip_budget: float):
     )
 
 
+def _with_roads(legs: list[dict], routed: list[dict]) -> list[dict]:
+    """Re-timed legs keep the road geometry and turn-by-turn steps of the routed leg between the same two stops."""
+    roads = {(leg["from_poi_id"], leg["to_poi_id"]): leg for leg in routed}
+    out = []
+    for leg in legs:
+        road = roads.get((leg["from_poi_id"], leg["to_poi_id"]), {})
+        out.append({**leg, **{k: road[k] for k in ("geometry", "steps") if k in road}})
+    return out
+
+
 def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
     return visit.arrival_time < end and visit.departure_time > start
 
@@ -304,7 +314,8 @@ class PlannerService:
             ]
 
             with span("routing.route", component="routing", input={"day": day, "stops": len(stops)}) as s:
-                routes[day] = self.router.day_route(stops, matrix, source)
+                names = {v.poi.id: v.poi.name for v in route.visits}
+                routes[day] = self.router.day_route(stops, matrix, source, names)
                 s.output = {"legs": len(routes[day].legs), "source": routes[day].source}
                 s.meta["routing_source"] = routes[day].source
 
@@ -437,7 +448,7 @@ class PlannerService:
                 leg["minutes"] != leg["base_minutes"] for leg in legs
             )
             if not any_time_changed:
-                day_route.legs = legs
+                day_route.legs = _with_roads(legs, day_route.legs)
                 continue
 
             new_route = Route(visits=placed)
@@ -450,11 +461,11 @@ class PlannerService:
                 stops = [origin] + [
                     Point(v.poi.id, v.poi.location.latitude, v.poi.location.longitude) for v in placed
                 ]
-                rebuilt = self.router.day_route(stops, day_matrix, source)
-                rebuilt.legs = legs
+                rebuilt = self.router.day_route(stops, day_matrix, source, {v.poi.id: v.poi.name for v in placed})
+                rebuilt.legs = _with_roads(legs, rebuilt.legs)
                 day_routes[day] = rebuilt
             else:
-                day_route.legs = legs
+                day_route.legs = _with_roads(legs, day_route.legs)
 
         if any_day_changed:
             _recalculate_totals(itinerary)

@@ -85,6 +85,41 @@ export interface Leg {
   to_poi_id: string;
   minutes: number;
   km: number;
+  /** Road geometry of this leg and its turn-by-turn steps (OSRM routing only; spec 5). */
+  geometry?: { type: "LineString"; coordinates: [number, number][] } | null;
+  steps?: NavStep[];
+}
+
+/** One turn-by-turn step: OSRM's maneuver plus the instruction text the backend writes (StepOut). */
+export interface NavStep {
+  type: string;
+  modifier?: string | null;
+  name: string;
+  exit?: number | null;
+  distance_m: number;
+  duration_s: number;
+  location: number[];
+  bearing_after?: number | null;
+  geometry: { type: "LineString"; coordinates: [number, number][] };
+  instruction: string;
+}
+
+/** POST /api/reroute: a road route from the traveller to one stop of the trip. */
+export interface RerouteRequest {
+  itinerary_id: string;
+  from: { lat: number; lon: number };
+  to_stop_id: string;
+}
+
+export interface RerouteResult {
+  to_stop_id: string;
+  name: string;
+  geometry: { type: "LineString"; coordinates: [number, number][] };
+  distance_m: number;
+  duration_s: number;
+  steps: NavStep[];
+  source: string;
+  warning?: string | null;
 }
 
 export type RouteSource = "osrm" | "cache" | "haversine" | "haversine_fallback" | "straight_line";
@@ -351,7 +386,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places" | "navigation";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {

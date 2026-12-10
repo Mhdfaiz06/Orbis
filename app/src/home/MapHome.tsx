@@ -9,7 +9,12 @@ import MapView from "../map/MapView";
 import type { MapPadding } from "../map/types";
 import { Icon, OfflineIcon, TabIcon } from "../shell/icons";
 import type { TabDef, TabId } from "../shell/routes";
-import { useAppNow } from "../state/ModeContext";
+import { useAppNow, useModeContext } from "../state/ModeContext";
+import { startState } from "@shared/navigation";
+import NavigationOverlay from "../nav/NavigationOverlay";
+import { useNavigation } from "../nav/useNavigation";
+import { useVoice, voiceSupported } from "../nav/useVoice";
+import { useWakeLock } from "../pwa/wakeLock";
 import { useTrip } from "../state/TripContext";
 import BottomSheet from "./BottomSheet";
 import "./home.css";
@@ -46,7 +51,7 @@ export default function MapHome(props: Props) {
   );
 }
 
-function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, controls, banner, overlay, children }: Props) {
+function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, banner, overlay, children }: Props) {
   const { editor, entry } = useTrip();
   const home = useHome();
   const itinerary = editor.itinerary;
@@ -64,6 +69,17 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const route = useMemo(() => (day?.route && day.route.geometry.coordinates.length > 1 ? (day.route.geometry.coordinates as [number, number][]) : null), [day]);
   const summary = itinerary && day ? summaryOf(itinerary, day, datePart(now), timePart(now)) : null;
 
+  // Start and navigation (spec 5): today's day, driven from the traveller's position.
+  const { mode, simulator } = useModeContext();
+  const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
+  const nav = useNavigation({ itinerary, day: today, mode, simulator });
+  const [panned, setPanned] = useState(false);
+  const [recenterKey, setRecenterKey] = useState(0);
+  const [voice, toggleVoice] = useVoice(nav);
+  useWakeLock(nav.active); // keep the screen on while navigating (the app must stay in front)
+  const start = features.navigation && itinerary && !nav.active ? startState(itinerary, datePart(now), timePart(now)) : null;
+  const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
+
   const choose = (id: TabId) => {
     onSection(id);
     // functional: a trip that finishes loading in the same moment must not leave the sheet lowered
@@ -72,20 +88,25 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
 
   return (
     <div
-      className={`home${simulation ? " is-simulation" : ""}`}
+      className={`home${simulation ? " is-simulation" : ""}${nav.active ? " is-navigating" : ""}`}
       data-mode={simulation ? "sim" : "live"}
       data-testid="map-home"
       style={{ "--sheet-covered": `${covered.bottom}px` } as CSSProperties}
     >
       <div className="home-map">
         <MapView
-          route={route}
-          stops={stops}
+          route={nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
+          passed={nav.active ? nav.progress?.passed ?? null : null}
+          stops={navStops}
           start={itinerary?.start ?? null}
-          colour={day ? dayColour(day.day) : "#B8420F"}
-          textColour={day ? dayTextColour(day.day) : "#1F2A1C"}
-          mode="overview"
-          padding={padding}
+          colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
+          textColour={nav.active ? "#FFFFFF" : day ? dayTextColour(day.day) : "#1F2A1C"}
+          mode={nav.active ? "navigate" : "overview"}
+          position={nav.active ? nav.position : null}
+          followMs={1000}
+          recenterKey={recenterKey}
+          onUserPan={() => setPanned(true)}
+          padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
           fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}`}
           reducedMotion={reducedMotion}
           label={day ? `Map of day ${day.day}` : "Map"}
@@ -128,7 +149,38 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
 
       {overlay}
 
-      <BottomSheet
+      {start?.kind === "start" && (
+        <button type="button" className="start-fab" onClick={() => void nav.start()} disabled={nav.starting} data-testid="start-trip" aria-label="Start navigation">
+          {nav.starting ? <span className="spinner spinner-small" aria-hidden="true" /> : "Start"}
+        </button>
+      )}
+      {start?.kind === "later" && (
+        <span className="start-chip" data-testid="starts-chip">
+          {start.label}
+        </span>
+      )}
+      {!nav.active && nav.error && (
+        <p className="start-error banner banner-warn" role="alert">
+          {nav.error}
+        </p>
+      )}
+
+      {nav.active && (
+        <NavigationOverlay
+          nav={nav}
+          now={timePart(now)}
+          panned={panned}
+          onRecenter={() => {
+            setPanned(false);
+            setRecenterKey((k) => k + 1);
+          }}
+          voice={voice}
+          onVoice={toggleVoice}
+          voiceSupported={voiceSupported()}
+        />
+      )}
+
+      {!nav.active && <BottomSheet
         snap={snap}
         onSnap={onSnap}
         onCovered={setCovered}
@@ -175,10 +227,13 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
         <main className="content" id="main">
           {children}
         </main>
-      </BottomSheet>
+      </BottomSheet>}
     </div>
   );
 }
+
+/** The remaining route while navigating: orange-deep (docs/webapp/2_DESIGN.md), the driven part grey. */
+const NAV_COLOUR = "#B8420F";
 
 function useReducedMotion(): boolean {
   const query = "(prefers-reduced-motion: reduce)";

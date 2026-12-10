@@ -129,3 +129,36 @@ def test_bad_traveller_inputs():
         Traveller("x", [], "punctual")
     with pytest.raises(ValueError):
         Stop.from_dict({"poi_id": "a", "lat": 0, "lon": 0, "arrival": "2026-12-18T10:00", "departure": "2026-12-18T09:00"})
+
+
+# spec 5: the traveller drives along the plan's road geometry and reports heading, speed, leg index and progress
+
+def _road_trip():
+    from datetime import datetime
+
+    from simulator.tracker import Stop, Traveller
+
+    d = datetime(2026, 12, 19)
+    a = Stop("a", 10.00, 77.00, d.replace(hour=9), d.replace(hour=9))
+    # an L-shaped road: east 0.01 deg, then north 0.01 deg (straight a->b would go north-east)
+    b = Stop("b", 10.01, 77.01, d.replace(hour=10), d.replace(hour=11), path=((77.0, 10.0), (77.01, 10.0), (77.01, 10.01)))
+    return Traveller("t1", [a, b]), d
+
+
+def test_traveller_follows_the_road_not_a_straight_line():
+    t, d = _road_trip()
+    quarter = t.position(d.replace(hour=9, minute=15))
+    assert quarter["status"] == "travelling" and quarter["on_road"] is True
+    assert abs(quarter["lat"] - 10.0) < 1e-6 and 77.004 < quarter["lon"] < 77.006  # on the east-going part
+    assert abs(quarter["heading"] - 90) < 1 and quarter["leg_index"] == 0 and quarter["progress"] == 0.25
+    three_q = t.position(d.replace(hour=9, minute=45))
+    assert abs(three_q["lon"] - 77.01) < 1e-6 and abs(three_q["heading"]) < 1  # now heading north
+    assert 2.0 < three_q["speed_kmh"] < 2.4  # about 2.2 km in an hour
+
+
+def test_still_positions_have_no_heading():
+    t, d = _road_trip()
+    assert t.position(d.replace(hour=8))["heading"] is None
+    at = t.position(d.replace(hour=10, minute=30))
+    assert at["status"] == "at_stop" and at["speed_kmh"] == 0.0 and at["leg_index"] == 1
+

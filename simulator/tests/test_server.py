@@ -148,3 +148,15 @@ def test_pois_falls_back_to_demo(client, monkeypatch):
     monkeypatch.setattr(server.requests, "get", down)
     r = client.get("/sim/pois").json()
     assert r["source"] == "demo" and r["pois"]
+
+
+def test_traveller_path_comes_in_through_the_api(client):
+    body = {"itinerary_id": "it-road", "style": "punctual", "stops": [
+        {"poi_id": "a", "lat": 10.0, "lon": 77.0, "arrival": "2026-12-19T09:00", "departure": "2026-12-19T09:00"},
+        {"poi_id": "b", "lat": 10.01, "lon": 77.01, "arrival": "2026-12-19T10:00", "departure": "2026-12-19T11:00",
+         "path": [[77.0, 10.0], [77.01, 10.0], [77.01, 10.01]]},
+    ]}
+    assert client.post("/sim/control/traveller", json=body).status_code == 200
+    client.post("/sim/control/clock", json={"now": "2026-12-19T09:15:00", "paused": True})
+    p = client.get("/sim/position", params={"itinerary_id": "it-road"}).json()
+    assert p["on_road"] is True and abs(p["lat"] - 10.0) < 1e-6 and abs(p["heading"] - 90) < 1

@@ -15,6 +15,7 @@ import requests
 
 from ..config import REPO_ROOT
 from ..scheduling.models import TravelInfo, TravelMode
+from ..navigation.instructions import step_out
 from ..scheduling.travel import TravelMatrix, estimate_travel_time, haversine_distance
 
 logger = logging.getLogger(__name__)
@@ -277,8 +278,15 @@ class Router:
 
     # day route
 
-    def day_route(self, stops: list[Point], matrix: TravelMatrix, matrix_source: str) -> DayRoute:
-        """Geometry for the ordered stops; leg minutes/km always come from the matrix."""
+    def _cached(self, service: str, coords: str, query: str) -> Optional[dict]:
+        path = self._cache_path(service, coords, query)
+        return json.loads(path.read_text(encoding="utf-8"))["response"] if path.exists() else None
+
+    def day_route(self, stops: list[Point], matrix: TravelMatrix, matrix_source: str,
+                  names: Optional[dict[str, str]] = None) -> DayRoute:
+        """Geometry for the ordered stops; leg minutes/km always come from the matrix. With OSRM each leg also gets
+        its own road `geometry` and turn-by-turn `steps` (instruction text from navigation.instructions); `names`
+        (poi_id -> name) words the arrival steps."""
 
         legs = [
             {
@@ -297,24 +305,97 @@ class Router:
         if len(stops) < 2 or self.mode == "haversine" or matrix_source == "haversine_fallback":
             return DayRoute(straight, legs, matrix_source)
 
+        coords = ";".join(p.coord for p in stops)
         try:
-            body, cached = self._get(
-                "route", ";".join(p.coord for p in stops), "overview=full&geometries=geojson&steps=false"
-            )
+            body, cached = self._get("route", coords, STEPS_QUERY)
         except RoutingError as e:
-            warning = f"Road geometry unavailable ({e}); the map shows straight lines between stops."
-            logger.warning(warning)
-            return DayRoute(straight, legs, "straight_line", warning)
+            # A route cached before steps were asked for still draws the road (no turn-by-turn for it).
+            old = self._cached("route", coords, NO_STEPS_QUERY)
+            if old is None:
+                warning = f"Road geometry unavailable ({e}); the map shows straight lines between stops."
+                logger.warning(warning)
+                return DayRoute(straight, legs, "straight_line", warning)
+            body, cached = old, True
 
-        geometry = body["routes"][0]["geometry"]
-        geometry = {"type": "LineString", "coordinates": simplify(geometry["coordinates"], ROUTE_SIMPLIFY_M)}
+        route = body["routes"][0]
+        geometry = {"type": "LineString", "coordinates": simplify(route["geometry"]["coordinates"], ROUTE_SIMPLIFY_M)}
+        for leg, osrm_leg, stop in zip(legs, route.get("legs") or [], stops[1:]):
+            steps = osrm_leg.get("steps") or []
+            if steps:
+                destination = (names or {}).get(stop.id)
+                leg["steps"] = [step_out(st, destination, lambda c: simplify(c, ROUTE_SIMPLIFY_M / 2)) for st in steps]
+                leg["geometry"] = {"type": "LineString", "coordinates": _join(st["geometry"]["coordinates"] for st in leg["steps"])}
         return DayRoute(geometry, legs, "cache" if cached else "osrm")
+
+    def leg_route(self, a: Point, b: Point, destination: Optional[str] = None) -> dict:
+        """One leg from `a` (the traveller) to `b` with steps, for navigation and rerouting. Straight line with a
+        depart and an arrive step when OSRM is off or fails (`source` says which)."""
+
+        coords = f"{a.coord};{b.coord}"
+        if self.mode != "haversine":
+            try:
+                body, cached = self._get("route", coords, STEPS_QUERY)
+                route = body["routes"][0]
+                steps = [step_out(st, destination, lambda c: simplify(c, ROUTE_SIMPLIFY_M / 2))
+                         for st in (route.get("legs") or [{}])[0].get("steps") or []]
+                return {
+                    "geometry": {"type": "LineString", "coordinates": simplify(route["geometry"]["coordinates"], ROUTE_SIMPLIFY_M / 2)},
+                    "distance_m": round(float(route.get("distance") or 0.0), 1),
+                    "duration_s": round(float(route.get("duration") or 0.0), 1),
+                    "steps": steps,
+                    "source": "cache" if cached else "osrm",
+                    "warning": None,
+                }
+            except RoutingError as e:
+                warning = f"Road route unavailable ({e}); showing a straight line."
+                logger.warning(warning)
+                return {**straight_leg(a, b, destination, self.road_factor), "source": "straight_line", "warning": warning}
+        return {**straight_leg(a, b, destination, self.road_factor), "source": "haversine", "warning": None}
 
     # warm
 
     def warm(self, points: list[Point]) -> int:
         coords = sorted({p.coord for p in points})
         return self._fetch_tables(coords, pause=OSRM_WARM_SLEEP_S)
+
+
+STEPS_QUERY = "overview=full&geometries=geojson&steps=true"
+NO_STEPS_QUERY = "overview=full&geometries=geojson&steps=false"
+
+
+def _join(parts) -> list:
+    """Concatenate step geometries into one line without repeating the shared points."""
+    out: list = []
+    for coords in parts:
+        for c in coords:
+            if not out or out[-1] != c:
+                out.append(c)
+    return out
+
+
+def _bearing(a: Point, b: Point) -> float:
+    la1, la2 = math.radians(a.lat), math.radians(b.lat)
+    dl = math.radians(b.lon - a.lon)
+    y = math.sin(dl) * math.cos(la2)
+    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def straight_leg(a: Point, b: Point, destination: Optional[str], road_factor: float) -> dict:
+    """The no-road stand-in: a straight line, a depart step and an arrive step (distance and time estimated)."""
+    km = haversine_distance(a.lat, a.lon, b.lat, b.lon) * road_factor
+    minutes = estimate_travel_time(km, TravelMode.DRIVING)
+    line = [[round(a.lon, 6), round(a.lat, 6)], [round(b.lon, 6), round(b.lat, 6)]]
+    depart = {"maneuver": {"type": "depart", "bearing_after": round(_bearing(a, b)), "location": line[0]},
+              "name": "", "distance": km * 1000, "duration": minutes * 60, "geometry": {"coordinates": line}}
+    arrive = {"maneuver": {"type": "arrive", "location": line[1]}, "name": "", "distance": 0, "duration": 0,
+              "geometry": {"coordinates": [line[1], line[1]]}}
+    return {
+        "geometry": {"type": "LineString", "coordinates": line},
+        "distance_m": round(km * 1000, 1),
+        "duration_s": round(minutes * 60, 1),
+        "steps": [step_out(depart, destination), step_out(arrive, destination)],
+    }
 
 
 def simplify(coords: list, tolerance_m: float) -> list:

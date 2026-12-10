@@ -266,6 +266,30 @@ await check("clock: Sim time in the header; plans follow it; Replan from here re
   await noOverflow(page);
 });
 
+await check("navigation: Start shows near the first departure; the arrow drives, the banner and ETA update; End returns", async (page) => {
+  await planTrip(page);
+  // the demo clock is on day 1 at 09:00, the first stop's departure: Start is offered (U4)
+  await page.getByTestId("start-trip").waitFor();
+  const box = await page.getByTestId("start-trip").boundingBox();
+  assert.ok(box.width >= 56 && box.height >= 56 && box.x < 40, "round 56 px button on the left");
+  await tab(page, "trip");
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("sim-speed-10").click();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  await page.getByTestId("nav-instruction").waitFor();
+  assert.equal(await page.getByTestId("bottom-sheet").count(), 0, "the sheet steps aside while navigating");
+  const first = await page.getByTestId("nav-bottom").textContent();
+  await page.waitForFunction((t) => document.querySelector('[data-testid="nav-bottom"]')?.textContent !== t, first, { timeout: 15000 });
+  assert.match(await page.getByTestId("nav-eta").textContent(), /^\d\d:\d\d$/);
+  await page.getByTestId("map-me").waitFor();
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}navigation-390.png` });
+  await page.getByTestId("nav-end").click();
+  await page.getByTestId("bottom-sheet").waitFor();
+});
+
 await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
   await planTrip(page);
   await startScenario(page, "rain_at_noon");

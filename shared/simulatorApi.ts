@@ -63,6 +63,14 @@ export interface SimPosition {
   next_poi_id: string | null;
   minutes_behind: number;
   eta_next?: string;
+  /** Degrees clockwise from north while travelling (the road under the traveller); null when still. */
+  heading?: number | null;
+  speed_kmh?: number;
+  /** The leg being driven (0 = to the first stop), or the last one finished. */
+  leg_index?: number;
+  progress?: number;
+  /** Travelling along the plan's road geometry (false: a straight line). */
+  on_road?: boolean;
 }
 
 export interface SimLogEntry {
@@ -103,6 +111,8 @@ export interface SimTravellerStop {
   lon: number;
   arrival: string; // "YYYY-MM-DDTHH:MM:SS"
   departure: string;
+  /** Road geometry of the leg that ends here ([lon, lat] pairs, the plan's legs[i].geometry). */
+  path?: [number, number][];
 }
 
 /** Everything the app does with the simulator. `createSimulatorApi` calls the service; the mock answers offline. */
@@ -118,6 +128,8 @@ export interface SimulatorApi {
   closure(body: { poi_id: string; from: string; to: string; reason?: string; region?: string }): Promise<SimState>;
   crowd(body: { poi_id: string; from: string; to: string; level: SimCrowdLevel }): Promise<SimState>;
   traveller(body: { itinerary_id: string; style?: SimTravellerStyle; stops?: SimTravellerStop[] }): Promise<SimState>;
+  /** GET /sim/position: the traveller of this trip (404 when none). Polled once a second while navigating. */
+  position(itineraryId: string): Promise<SimPosition>;
   scenario(name: string, body: { itinerary_id?: string }): Promise<SimState>;
   reset(): Promise<SimState>;
 }
@@ -171,6 +183,7 @@ export function createSimulatorApi(
     closure: (body) => control<SimState>("closure", body),
     crowd: (body) => control<SimState>("crowd", body),
     traveller: (body) => control<SimState>("traveller", body),
+    position: (id) => call<SimPosition>(`/sim/position?itinerary_id=${encodeURIComponent(id)}`),
     scenario: (name, body) => control<SimState>(`scenario/${encodeURIComponent(name)}`, body),
     reset: () => control<SimState>("reset"),
   };
