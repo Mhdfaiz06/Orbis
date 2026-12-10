@@ -75,6 +75,11 @@ def _poi_lookup(settings):
     return lookup
 
 
+def bind_planner_clock(planner, runtime) -> None:
+    """The planner reads the runtime clock (Kerala time in Live, simulator time in Simulation): hard rule 0."""
+    planner.clock = runtime.now
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_trace_store(settings.trace_buffer_size)
@@ -125,6 +130,7 @@ def create_app() -> FastAPI:
     app.state.runtime = RuntimeState.from_env(store=app.state.monitor.store)
     app.state.runtime.attach(app.state.monitor)
     bind_live(app.state.live, app.state.runtime)  # live tracking follows POST /api/mode (clock, positions, mode)
+    bind_planner_clock(app.state.planner, app.state.runtime)  # hard rule 0: plans start no earlier than now
     set_runtime(app.state.runtime)
     app.state.monitor_loop = MonitorLoop(app.state.monitor, app.state.runtime)
     app.state.reminders = ReminderDispatcher(repository)

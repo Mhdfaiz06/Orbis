@@ -223,6 +223,10 @@ class TripRequest:
     daily_start_time: time = time(9, 0)
     daily_end_time: time = time(21, 0)
 
+    # clock rule (spec 5, hard rule 0): on the date of `not_before`, nothing starts before it (now rounded up to the
+    # next 5 minutes when the plan was made or re-made). Other days keep `daily_start_time`.
+    not_before: Optional[datetime] = None
+
     # travel mode
 
     travel_mode: TravelMode = TravelMode.DRIVING
@@ -396,3 +400,12 @@ class SchedulingResult:
     unmet_must_visit: list[dict] = field(
         default_factory=list
     )
+
+def day_start_at(request: TripRequest, day_date: Optional[date] = None) -> datetime:
+    """When `day_date` (default: the request's start_date) starts: the daily start time, or `not_before` when that is
+    later on the same date (hard rule 0: nothing is scheduled before now)."""
+    start = datetime.combine(day_date or request.start_date, request.daily_start_time)
+    nb = request.not_before
+    if nb is not None and nb.date() == start.date() and nb > start:
+        return nb
+    return start

@@ -209,6 +209,7 @@ class TraceIn(BaseModel):
 EditOp = Literal[
     "remove_stop", "insert_stop", "move_stop", "reorder_day", "set_duration", "set_lock", "set_note",
     "mark_status", "optimise_day", "swap_days", "shift_dates", "set_pace", "regenerate_day", "set_start",
+    "replan_from_here",
 ]
 RemovalReason = Literal["not_interested", "too_far", "too_expensive", "been_there", "too_crowded", "other"]
 

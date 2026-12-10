@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 from .models import (
+    day_start_at,
     Itinerary,
     POI,
     Route,
@@ -399,10 +400,7 @@ def calculate_candidate_visit(
     travel_matrix: TravelMatrix,
 ) -> tuple[bool, Optional[Visit], str]:
     if not route.visits:
-        current_time = combine_date_time(
-            request.start_date,
-            request.daily_start_time,
-        )
+        current_time = day_start_at(request)
 
         travel_time, travel_distance = start_leg(request, candidate.id, travel_matrix)
         current_time = after_lunch(current_time, travel_time, candidate.visit_duration_minutes, request)

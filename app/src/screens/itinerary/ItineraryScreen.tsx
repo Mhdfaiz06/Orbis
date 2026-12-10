@@ -22,7 +22,8 @@ import { hrefFor } from "../../shell/routes";
 import EmptyState from "../../shell/EmptyState";
 import { useTrip } from "../../state/TripContext";
 import { Illustration, Skeleton } from "../../ui/Brand";
-import { localToday } from "../plan/planForm";
+import { useAppNow } from "../../state/ModeContext";
+import { datePart } from "@shared/clock";
 import { DiscoverCard } from "./Discover";
 import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
 import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
@@ -83,7 +84,7 @@ export default function ItineraryScreen({ features }: { features?: Partial<Recor
 }
 
 function ItineraryView({ itinerary, editor, title, discover, places }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean; places: boolean }) {
-  const today = localToday();
+  const today = datePart(useAppNow(60000)); // the app clock: simulator date in Simulation
   const [dayNumber, setDayNumber] = useState(() => initialDay(itinerary, today));
   const [mapSize, setMapSize] = useState<MapSize>("half");
   const [sheet, setSheet] = useState<{ visit: Visit; day: number; index: number } | null>(null);

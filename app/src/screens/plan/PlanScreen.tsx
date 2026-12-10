@@ -5,16 +5,20 @@ import { ApiError } from "@shared/runtimeApi";
 import type { FeatureName, NlParseResult, PoiSummary } from "@shared/types";
 import { IS_MOCK, currentBackend, plan, runtime } from "../../services";
 import { useTrip } from "../../state/TripContext";
+import { useAppNow, useAppNowReader, useModeContext } from "../../state/ModeContext";
+import { whereAmI } from "../../pwa/whereAmI";
+import { datePart, earliestStart } from "@shared/clock";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
 import {
   DESTINATIONS,
   INTERESTS,
   MAX_DAYS,
+  NEAR_KM,
+  kmBetween,
   TRAVEL_MODES,
   WEATHER,
   applyParse,
   defaultValues,
-  localToday,
   stageAt,
   toRequest,
   validate,
@@ -30,7 +34,27 @@ interface Props {
 
 export default function PlanScreen({ features, onPlanned }: Props) {
   const trip = useTrip();
-  const [values, setValues] = useState<FormValues>(() => defaultValues(localToday()));
+  const readNow = useAppNowReader();
+  const { mode, simulator } = useModeContext();
+  const nowIso = useAppNow(15000);
+  const today = datePart(nowIso);
+  const [values, setValues] = useState<FormValues>(() => {
+    const now = readNow();
+    const e = earliestStart(datePart(now), now);
+    return defaultValues(datePart(now), e === "" ? null : e);
+  });
+  const earliestToday = earliestStart(today, nowIso);
+  const earliest = earliestToday === "" ? null : earliestToday;
+  const isToday = values.start_date === today;
+
+  // The clock's date moved past the chosen date (Simulation's clock loaded, or midnight passed): follow it.
+  useEffect(() => {
+    setValues((v) => {
+      if (v.start_date >= today) return v;
+      const d = defaultValues(today, earliest);
+      return { ...v, start_date: d.start_date, daily_start_time: d.daily_start_time, start_now: d.start_now };
+    });
+  }, [today, earliest]);
   const [errors, setErrors] = useState<FormErrors>({});
   const [attention, setAttention] = useState<FieldName[]>([]);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -46,7 +70,10 @@ export default function PlanScreen({ features, onPlanned }: Props) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const found = validate(values, localToday());
+    const now = readNow();
+    const e = earliestStart(datePart(now), now);
+    const slot = e === "" ? null : e;
+    const found = validate(values, datePart(now), slot);
     setErrors(found);
     if (Object.values(found).some(Boolean)) return;
 
@@ -54,7 +81,12 @@ export default function PlanScreen({ features, onPlanned }: Props) {
     setPlanError(null);
     setPlanning({ started: Date.now(), controller });
     try {
-      const response = await plan(toRequest(values), controller.signal);
+      // Hard rule 0: a trip today starts where the traveller is (GPS in Live, the simulator traveller in Simulation),
+      // else at the default start point.
+      const found = values.start_date === datePart(now) && !IS_MOCK ? await whereAmI(mode, simulator) : null;
+      const centre = DESTINATIONS.find((d) => d.region === values.region)?.center;
+      const here = found && centre && kmBetween(found, centre) <= NEAR_KM ? found : null; // far away: the default start
+      const response = await plan(toRequest(values, slot, here ?? undefined), controller.signal);
       trip.adopt(response.itinerary, { kind: "solo", facts: { recommender_mode: response.recommender_mode, warnings: response.itinerary.warnings } });
       onPlanned();
     } catch (e) {
@@ -101,7 +133,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           </label>
           <label className={fieldClass("start_date")}>
             <span>Start date</span>
-            <input type="date" value={values.start_date} min={localToday()} onChange={(e) => set("start_date", e.target.value)} data-testid="field-start-date" />
+            <input type="date" value={values.start_date} min={today} onChange={(e) => set("start_date", e.target.value)} data-testid="field-start-date" />
             <ErrorLine text={errors.start_date ?? null} />
           </label>
         </div>
@@ -132,10 +164,35 @@ export default function PlanScreen({ features, onPlanned }: Props) {
         </label>
 
         <div className="field-row">
-          <label className={fieldClass("daily_start_time")}>
-            <span>Day starts</span>
-            <input type="time" value={values.daily_start_time} onChange={(e) => set("daily_start_time", e.target.value)} />
-          </label>
+          <div className={fieldClass("daily_start_time")}>
+            <label htmlFor="field-start-time">{isToday ? "Leave" : "Day starts"}</label>
+            <div className="start-time">
+              {isToday && earliest && (
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={values.start_now}
+                  onClick={() => set("start_now", !values.start_now)}
+                  data-testid="start-now"
+                >
+                  Now
+                </button>
+              )}
+              {!(isToday && values.start_now) && (
+                <input
+                  id="field-start-time"
+                  type="time"
+                  step={300}
+                  value={values.daily_start_time}
+                  min={isToday && earliest ? earliest : undefined}
+                  onChange={(e) => set("daily_start_time", e.target.value)}
+                  data-testid="field-start-time"
+                />
+              )}
+            </div>
+            {isToday && values.start_now && earliest && <span className="small muted">From {earliest}</span>}
+            <ErrorLine text={errors.daily_start_time ?? null} />
+          </div>
           <label className={fieldClass("daily_end_time")}>
             <span>Day ends</span>
             <input type="time" value={values.daily_end_time} onChange={(e) => set("daily_end_time", e.target.value)} />
@@ -401,3 +458,4 @@ function PlanningProgress({ started, onCancel }: { started: number; onCancel: ()
     </div>
   );
 }
+

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from ..models import (
+    day_start_at,
     POI,
     Route,
     TripRequest,
@@ -155,7 +156,7 @@ def rebuild_route_detailed(
     """Re-time `visits` in order from the day start; on failure return the first failure."""
 
     route = Route()
-    current_time = datetime.combine(request.start_date, request.daily_start_time)
+    current_time = day_start_at(request)
     previous_poi_id: Optional[str] = None
 
     for old_visit in visits:

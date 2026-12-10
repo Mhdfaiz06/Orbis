@@ -18,7 +18,7 @@ import Welcome from "./screens/welcome/Welcome";
 import { useHashRoute, useOnline } from "./shell/hooks";
 import { usePoll } from "./shell/usePoll";
 import { PROPOSAL_POLL_MS } from "./screens/trip/tripLogic";
-import { ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
+import { ClockChip, ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
 import { visibleTabs } from "./shell/routes";
 import { ModeProvider, useModeContext } from "./state/ModeContext";
 import { TripProvider, useTrip } from "./state/TripContext";
@@ -112,7 +112,12 @@ function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> })
       simulation={mode === "sim"}
       badges={{ trip: pending > 0 }}
       demo={IS_MOCK}
-      modeControl={features.mode ? <ModeToggle /> : null}
+      modeControl={
+        <>
+          <ClockChip />
+          {features.mode ? <ModeToggle /> : null}
+        </>
+      }
       banner={<ModeWarning />}
     >
       {tab === "plan" && <PlanScreen features={features} onPlanned={() => navigate("itinerary")} />}

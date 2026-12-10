@@ -96,3 +96,25 @@ export function deviceClock(): { date: string; time: string } {
   const pad = (n: number) => String(n).padStart(2, "0");
   return { date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, time: `${pad(t.getHours())}:${pad(t.getMinutes())}` };
 }
+
+/** Running this far behind (minutes) makes "Replan from here" the main action on the Trip screen. */
+export const LATE_REPLAN_MINUTES = 15;
+
+export interface ReplanOffer {
+  day: number;
+  /** Planned stops whose slot has already passed (hard rule 0: they must not be shown as upcoming). */
+  overdue: Visit[];
+  late: boolean;
+}
+
+/** "Replan from here" is offered on a trip day with planned stops left. `late` when the traveller is behind or a
+ * planned stop's slot has passed. Null on other days. `time` HH:MM from the app clock. */
+export function replanOffer(itinerary: Itinerary, date: string, time: string, minutesBehind = 0): ReplanOffer | null {
+  const today = itinerary.days.find((d) => d.date === date);
+  if (!today) return null;
+  const planned = today.visits.filter((v) => (v.status ?? "planned") === "planned");
+  if (planned.length === 0) return null;
+  const now = toMinutes(time);
+  const overdue = planned.filter((v) => toMinutes(v.arrival) < now);
+  return { day: today.day, overdue, late: minutesBehind >= LATE_REPLAN_MINUTES || overdue.length > 0 };
+}

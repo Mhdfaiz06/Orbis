@@ -244,6 +244,20 @@ await check("trip: next stop, live lateness and the Navigate link", async (page)
   await page.screenshot({ path: `${SHOTS}trip-390.png` });
 });
 
+await check("clock: Sim time in the header; plans follow it; Replan from here rebuilds the rest of today", async (page) => {
+  await page.goto(BASE);
+  // the demo runs in Simulation with its clock on the trip's first day, 09:00 (paused)
+  await page.getByTestId("clock-chip").filter({ hasText: /^Sim \d\d:\d\d$/ }).waitFor();
+  const min = await page.getByTestId("field-start-date").getAttribute("min");
+  assert.equal(await page.getByTestId("field-start-date").inputValue() >= min, true, "the form never defaults to a past date");
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("replan-here").waitFor();
+  await page.getByTestId("replan-here-button").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Rest of day 1 rebuilt" }).waitFor();
+  await noOverflow(page);
+});
+
 await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
   await planTrip(page);
   await startScenario(page, "rain_at_noon");

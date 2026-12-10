@@ -29,15 +29,18 @@ from ..conditions.models import Forecast
 from ..observability import span, stage_hook, trace
 from ..scheduling import calculate_route_score
 from ..scheduling.edit_ops import EditContext, EditOutcome, apply_edit, day_request, diff_changes, try_insert_in_day, violation
-from ..scheduling.models import Itinerary, WeatherCondition
+from ..scheduling.models import Itinerary, Route, VisitStatus, WeatherCondition, day_start_at
+from ..scheduling.phase1.insertion import rebuild_route, update_route_totals
 from ..scheduling.timeline import retime_day
+from .clock_rule import check_start_date, next_slot
 from .itinerary_store import StoredItinerary, VersionConflict
 from .pipeline import to_scheduler_poi
 from .routing import START_ID, Point
 
 logger = logging.getLogger(__name__)
 
-PLATFORM_OPS = ("set_note", "shift_dates", "set_start")
+PLATFORM_OPS = ("set_note", "shift_dates", "set_start", "replan_from_here")
+HERE_ID = "__here__"  # the traveller's position in "replan from here" (a matrix row, not a stop)
 RAIN_CONDITIONS = {WeatherCondition.RAIN, WeatherCondition.HEAVY_RAIN, WeatherCondition.STORM}
 REASON_TEXT = {
     "not_interested": "not interested",
@@ -170,6 +173,9 @@ def summary_for(op: dict, before: Itinerary, after: Itinerary, pool_names: dict[
     if name == "set_start":
         start = op.get("start") or {}
         return f"Changed the start point to {start.get('name') or 'a new place'}"
+
+    if name == "replan_from_here":
+        return f"Replanned the rest of day {op.get('day')} from here"
 
     labels = {"reorder_day": "Reordered", "optimise_day": "Optimised", "regenerate_day": "Regenerated"}
     return f"{labels.get(name, name)} day {op.get('day')}"
@@ -344,6 +350,7 @@ class EditService:
         except ValueError as e:
             raise EditRequestError("shift_dates needs start_date as YYYY-MM-DD.") from e
 
+        check_start_date(new_start, self.planner.clock())  # hard rule 0: no trip in the past
         shift = timedelta(days=(new_start - original.trip_request.start_date).days)
         working = deepcopy(original)
         working.trip_request = replace(working.trip_request, start_date=new_start)
@@ -389,6 +396,65 @@ class EditService:
         outcome = EditOutcome(working, diff_changes(stored.itinerary, working), _delta(stored.itinerary, working), [], warnings, True)
         return outcome, {"start": origin, "matrix": result.matrix, "points": [origin] + known}
 
+    def _replan_from_here(self, stored: StoredItinerary, op: dict) -> tuple[EditOutcome, dict]:
+        """Rebuild the rest of today from now (hard rule 0) and the traveller's position: completed and skipped stops
+        stay as they were (done), the remaining stops keep their order and are re-timed from now; the ones that no
+        longer fit are dropped, last first, with a note."""
+
+        original = stored.itinerary
+        trip = original.trip_request
+        now = self.planner.clock()
+        day = op.get("day") or (now.date() - trip.start_date).days + 1
+
+        if day not in original.daily_routes or trip.start_date + timedelta(days=day - 1) != now.date():
+            raise EditRequestError("Replan from here works on today's day of the trip only.")
+
+        route = original.daily_routes[day]
+        done = [v for v in route.visits if v.status in (VisitStatus.COMPLETED, VisitStatus.SKIPPED)]
+        remaining = [v for v in route.visits if v not in done]
+        matrix = {k: v for k, v in stored.travel_matrix.items() if HERE_ID not in k}
+        warnings: list[str] = []
+        origin_id = done[-1].poi.id if done else trip.start_location_id
+
+        here = op.get("start") or {}
+        if here.get("lat") is not None and here.get("lon") is not None:
+            point = Point(HERE_ID, float(here["lat"]), float(here["lon"]))
+            known = [p for p in self._known_points(stored) if p.id != HERE_ID]
+            with span("routing.matrix", component="routing", input={"extend": 1, "known": len(known), "here": True}) as s:
+                result = self.planner.router.extend_matrix(matrix, [point], known=known, travel_mode=trip.travel_mode)
+                s.output = {"pairs": len(result.matrix), "requests": result.requests}
+                s.meta["routing_source"] = result.source
+            matrix = result.matrix
+            origin_id = HERE_ID
+            if result.warning:
+                warnings.append(result.warning)
+
+        floor = next_slot(now)
+        request = replace(day_request(trip, day), not_before=floor, start_location_id=origin_id)
+        if done:
+            floor = max(floor, done[-1].departure_time)
+            request = replace(request, not_before=floor)
+
+        retimed: list = []
+        while remaining:
+            rebuilt = rebuild_route(remaining, request, matrix)
+            if rebuilt is not None:
+                retimed = rebuilt.visits
+                break
+            dropped = remaining.pop()
+            warnings.append(f"{dropped.poi.name} no longer fits today and was dropped.")
+
+        working = deepcopy(original)
+        new_route = Route(visits=deepcopy(done) + retimed)
+        update_route_totals(new_route, trip.group_size)
+        new_route.score = calculate_route_score(new_route)
+        working.daily_routes[day] = new_route
+        _recalculate(working)
+        warnings.insert(0, f"Rebuilt the rest of day {day} from {floor.strftime('%H:%M')}.")
+        op["day"] = day
+        outcome = EditOutcome(working, diff_changes(original, working), _delta(original, working), [], warnings, True)
+        return outcome, {"matrix": matrix}
+
     # edit
 
     def edit(self, itinerary_id: str, op: dict, base_version: int, commit: bool = True) -> EditResult:
@@ -415,6 +481,8 @@ class EditService:
                 outcome, platform = self._shift_dates(stored, op)
             elif name == "set_start":
                 outcome, platform = self._set_start(stored, op)
+            elif name == "replan_from_here":
+                outcome, platform = self._replan_from_here(stored, op)
             else:
                 if name == "insert_stop" and op.get("poi_id"):
                     row = self._poi_data(stored.region).get(op["poi_id"])
@@ -473,6 +541,8 @@ class EditService:
             new.start = platform["start"]
             new.travel_matrix = platform["matrix"]
             new.points = platform["points"]
+        elif "matrix" in platform:
+            new.travel_matrix = platform["matrix"]
 
     # suggestions
 
@@ -485,7 +555,7 @@ class EditService:
         request = day_request(itinerary.trip_request, day)
         prev = route.visits[index - 1] if index > 0 else None
         nxt = route.visits[index] if index < len(route.visits) else None
-        earliest = prev.departure_time if prev else datetime.combine(request.start_date, request.daily_start_time)
+        earliest = prev.departure_time if prev else day_start_at(request)
         latest = nxt.arrival_time if nxt else datetime.combine(request.start_date, request.daily_end_time)
         return Slot(day, index, earliest, latest, prev.poi.id if prev else None, nxt.poi.id if nxt else None)
 

@@ -21,6 +21,8 @@ export interface PlanRequest {
   preferences: Preferences;
   region: string;
   include_lunch: boolean;
+  /** Where the first day starts. For a trip today: the traveller's position (hard rule 0); else the default start. */
+  start?: { lat: number; lon: number };
 }
 
 export interface Visit {
@@ -167,7 +169,8 @@ export type EditOpName =
   | "set_lock"
   | "set_note"
   | "mark_status"
-  | "optimise_day";
+  | "optimise_day"
+  | "replan_from_here";
 
 export type VisitStatus = "planned" | "completed" | "skipped";
 
@@ -187,6 +190,8 @@ export interface EditOp {
   locked?: boolean;
   note?: string;
   status?: VisitStatus;
+  /** replan_from_here: the traveller's position (GPS in Live, the simulator traveller in Simulation). */
+  start?: { lat: number; lon: number; name?: string };
 }
 
 export interface EditRequest extends EditOp {

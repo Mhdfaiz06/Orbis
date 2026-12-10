@@ -135,8 +135,30 @@ function leg(from: { poi_id: string; lat: number; lon: number }, to: Visit): Leg
   return { from_poi_id: from.poi_id, to_poi_id: to.poi_id, minutes: Math.max(3, Math.round(roadKm * MIN_PER_KM)), km: Math.round(roadKm * 100) / 100 };
 }
 
+/** "Replan from here": the first `keep` visits stay as they are (done); the rest leave `origin` no earlier than `from`
+ * (minutes since midnight). */
+interface FromHere {
+  keep: number;
+  from: number;
+  origin: { poi_id: string; lat: number; lon: number } | null;
+}
+
+let minutesNow: () => number = () => {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes() + 1;
+};
+
+/** The demo's "now" in minutes since midnight (MockRuntime points this at its simulated clock). */
+export function setMockClock(fn: () => number): void {
+  minutesNow = fn;
+}
+
+function mockMinutesNow(): number {
+  return minutesNow();
+}
+
 /** Re-time one day from the start point: drive, wait for opening, skip the lunch hour. Returns the violations. */
-function retimeDay(itinerary: Itinerary, day: Day): Violation[] {
+function retimeDay(itinerary: Itinerary, day: Day, here?: FromHere): Violation[] {
   const start = itinerary.start ?? { poi_id: "__start__", lat: 10.0889, lon: 77.0595 };
   const violations: Violation[] = [];
   const legs: Leg[] = [];
@@ -144,7 +166,17 @@ function retimeDay(itinerary: Itinerary, day: Day): Violation[] {
   let clock = toMinutes(DAY_START);
   const lunch = day.breaks.find((b) => b.type === "lunch");
 
-  for (const visit of day.visits) {
+  for (const [i, visit] of day.visits.entries()) {
+    if (here && i < here.keep) {
+      legs.push(leg(previous, visit));
+      previous = visit;
+      clock = toMinutes(visit.departure);
+      continue;
+    }
+    if (here && i === here.keep) {
+      clock = Math.max(clock, here.from);
+      if (here.origin) previous = here.origin;
+    }
     const l = leg(previous, visit);
     legs.push(l);
     const meta = metaOf(visit.poi_id, visit.stay_minutes);
@@ -465,6 +497,27 @@ export class MockBackend implements EditBackend {
         const { visit } = findVisit(it, req.poi_id);
         visit.notes = req.note?.trim() ? req.note.trim() : null;
         summary = visit.notes ? `Added a note to ${visit.name}` : `Removed the note from ${visit.name}`;
+        break;
+      }
+      case "replan_from_here": {
+        // Offline example: "now" is the demo clock (MockRuntime's simulated time), rounded up to 5 minutes.
+        const day = dayOf(it, req.day ?? 1);
+        const done = day.visits.filter((v) => v.status !== "planned");
+        const rest = day.visits.filter((v) => v.status === "planned");
+        const from = Math.ceil(mockMinutesNow() / 5) * 5;
+        const origin = req.start ? { poi_id: "__here__", lat: req.start.lat, lon: req.start.lon } : null;
+        day.visits = [...done, ...rest];
+        const fits = () => {
+          const trial = clone(it);
+          return retimeDay(trial, dayOf(trial, day.day), { keep: done.length, from, origin }).length === 0;
+        };
+        while (day.visits.length > done.length && !fits()) {
+          const dropped = day.visits.pop() as Visit;
+          warnings.push(`${dropped.name} no longer fits today and was dropped.`);
+        }
+        retimeDay(it, day, { keep: done.length, from, origin });
+        warnings.unshift(`Rebuilt the rest of day ${day.day} from ${fromMinutes(from)}.`);
+        summary = `Replanned the rest of day ${day.day} from here`;
         break;
       }
       case "mark_status": {

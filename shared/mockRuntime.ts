@@ -5,7 +5,7 @@
 // a closure, a scenario) becomes a proposal at once, in MockBackend's normal proposal list, so Apply, Decline and Undo
 // work.
 import { fromMinutes, toMinutes } from "./format";
-import type { MockBackend } from "./mock";
+import { setMockClock, type MockBackend } from "./mock";
 import { parseTripText } from "./nlParse";
 import { ApiError, type RuntimeApi } from "./runtimeApi";
 import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimScenario, SimState, SimulatorApi, SimWeatherWindow } from "./simulatorApi";
@@ -137,7 +137,9 @@ export class MockRuntime implements RuntimeApi {
   constructor(
     private readonly backendOf: () => MockBackend,
     private readonly options: MockRuntimeOptions = {},
-  ) {}
+  ) {
+    setMockClock(() => this.now().minutes); // "Replan from here" in the demo uses this runtime's clock
+  }
 
   // ----- helpers -----
 

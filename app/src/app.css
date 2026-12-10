@@ -102,6 +102,26 @@ a {
   font-weight: var(--weight-medium);
 }
 
+/* The one clock (hard rule 0): "Live 19:18" / "Sim 19:18" */
+.clock-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clock-chip.clock-sim {
+  border-color: var(--color-orange-deep, var(--color-line));
+}
+
 /* Live | Simulation pill (docs/webapp/2_DESIGN.md section 6) */
 .mode-toggle {
   display: inline-flex;
@@ -867,5 +887,15 @@ a {
     grid-row: 1 / span 30;
     position: sticky;
     top: calc(var(--size-top-bar) + var(--space-4));
+  }
+}
+
+/* Narrow phones: the clock chip joins the top bar, so the brand keeps only its mark. */
+@media (max-width: 430px) {
+  .top-bar .brand span {
+    display: none;
+  }
+  .top-bar .mode-segment {
+    padding: 0 var(--space-2);
   }
 }

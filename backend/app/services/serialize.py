@@ -133,6 +133,7 @@ def request_to_dict(request: TripRequest) -> dict:
         "accessibility_required": request.accessibility_required,
         "weather_condition": request.weather_condition.value,
         "weather_windows": [[_t(a), _t(b), c.value] for a, b, c in request.weather_windows],
+        "not_before": request.not_before.isoformat() if request.not_before else None,
     }
 
 
@@ -158,6 +159,7 @@ def request_from_dict(data: dict) -> TripRequest:
         accessibility_required=data["accessibility_required"],
         weather_condition=WeatherCondition(data["weather_condition"]),
         weather_windows=[(_pt(a), _pt(b), WeatherCondition(c)) for a, b, c in data.get("weather_windows", [])],
+        not_before=datetime.fromisoformat(data["not_before"]) if data.get("not_before") else None,
     )
 
 

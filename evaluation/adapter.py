@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Iterator
 
 from fastapi.testclient import TestClient
@@ -103,6 +104,8 @@ _TRIAL_PROFILES: list[dict[str, Any]] = [
 
 # Maps itinerary_id -> (client, preferences_dict, env_config) so close_stop and
 # replan_without_stop hit the exact app instance that created the plan.
+TRIAL_CLOCK = datetime(2026, 11, 2, 20, 0)
+
 _SESSIONS: dict[str, tuple[TestClient, dict[str, Any], dict[str, str]]] = {}
 _CLIENTS: dict[tuple[tuple[str, str], ...], TestClient] = {}
 
@@ -158,6 +161,9 @@ def _get_client(env: dict[str, str]) -> TestClient:
     if client is None:
         with _temp_env(env):
             client = TestClient(create_app())
+        # The trials replay fixed November 2026 trips; plan them as of the evening before the first trip
+        # (hard rule 0 rejects start dates in the past).
+        client.app.state.planner.clock = lambda: TRIAL_CLOCK
         _CLIENTS[key] = client
     return client
 

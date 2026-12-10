@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from ..scheduling.edit_ops import day_request, shift_for_delay
-from ..scheduling.models import Itinerary, TravelInfo, VisitStatus
+from ..scheduling.models import Itinerary, TravelInfo, VisitStatus, day_start_at
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ def legs_in_traffic(itinerary: Itinerary, matrix: dict, windows: list[TrafficWin
             continue
 
         day_date = request.start_date + timedelta(days=day - 1)
-        previous_id, depart = start_id, datetime.combine(day_date, request.daily_start_time)
+        previous_id, depart = start_id, day_start_at(request, day_date)
 
         for visit in route.visits:
             info = matrix.get((previous_id, visit.poi.id)) if previous_id is not None else None
