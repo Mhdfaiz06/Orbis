@@ -19,7 +19,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
+
+from .located import Event, pieces
 
 MIN_SPEED, MAX_SPEED, DEFAULT_SPEED = 20.0, 120.0, 50.0
 
@@ -153,6 +155,41 @@ def covered(start: datetime, end: datetime, speed_ms: float, windows: list[Windo
     return total
 
 
+def walk(seg: "Segment", start: datetime, speed_ms: float, windows: list[Window], events: list[Event],
+         until: Optional[datetime] = None):
+    """Drive `seg` from `start` through traffic windows and located events (exact, piecewise constant).
+
+    Returns ("end", t_end) when the segment is finished (before `until`), ("at", d, factor, blocked_by) at `until`,
+    or ("blocked", d, event) when a closure that never ends stops it (only without `until`)."""
+    t = start
+    for d0, d1, evs in pieces(seg.path, seg.cumulative, events):
+        d = d0
+        while d < d1 - 1e-9:
+            bps = sorted({x for a, b, _ in windows for x in (a, b) if x > t} | {x for e in evs for x in (e.start, e.end) if x > t})
+            nxt = bps[0] if bps else None
+            closed = [e for e in evs if e.closed and e.active(t)]
+            if closed:  # stopped at the circle's edge (or where it was when the closure began)
+                if until is not None and (nxt is None or until < nxt):
+                    return ("at", d, None, closed[0])
+                if nxt is None:
+                    return ("blocked", d, closed[0])
+                t = nxt
+                continue
+            f = max([_factor(t, windows)] + [e.factor for e in evs if e.active(t) and e.factor])
+            v = speed_ms / f
+            need = (d1 - d) / v
+            span = (nxt - t).total_seconds() if nxt else math.inf
+            if until is not None:
+                avail = (until - t).total_seconds()
+                if avail < min(need, span):
+                    return ("at", d + v * max(0.0, avail), f, None)
+            if need <= span:
+                t, d = t + timedelta(seconds=need), d1
+            else:
+                d, t = d + v * span, nxt
+    return ("end", t)
+
+
 class Vehicle:
     def __init__(self, lat: float, lon: float, speed_kmh: float = DEFAULT_SPEED, itinerary_id: Optional[str] = None) -> None:
         self.origin = (float(lon), float(lat))
@@ -163,6 +200,7 @@ class Vehicle:
         self.parked = True
         self.legs_before = 0  # drive legs finished before the current route (leg_index keeps counting)
         self.metres_before = 0.0  # distance driven before the current route (distance_m_along keeps growing)
+        self.events: Callable[[], list[Event]] = lambda: []  # located events (the world sets this)
 
     # -- control -------------------------------------------------------------
     def _rebase(self, now: datetime, windows: list[Window]) -> dict:
@@ -259,20 +297,25 @@ class Vehicle:
         t, along, legs = self.t0, self.metres_before, self.legs_before
         prev_point = self.origin
         last_poi: Optional[str] = None
+        events = self.events()
         for i, seg in enumerate(self.segments):
             if seg.kind == "drive":
-                end = time_to_cover(t, seg.length, v, windows)
-                if now < end:
-                    d = covered(t, now, v, windows)
+                res = walk(seg, t, v, windows, events, until=now)
+                if res[0] == "at":
+                    _, d, f, blocked = res
                     x, y, heading = seg.at(d)
+                    full = walk(seg, t, v, windows, events)
+                    eta = full[1].isoformat(timespec="seconds") if full[0] == "end" else None
                     return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": round(heading, 1),
-                            "speed_kmh": round(self.speed_kmh / _factor(now, windows), 1), "state": "driving",
+                            "speed_kmh": 0.0 if blocked else round(self.speed_kmh / f, 1), "state": "driving",
                             "status": "travelling", "poi_id": None, "next_poi_id": seg.poi_id,
                             "next_name": seg.name or seg.poi_id, "leg_index": legs,
                             "progress": round(d / seg.length, 4) if seg.length else 1.0,
                             "distance_m_along": round(along + d, 1), "distance_m_leg": round(d, 1),
-                            "remaining_m_leg": round(seg.length - d, 1),
-                            "eta_next": end.isoformat(timespec="seconds"), "_segment": i, "_d": d, "_dwell_left_min": 0.0}
+                            "remaining_m_leg": round(seg.length - d, 1), "eta_next": eta,
+                            "blocked": {"event_id": blocked.id, "kind": blocked.kind, "label": blocked.label} if blocked else None,
+                            "_segment": i, "_d": d, "_dwell_left_min": 0.0}
+                end = res[1]
                 t, along, legs = end, along + seg.length, legs + 1
                 prev_point = seg.path[-1] if seg.path else prev_point
                 last_poi = seg.poi_id
@@ -295,6 +338,25 @@ class Vehicle:
                 "state": "finished", "status": "finished", "poi_id": last_poi, "next_poi_id": None, "leg_index": legs,
                 "progress": 1.0, "distance_m_along": round(along, 1), "eta_next": None, "_segment": None, "_d": 0.0,
                 "_dwell_left_min": 0.0}
+
+    def point_ahead(self, now: datetime, windows: list[Window], metres_ahead: float) -> tuple[float, float]:
+        """(lon, lat) `metres_ahead` along the remaining route (the end of the route if it is shorter)."""
+        p = self.position(now, windows)
+        i, d = p["_segment"], p["_d"]
+        if self.parked or i is None:
+            return self.origin
+        left = metres_ahead
+        for seg in self.segments[i:]:
+            if seg.kind != "drive":
+                continue
+            room = seg.length - d
+            if left <= room:
+                x, y, _ = seg.at(d + left)
+                return x, y
+            left -= room
+            d = 0.0
+        last = next((s.path[-1] for s in reversed(self.segments) if s.kind == "drive" and s.path), self.origin)
+        return last
 
     def _next_poi(self, start: int) -> Optional[str]:
         return next((s.poi_id for s in self.segments[start:] if s.kind == "drive"), None)

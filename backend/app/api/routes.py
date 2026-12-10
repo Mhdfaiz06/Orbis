@@ -382,7 +382,7 @@ def undo_itinerary(itinerary_id: str, body: UndoRequest, editor: EditService = D
 
 
 @router.post("/api/reroute", response_model=RerouteOut)
-def reroute(body: RerouteRequest, planner: PlannerService = Depends(get_planner)):
+def reroute(body: RerouteRequest, request: Request, planner: PlannerService = Depends(get_planner)):
     """Spec 5: a road route with turn-by-turn steps from the traveller's position to one stop of the trip (navigation
     start, off-route, an accepted proposal). Nothing in the plan changes; the app swaps the line on the map."""
     from ..services.routing import Point
@@ -396,11 +396,26 @@ def reroute(body: RerouteRequest, planner: PlannerService = Depends(get_planner)
         return _error_body(404, "not_found", f"Stop {body.to_stop_id} is not part of this trip.")
     here = Point("__here__", body.from_.lat, body.from_.lon)
     there = Point(visit.poi.id, visit.poi.location.latitude, visit.poi.location.longitude)
+    avoid = _active_closures(request)
     with trace():
-        with span("routing.route", component="routing", input={"reroute": body.to_stop_id}) as s:
-            leg = planner.router.leg_route(here, there, visit.poi.name)
-            s.output = {"steps": len(leg["steps"]), "source": leg["source"]}
+        with span("routing.route", component="routing", input={"reroute": body.to_stop_id, "avoid": len(avoid)}) as s:
+            leg = planner.router.leg_route(here, there, visit.poi.name, avoid=avoid or None)
+            s.output = {"steps": len(leg["steps"]), "source": leg["source"], "no_alternative": leg.get("no_alternative", False)}
     return RerouteOut(to_stop_id=visit.poi.id, name=visit.poi.name, **leg)
+
+
+def _active_closures(request: Request) -> list[dict]:
+    """Simulation: the closure circles in force now (flood, landslide, road closed), for routing around them."""
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is None or not runtime.is_sim:
+        return []
+    try:
+        now = runtime.now()
+        return [e for e in runtime.events().list() if e.get("closed")
+                and datetime.fromisoformat(e["start"]) <= now < datetime.fromisoformat(e["end"])]
+    except Exception:  # the simulator is away: route as usual
+        logger.warning("Closures unavailable for rerouting", exc_info=True)
+        return []
 
 
 @router.post("/api/itineraries/{itinerary_id}/position")

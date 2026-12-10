@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from ..conditions.data import load_calendar, load_climate, load_defaults, poi_meta
 from ..conditions.itinerary import fetch_forecast
-from ..conditions.models import Forecast
+from ..conditions.models import Forecast, point_key
 from ..conditions.weather import WeatherFetchError
 from ..observability import new_id, span
 from ..runtime.sim import SimUnavailable
@@ -57,6 +57,9 @@ logger = logging.getLogger(__name__)
 
 REPLAN_TYPE = {"rain": "weather", "closure": "closure", "fog": "other", "peak": "other", "delay": "other"}
 
+
+
+PROPOSAL_MIN_MINUTES = 30  # a proposal stays open at least this long (simulated minutes)
 
 class ForecastUnavailable(RuntimeError):
     """The forecast could not be fetched or is too old to trust: the check is skipped with a warning."""
@@ -169,8 +172,15 @@ class MonitorService:
 
         if self._sim():
             with conditions_hook("conditions.fetch", {"dates": [d.isoformat() for d in dates]}) as s:
-                forecast = self.runtime.forecast().forecast(lat, lon, dates, today)
-                s.output = {"sources": {d.isoformat(): "sim" for d in sorted(forecast.source_by_date)}}
+                port = self.runtime.forecast()
+                forecast = port.forecast(lat, lon, dates, today)
+                # Located events (spec 9): each stop's own weather, one fetch per ~5 km grid cell
+                for poi in stored.pois:
+                    key = point_key(poi.location.latitude, poi.location.longitude)
+                    if key not in forecast.points:
+                        forecast.points[key] = port.forecast(key[0], key[1], dates, today)
+                s.output = {"sources": {d.isoformat(): "sim" for d in sorted(forecast.source_by_date)},
+                            "places": len(forecast.points)}
             return forecast
 
         return fetch_forecast(lat, lon, dates, today=today, stage_hook=conditions_hook,
@@ -612,6 +622,10 @@ class MonitorService:
             for r in stored.itinerary.daily_routes.values() for v in r.visits
         }
         first = min((arrivals[i.poi_id] for i in impacts if i.poi_id in arrivals), default=None)
+        # at least PROPOSAL_MIN_MINUTES to decide (spec 9: a stop whose planned time has passed, as when the car runs
+        # off the timetable, expired the proposal before the app ever saw it)
+        if first is not None:
+            first = max(first, now + timedelta(minutes=PROPOSAL_MIN_MINUTES))
         text, source, rejected = explain(groups, candidate.changes, candidate.delta, all_names=region_names, llm=self.llm)
         kind = groups[0].kind
         lead = groups[0]

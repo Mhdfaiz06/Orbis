@@ -30,7 +30,7 @@ def test_weather_shape(client):
     rows = client.get("/sim/weather/hourly", params={"lat": 10.08, "lon": 77.06, "date": "2026-12-18"}).json()
     assert len(rows) == 24
     assert set(rows[0]) == {"at", "condition", "precipitation_mm", "precipitation_probability",
-                            "temperature_c", "weather_code"}
+                            "temperature_c", "weather_code", "visibility_m", "located"}  # visibility, located: spec 9
     datetime.fromisoformat(rows[0]["at"])
 
 
@@ -131,7 +131,7 @@ def test_rain_at_noon_leaves_rain_window_on_right_date(client):
 def test_scenarios_list_and_state(client):
     assert len(client.get("/sim/scenarios").json()) == 4
     s = client.get("/sim/state").json()
-    assert set(s) == {"clock", "weather", "traffic", "closures", "crowd", "travellers", "vehicle", "log"}  # vehicle: spec 8
+    assert set(s) == {"clock", "weather", "traffic", "closures", "crowd", "travellers", "vehicle", "events", "log"}  # vehicle: spec 8, events: spec 9
 
 
 def test_panel_served(client):

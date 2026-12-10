@@ -327,15 +327,20 @@ class Router:
                 leg["geometry"] = {"type": "LineString", "coordinates": _join(st["geometry"]["coordinates"] for st in leg["steps"])}
         return DayRoute(geometry, legs, "cache" if cached else "osrm")
 
-    def leg_route(self, a: Point, b: Point, destination: Optional[str] = None) -> dict:
+    def leg_route(self, a: Point, b: Point, destination: Optional[str] = None, avoid: Optional[list[dict]] = None) -> dict:
         """One leg from `a` (the traveller) to `b` with steps, for navigation and rerouting. Straight line with a
-        depart and an arrive step when OSRM is off or fails (`source` says which)."""
+        depart and an arrive step when OSRM is off or fails (`source` says which). `avoid`: circles {lat, lon,
+        radius_m} (closures, spec 9): OSRM alternatives are asked for and the first route that stays out of every
+        circle is taken; when none does, the best one comes back with `no_alternative: true`."""
 
         coords = f"{a.coord};{b.coord}"
         if self.mode != "haversine":
             try:
-                body, cached = self._get("route", coords, STEPS_QUERY)
-                route = body["routes"][0]
+                body, cached = self._get("route", coords, STEPS_QUERY + ("&alternatives=3" if avoid else ""))
+                routes = body["routes"]
+                clear = [r for r in routes if not any(_enters(r["geometry"]["coordinates"], c) for c in (avoid or []))]
+                route = clear[0] if clear else routes[0]
+                blocked = bool(avoid) and not clear
                 steps = [step_out(st, destination, lambda c: simplify(c, ROUTE_SIMPLIFY_M / 2))
                          for st in (route.get("legs") or [{}])[0].get("steps") or []]
                 return {
@@ -344,7 +349,8 @@ class Router:
                     "duration_s": round(float(route.get("duration") or 0.0), 1),
                     "steps": steps,
                     "source": "cache" if cached else "osrm",
-                    "warning": None,
+                    "warning": "No road around the closure was found; this route goes through it." if blocked else None,
+                    "no_alternative": blocked,
                 }
             except RoutingError as e:
                 warning = f"Road route unavailable ({e}); showing a straight line."
@@ -361,6 +367,15 @@ class Router:
 
 STEPS_QUERY = "overview=full&geometries=geojson&steps=true"
 NO_STEPS_QUERY = "overview=full&geometries=geojson&steps=false"
+
+
+def _enters(coords: list, circle: dict) -> bool:
+    """True when the line passes within the circle (checked at its points and segment midpoints)."""
+    lat0, lon0, r = float(circle["lat"]), float(circle["lon"]), float(circle["radius_m"])
+    pts = [(c[0], c[1]) for c in coords]
+    probes = pts + [((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in zip(pts, pts[1:])]
+    k = 111320.0 * math.cos(math.radians(lat0))
+    return any(math.hypot((x - lon0) * k, (y - lat0) * 110540.0) <= r for x, y in probes)
 
 
 def _join(parts) -> list:

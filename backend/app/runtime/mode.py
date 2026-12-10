@@ -120,6 +120,10 @@ class RuntimeState:
     def positions(self):
         return sim.SimPositions(self.client) if self.is_sim else self._real_positions
 
+    def events(self):
+        """Located events: the simulator's in Simulation; none in Live (no real source yet)."""
+        return sim.SimEvents(self.client) if self.is_sim else None
+
     # -- wiring -------------------------------------------------------------------
     def attach(self, monitor) -> None:
         """Make the monitor read time, forecast, closures and crowd through this runtime."""

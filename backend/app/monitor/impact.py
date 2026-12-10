@@ -220,7 +220,9 @@ def analyse(itinerary: Itinerary, snapshot: ConditionSnapshot, now: datetime,
                 impacts.append(closure)
                 continue  # a closed place needs no weather advice
 
-            for found in (_rain(visit, day, meta, snapshot.forecast), _fog(visit, day, meta, snapshot.forecast),
+            # the weather at this stop (Simulation: located events over this place only, spec 9)
+            here = snapshot.forecast.at_point(visit.poi.location.latitude, visit.poi.location.longitude)
+            for found in (_rain(visit, day, meta, here), _fog(visit, day, meta, here),
                           _peak(visit, day, meta, snapshot.calendar)):
                 if found:
                     impacts.append(found)

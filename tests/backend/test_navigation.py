@@ -150,3 +150,30 @@ def test_planned_legs_keep_their_steps_through_traffic_retiming(client, monkeypa
     legs = day["route"]["legs"]
     assert legs and all(leg["steps"] and leg["geometry"]["coordinates"] for leg in legs)
     assert legs[0]["steps"][-1]["instruction"] == f"Arrive at {day['visits'][0]['name']}"
+
+
+def test_leg_route_avoids_a_closure_with_an_alternative(tmp_path):
+    def two_routes(url, timeout=None, headers=None):
+        assert "alternatives=3" in url
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                def route(mid):
+                    line = [[77.0, 10.0], mid, [77.02, 10.0]]
+                    return {"geometry": {"coordinates": line}, "distance": 3000.0, "duration": 300.0,
+                            "legs": [{"steps": [{"maneuver": {"type": "depart", "location": line[0], "bearing_after": 90},
+                                                 "name": "", "distance": 3000, "duration": 300, "geometry": {"coordinates": line}}]}]}
+                return {"code": "Ok", "routes": [route([77.01, 10.0]), route([77.01, 10.02])]}
+
+        return R()
+
+    router = Router(mode="osrm", cache_dir=tmp_path, http_get=two_routes)
+    closure = {"lat": 10.0, "lon": 77.01, "radius_m": 300}
+    leg = router.leg_route(Point("__here__", 10.0, 77.0), Point("p", 10.0, 77.02), "P", avoid=[closure])
+    assert leg["geometry"]["coordinates"][1] == [77.01, 10.02] and leg["no_alternative"] is False
+    everywhere = {"lat": 10.0, "lon": 77.01, "radius_m": 5000}
+    stuck = router.leg_route(Point("__here__", 10.0, 77.0), Point("p", 10.0, 77.02), "P", avoid=[everywhere])
+    assert stuck["no_alternative"] is True and "closure" in stuck["warning"]
