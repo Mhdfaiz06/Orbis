@@ -39,3 +39,26 @@ Console errors: none in any run.
    off the road triggers it (cause 3).
 7. **Start in Simulation depends on the timetable**: Start creates the traveller only if none exists for the trip and
    resumes the clock, so with the clock before the departure "navigation" shows a car that cannot move (R1).
+
+## Status (work in progress, 10 Dec)
+
+Done and tested:
+- **D1** `simulator/vehicle.py`, endpoints, world integration. Simulator tests: 77 passed, covering speed x time at 1x, 10x and 60x, pause/resume, clock-speed change with no jump, vehicle-speed change rebasing, exact traffic slowing, dwell, reroute without a jump, heading, parked, a large clock jump, the API, and the old traveller still working.
+- **D2**: Start and navigation on the vehicle:
+  - progress-based arrival using the exact distance along the leg
+  - the maneuver index only moves forward
+  - off-route counted in simulated time
+  - poll interval `clamp(1000/speed, 150, 1000)`, with the glide over that interval
+  - "Sim 60×" chip with a 1×/10×/60× switch
+  - voice off above 10×; the view widens with speed
+  - vehicle dot on the map home; right-click or long-press sets the simulated location (D4)
+  - `whereAmI` reads the vehicle first; a mock vehicle for `?mock=1`
+  - Tests: shared unit 59; app screens 28 (including two sim-drive checks at 60×); shell 13.
+- **D3**: panel Vehicle card: map, start picker, POI list, lat/lon, Park, speed field, any clock speed, and the fallback. Panel browser test: 3 passed.
+
+Not done yet:
+- The end-to-end runs on the real stack at 1x, 10x and 60x (with measured real vs simulated durations and screenshots of the panel map and the app). Root causes were measured before the change (table above); after the change, only the mock and unit tests have been run.
+- Monitor-at-60x logging (D4).
+- A backend test for the positions adapter. It needed no code change: the backend reads `/sim/position`, which now returns the vehicle first.
+- The V1-V12 table.
+- Full pytest, app backend/sim/PWA and console suites on this branch.
