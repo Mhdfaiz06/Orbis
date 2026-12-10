@@ -107,6 +107,8 @@ class RerouteOut(BaseModel):
     steps: list[StepOut]
     source: str
     warning: Optional[str] = None
+    # spec 9: every road found passes through an active closure
+    no_alternative: bool = False
 
 
 class RouteOut(BaseModel):

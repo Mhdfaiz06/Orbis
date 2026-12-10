@@ -55,11 +55,28 @@ class MonitorLoop:
         # Called with the checked time after every step that had a clock (main.py: dispatch due reminders), so
         # notifications appear without n8n. Its failure is logged and reported in `warnings`, never raised.
         self.after_step: Optional[Callable[[datetime], None]] = None
+        # trips being navigated (spec 9): checked every step, before anything else; real seconds of the last watch
+        self.watched: dict[str, float] = {}
 
     # -- which trips ----------------------------------------------------------------
-    def active_ids(self, now: datetime) -> list[str]:
-        """Itineraries with a trip date between today and the end of the lookahead window."""
+    WATCH_TTL_S = 180  # the app re-sends the watch every minute while navigating; a closed app drops out in 3 min
 
+    def watch(self, itinerary_id: str) -> None:
+        """Navigation is running (Live or Simulation): this trip is checked on every step while the watch is fresh."""
+        self.watched[itinerary_id] = self._real()
+
+    def watching(self) -> list[str]:
+        cutoff = self._real() - self.WATCH_TTL_S
+        self.watched = {k: v for k, v in self.watched.items() if v >= cutoff}
+        return list(self.watched)
+
+    def active_ids(self, now: datetime) -> list[str]:
+        """The trips being navigated, when there are any (older trips planned today do not crowd the loop); else
+        itineraries with a trip date between today and the end of the lookahead window."""
+
+        watched = [i for i in self.watching() if i in set(self.monitor.repository.ids())]
+        if watched:
+            return watched
         horizon = (now + timedelta(hours=config.lookahead_hours())).date()
         out = []
 
@@ -230,6 +247,7 @@ class MonitorLoop:
             "running": self.running,
             "autorun": config.autorun(),
             "interval_s": config.interval_s(),
+            "watching": self.watching(),
             "mode": self.runtime.mode if self.runtime is not None else "live",
             "last_tick_at": _iso(self.last_tick_at),
             "seconds_since_last_tick": ago,

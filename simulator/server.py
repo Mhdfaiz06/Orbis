@@ -138,6 +138,7 @@ class SegmentIn(_Body):
     to_poi_id: Optional[str] = None
     poi_id: Optional[str] = None
     name: str = ""
+    wait: bool = False
 
 
 class DriveIn(_Body):
@@ -147,6 +148,29 @@ class DriveIn(_Body):
 
 class RerouteIn(_Body):
     segments: list[SegmentIn] = Field(min_length=1, max_length=100)
+
+
+class DwellIn(_Body):
+    extra_minutes: float = Field(gt=0, le=24 * 60)
+
+
+class WhereIn(_Body):
+    type: Literal["point", "vehicle", "poi", "route_ahead"] = "point"
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lon: Optional[float] = Field(default=None, ge=-180, le=180)
+    poi_id: Optional[str] = None
+    ahead_km: Optional[float] = Field(default=None, gt=0, le=200)
+
+
+class EventIn(_Body):
+    kind: Literal["rain", "heavy_rain", "thunderstorm", "fog", "flood", "landslide", "road_closed", "traffic_jam",
+                  "accident", "crowd"]
+    where: WhereIn
+    radius_m: Optional[float] = Field(default=None, gt=0, le=50000)
+    start: Optional[str] = None
+    duration_min: float = Field(default=120, gt=0, le=24 * 60)
+    severity: Optional[int] = Field(default=None, ge=1, le=3)
+    label: Optional[str] = Field(default=None, max_length=80)
 
 
 class SpeedIn(_Body):
@@ -177,7 +201,7 @@ async def _control_token(request: Request, call_next):
 
 
 # Added after the token middleware, so it wraps it: a 401 still carries the CORS headers the browser needs to read it.
-app.add_middleware(CORSMiddleware, allow_origins=cors_origins(), allow_methods=["GET", "POST", "OPTIONS"],
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins(), allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
                    allow_headers=["Content-Type", "X-Sim-Token"])
 
 
@@ -200,8 +224,8 @@ def get_clock():
 
 @app.get("/sim/weather/hourly")
 def get_weather(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180), date: date = Query()):
-    # One world for the whole region: lat/lon are accepted for shape parity with the real API.
-    return world.hourly_weather(date)
+    # Located events covering (lat, lon) first (spec 9), then the global windows, then the default.
+    return world.hourly_weather(date, lat, lon)
 
 
 @app.get("/sim/traffic/windows")
@@ -211,7 +235,7 @@ def get_traffic():
 
 @app.get("/sim/closures")
 def get_closures():
-    return list(world.closures)
+    return world.closure_rows()
 
 
 @app.get("/sim/crowd")
@@ -248,6 +272,16 @@ def control_vehicle_reroute(body: RerouteIn):
     return world.vehicle_reroute([x.model_dump() for x in body.segments])
 
 
+@app.post("/sim/control/vehicle/leave")
+def control_vehicle_leave():
+    return world.vehicle_leave()
+
+
+@app.post("/sim/control/vehicle/dwell")
+def control_vehicle_dwell(body: DwellIn):
+    return world.vehicle_dwell(body.extra_minutes)
+
+
 @app.post("/sim/control/vehicle/park")
 def control_vehicle_park():
     return world.vehicle_park()
@@ -256,6 +290,38 @@ def control_vehicle_park():
 @app.post("/sim/control/vehicle/speed")
 def control_vehicle_speed(body: SpeedIn):
     return world.vehicle_speed(body.speed_kmh)
+
+
+@app.get("/sim/events")
+def get_events():
+    return world.events_dict()
+
+
+def _poi_point(poi_id: str) -> tuple[float, float]:
+    for p in get_pois("munnar")["pois"]:
+        if p["poi_id"] == poi_id and p.get("lat") is not None:
+            return float(p["lat"]), float(p["lon"])
+    raise ValueError(f"unknown place {poi_id}")
+
+
+@app.post("/sim/control/event")
+def control_event(body: EventIn):
+    where = body.where.model_dump()
+    if body.where.type == "poi":
+        if not body.where.poi_id:
+            raise ValueError("where.poi_id is required for a place")
+        where["lat"], where["lon"] = _poi_point(body.where.poi_id)
+    return world.add_event(body.kind, where, body.duration_min, body.radius_m, body.start, body.severity, body.label)
+
+
+@app.delete("/sim/control/event/{event_id}")
+def control_event_delete(event_id: str):
+    return world.delete_event(event_id)
+
+
+@app.post("/sim/control/events/clear")
+def control_events_clear():
+    return world.clear_events()
 
 
 @app.get("/sim/state")

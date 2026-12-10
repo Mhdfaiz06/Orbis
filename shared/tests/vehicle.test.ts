@@ -94,3 +94,28 @@ test("drive plan: drive + dwell per planned stop, each drive ends at the place, 
   const skip = drivePlan(day, { ...first, to_poi_id: day.visits[1].poi_id }, { lat: 10.08, lon: 77.05 }, new Set([v1.poi_id]));
   equal(skip.segments.length, (day.visits.length - 1) * 2, "done stops are left out");
 });
+
+test("vehicle: Ask me waits past the planned time; leave drives on without a jump; extend adds time", () => {
+  const car = new SimVehicleModel(10, 77);
+  const a: LonLat[] = [[77, 10], [77.05, 10]];
+  car.drive([{ kind: "drive", path: a, to_poi_id: "s1", name: "One" }, { kind: "dwell", dwell_minutes: 30, poi_id: "s1", wait: true }, { kind: "drive", path: [[77.05, 10], [77.1, 10]], to_poi_id: "s2", name: "Two" }], T0, []);
+  const legMs = (metres(a[0], a[1]) / V50) * 1000;
+  const late = T0 + legMs + 5 * 3600000;
+  const p = car.position(late);
+  ok(p.state === "dwelling" && p.dwell_left_min === 0 && p.waits_for_next === true && p.next_name === "Two", "still waiting hours later");
+  car.extend(15, late, []);
+  ok((car.position(late).dwell_left_min ?? 0) > 14.9, "stay +15");
+  car.leave(late, []);
+  const after = car.position(late);
+  ok(after.state === "driving" && after.lon === p.lon && after.lat === p.lat, "Next: driving from the stop, no jump");
+});
+
+test("drive plan: At each stop = ask / plan / quick", () => {
+  const day = MOCK_PLAN.itinerary.days[0];
+  const v1 = day.visits[0];
+  const first: NavLeg = { to_poi_id: v1.poi_id, name: v1.name, line: [[77.06, 10.08], [v1.lon, v1.lat]], steps: [], distance_m: 1000, duration_s: 100, source: "osrm" };
+  const dwell = (mode: "ask" | "plan" | "quick") => drivePlan(day, first, { lat: 10.08, lon: 77.05 }, new Set(), mode).segments[1];
+  equal(dwell("ask"), { kind: "dwell", dwell_minutes: v1.stay_minutes, poi_id: v1.poi_id, name: v1.name, wait: true }, "ask waits");
+  equal(dwell("plan"), { kind: "dwell", dwell_minutes: v1.stay_minutes, poi_id: v1.poi_id, name: v1.name }, "plan leaves on time");
+  equal(dwell("quick"), { kind: "dwell", dwell_minutes: Math.min(5, v1.stay_minutes), poi_id: v1.poi_id, name: v1.name }, "quick: 5 min");
+});

@@ -104,6 +104,27 @@ export interface NavStep {
   instruction: string;
 }
 
+/** GET /api/alerts (spec 9): a condition that touches the trip (information; a change needs a proposal). */
+export type AlertAction = "continue" | "replan" | "reroute" | "wait";
+
+export interface Alert {
+  id: string;
+  event_id: string;
+  kind: "weather" | "closure" | "traffic" | "crowd" | "hazard";
+  event_kind: string;
+  severity: number;
+  title: string;
+  detail: string;
+  where: { lat: number; lon: number; name: string; radius_m: number };
+  starts_in_min: number;
+  ends_at: string;
+  affects: "vehicle" | "route" | "stop";
+  stop_ids: string[];
+  actions: AlertAction[];
+  /** A pending proposal for the same trip (the reroute card shows it). */
+  proposal_id: string | null;
+}
+
 /** POST /api/reroute: a road route from the traveller to one stop of the trip. */
 export interface RerouteRequest {
   itinerary_id: string;
@@ -120,6 +141,8 @@ export interface RerouteResult {
   steps: NavStep[];
   source: string;
   warning?: string | null;
+  /** Every road found passes through an active closure (spec 9). */
+  no_alternative?: boolean;
 }
 
 export type RouteSource = "osrm" | "cache" | "haversine" | "haversine_fallback" | "straight_line";
@@ -386,7 +409,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places" | "navigation";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places" | "navigation" | "alerts";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {

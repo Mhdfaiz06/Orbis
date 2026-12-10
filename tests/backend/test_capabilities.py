@@ -8,7 +8,7 @@ from backend.app.capabilities import FEATURE_PATHS, registered_paths, router as 
 
 # events and learning added in integration-v2 (docs/webapp/4_CLAUDE_CODE_PROMPT.md step 1.5, docs/API_V2.md section 2)
 KEYS = {"mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google",
-        "groups", "agent", "events", "learning", "discover", "places", "navigation"}
+        "groups", "agent", "events", "learning", "discover", "places", "navigation", "alerts"}
 
 # tests/conftest.py (offline_simulator_probe) makes the simulator probe answer 'down' by default.
 

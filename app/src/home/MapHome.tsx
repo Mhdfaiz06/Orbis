@@ -12,6 +12,12 @@ import type { TabDef, TabId } from "../shell/routes";
 import { useAppNow, useModeContext } from "../state/ModeContext";
 import { VOICE_MAX_SPEED, startState } from "@shared/navigation";
 import { useSimVehicle } from "../nav/useSimVehicle";
+import ArrivalCard from "../nav/ArrivalCard";
+import { useStopMode } from "../nav/stopMode";
+import AlertBar from "../nav/AlertBar";
+import { useAlerts } from "../nav/useAlerts";
+import { whereAmI } from "../pwa/whereAmI";
+import type { Alert, AlertAction } from "@shared/types";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
 import RerouteCard from "../nav/RerouteCard";
@@ -76,7 +82,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const { mode, simulator, simClock, setSimClock } = useModeContext();
   const clockSpeed = mode === "sim" && simClock ? simClock.clock.speed : 1;
   const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
-  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed });
+  const [stopMode, setStopMode] = useStopMode();
+  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed, stopMode });
   // Simulation: the parked or driving vehicle is "you are here" on the map (spec 8)
   const simCar = useSimVehicle(mode === "sim" && !nav.active ? simulator : null);
   const [homeNote, setHomeNote] = useState<string | null>(null);
@@ -89,6 +96,28 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const [recenterKey, setRecenterKey] = useState(0);
   const [voice, toggleVoice] = useVoice(nav);
   const reroute = useRerouteOffers(nav, today?.day ?? null);
+  // Alerts (spec 9): conditions touching the trip, in the planning view and while navigating
+  const { alerts, dismiss } = useAlerts(itinerary?.itinerary_id ?? null, !!features.alerts && !!itinerary);
+  const circles = useMemo(
+    () => alerts.map((a) => ({ id: a.id, lat: a.where.lat, lon: a.where.lon, radius_m: a.where.radius_m, colour: CIRCLE_COLOUR[a.kind] ?? "#B8420F", label: a.title })),
+    [alerts],
+  );
+  const onAlert = async (a: Alert, action: AlertAction) => {
+    if (action === "continue" || action === "wait") return dismiss(a.id);
+    if (action === "reroute") {
+      if (nav.active) reroute.manual();
+      else setHomeNote("Start navigation to get a route around it.");
+      return;
+    }
+    // replan: the rest of today from where you are, with Undo (consent: nothing changed before this tap)
+    const here = await whereAmI(mode, simulator, itinerary?.itinerary_id);
+    const result = await editor.commit({ op: "replan_from_here", ...(today ? { day: today.day } : {}), ...(here ? { start: here } : {}) });
+    if (result.ok) {
+      setHomeNote("Rest of today rebuilt from here.");
+      if (nav.active) nav.rerouteNext();
+      dismiss(a.id);
+    } else setHomeNote(result.message ?? "Replan from here did not work.");
+  };
   useWakeLock(nav.active); // keep the screen on while navigating (the app must stay in front)
   const start = features.navigation && itinerary && !nav.active ? startState(itinerary, datePart(now), timePart(now)) : null;
   const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
@@ -109,7 +138,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
       <div className="home-map">
         <MapView
           route={nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
-          passed={nav.active ? nav.progress?.passed ?? null : null}
+          passed={nav.active ? (nav.preview && !nav.leg ? nav.preview.line : nav.progress?.passed ?? null) : null}
           stops={navStops}
           start={itinerary?.start ?? null}
           colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
@@ -119,6 +148,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           followMs={nav.active ? nav.fixMs : 1000}
           recenterKey={recenterKey}
           routeKey={nav.legKey}
+          circles={circles}
           zoomOut={nav.active && mode === "sim" ? (clockSpeed >= 60 ? 2 : clockSpeed >= 10 ? 1 : 0) : 0}
           onUserPan={() => setPanned(true)}
           padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
@@ -173,6 +203,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
 
       {overlay}
 
+      <AlertBar alerts={alerts} onAction={(a, x) => void onAlert(a, x)} onDismiss={dismiss} navigating={nav.active} />
+
       {start?.kind === "start" && (
         <button type="button" className="start-fab" onClick={() => void nav.start()} disabled={nav.starting} data-testid="start-trip" aria-label="Start navigation">
           {nav.starting ? <span className="spinner spinner-small" aria-hidden="true" /> : "Start"}
@@ -209,6 +241,26 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           voiceNote={mode === "sim" && clockSpeed > VOICE_MAX_SPEED ? `Voice is off above ${VOICE_MAX_SPEED}x.` : null}
           sim={mode === "sim" && simulator ? { speed: clockSpeed, paused: !!simClock?.clock.paused, setSpeed: (x) => void simulator.setClock({ speed: x, paused: false }).then((st) => setSimClock(st.clock)) } : null}
           onReroute={reroute.offer ? undefined : reroute.manual}
+        />
+      )}
+      {nav.active && nav.arrival && !nav.leg && (
+        <ArrivalCard
+          arrival={nav.arrival}
+          now={timePart(now)}
+          summary={nav.summary}
+          simulated={mode === "sim"}
+          stopMode={stopMode}
+          onStopMode={
+            mode === "sim"
+              ? (m) => {
+                  setStopMode(m);
+                  window.setTimeout(() => void nav.resend(), 0);
+                }
+              : null
+          }
+          onNext={() => void nav.next()}
+          onStay={() => void nav.stay(15)}
+          onEnd={nav.end}
         />
       )}
       {nav.active && reroute.offer && (
@@ -276,6 +328,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
     </div>
   );
 }
+
+const CIRCLE_COLOUR: Record<string, string> = { weather: "#1D4ED8", closure: "#B3382C", traffic: "#D97706", crowd: "#DB2777", hazard: "#B8420F" };
 
 /** The remaining route while navigating: orange-deep (docs/webapp/2_DESIGN.md), the driven part grey. */
 const NAV_COLOUR = "#B8420F";

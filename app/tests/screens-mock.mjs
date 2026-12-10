@@ -340,9 +340,56 @@ await check("sim drive: set the start on the map, Start, 60x arrives with the to
   await page.getByTestId("nav-sim-chip").filter({ hasText: "60×" }).waitFor();
   await page.getByTestId("nav-arrived").waitFor({ timeout: 30000 }); // progress-based arrival at 60x (V4)
   await page.screenshot({ path: `${SHOTS}sim-drive-60x-390.png` });
-  await page.getByTestId("nav-end").click();
+  await page.getByTestId("arrival-end").click(); // at a stop, End is on the arrival card
   await page.getByTestId("bottom-sheet").waitFor();
   await page.getByTestId("map-me").waitFor({ timeout: 5000 }); // parked where it was (V8)
+});
+
+await check("arrival: the card waits (Ask me), no turn is shown while dwelling, Stay +15, Next drives on, the last stop finishes", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  await page.getByTestId("nav-speed-60").click();
+  const card = page.getByTestId("arrival-card");
+  await card.waitFor({ timeout: 30000 });
+  await page.getByTestId("nav-dwell").waitFor(); // W2: the banner shows the visit
+  assert.equal(await page.getByTestId("nav-instruction").count(), 0, "no turn instruction while dwelling");
+  assert.match(await card.textContent(), /Arrived at .+Leaves at \d\d:\d\d \(simulated\)/);
+  assert.match(await page.getByTestId("arrival-next").textContent(), /^Next: /);
+  await page.screenshot({ path: `${SHOTS}arrival-card-390.png` });
+  const leave = await page.getByTestId("arrival-leave").textContent();
+  await page.getByTestId("arrival-stay").click();
+  await page.waitForFunction((l) => document.querySelector('[data-testid="arrival-leave"]')?.textContent !== l, leave, { timeout: 10000 });
+  await page.getByTestId("arrival-next").click(); // W1: drives on at once
+  await card.waitFor({ state: "detached", timeout: 10000 });
+  await page.getByTestId("nav-instruction").waitFor({ timeout: 10000 });
+  for (let i = 0; i < 6; i++) {
+    await card.waitFor({ timeout: 40000 });
+    if ((await card.getAttribute("data-last")) === "true") break;
+    await page.getByTestId("arrival-next").click();
+    await card.waitFor({ state: "detached", timeout: 10000 });
+  }
+  assert.equal(await card.getAttribute("data-last"), "true", "the last stop finishes the trip");
+  assert.match(await card.textContent(), /Trip finished/);
+  await page.getByTestId("arrival-end").click();
+  await page.getByTestId("bottom-sheet").waitFor();
+});
+
+await check("alerts: the demo's scripted rain shows in the alert bar while driving; details offer honest actions", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  const alert = page.getByTestId("alert").first();
+  await alert.waitFor({ timeout: 15000 });
+  assert.match(await alert.textContent(), /^Heavy rain at .+ · now$/);
+  await page.screenshot({ path: `${SHOTS}alert-bar-390.png` });
+  await alert.click();
+  await page.getByTestId("alert-sheet").waitFor();
+  await page.getByTestId("alert-action-continue").waitFor();
+  await page.getByTestId("alert-action-replan").waitFor();
+  await page.getByTestId("alert-dismiss").click();
+  await page.getByTestId("alert-bar").waitFor({ state: "detached" });
+  await noOverflow(page);
 });
 
 await check("sim drive: Start without a chosen start says where the car starts", async (page) => {

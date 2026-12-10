@@ -125,6 +125,7 @@ export default function MapLibreView(props: MapViewProps) {
     const { line, estimated } = lineOf(p);
     (m.getSource("route") as GeoJSONSource | undefined)?.setData(emptyLine(line));
     (m.getSource("passed") as GeoJSONSource | undefined)?.setData(emptyLine(p.passed ?? []));
+    (m.getSource("circles") as GeoJSONSource | undefined)?.setData(circlesData(p.circles));
     if (m.getLayer("route-line")) {
       m.setPaintProperty("route-line", "line-color", p.colour);
       m.setPaintProperty("route-line", "line-dasharray", estimated ? [2, 2] : [1, 0]);
@@ -167,7 +168,7 @@ export default function MapLibreView(props: MapViewProps) {
   }
 
   // route, stops, colours
-  useEffect(draw, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour]);
+  useEffect(draw, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour, props.circles]);
   // a faster clock widens the view a little (spec 8): the next turns stay on screen
   useEffect(() => {
     const m = map.current;
@@ -273,7 +274,26 @@ function safePadding(m: MlMap, p: MapViewProps) {
   return { top: Math.max(0, top), bottom: Math.max(0, bottom), left: Math.max(0, left), right: Math.max(0, right) };
 }
 
+function circlePolygon(lon: number, lat: number, r: number): LonLat[] {
+  const out: LonLat[] = [];
+  for (let i = 0; i <= 48; i += 1) {
+    const a = (i / 48) * 2 * Math.PI;
+    out.push([lon + (r * Math.cos(a)) / (111320 * Math.cos((lat * Math.PI) / 180)), lat + (r * Math.sin(a)) / 110540]);
+  }
+  return out;
+}
+
+function circlesData(circles: MapViewProps["circles"]): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: (circles ?? []).map((c) => ({ type: "Feature", properties: { colour: c.colour, label: c.label }, geometry: { type: "Polygon", coordinates: [circlePolygon(c.lon, c.lat, c.radius_m)] } })),
+  };
+}
+
 function addLayers(m: MlMap, colour: string) {
+  if (!m.getSource("circles")) m.addSource("circles", { type: "geojson", data: circlesData([]) });
+  if (!m.getLayer("circles-fill")) m.addLayer({ id: "circles-fill", type: "fill", source: "circles", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.18 } });
+  if (!m.getLayer("circles-line")) m.addLayer({ id: "circles-line", type: "line", source: "circles", paint: { "line-color": ["get", "colour"], "line-width": 2, "line-opacity": 0.7 } });
   if (!m.getSource("route")) m.addSource("route", { type: "geojson", data: emptyLine([]) });
   if (!m.getSource("passed")) m.addSource("passed", { type: "geojson", data: emptyLine([]) });
   const layout = { "line-join": "round", "line-cap": "round" } as const;

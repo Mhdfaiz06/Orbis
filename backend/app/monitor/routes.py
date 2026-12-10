@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query, Request
+from pydantic import BaseModel, Field
 
 from ..api.routes import _error_body, _v1_error, itinerary_out
 from ..conditions.itinerary import build_itinerary_conditions
@@ -314,3 +315,58 @@ def set_mock_weather(body: MockWeatherIn, monitor: MonitorService = Depends(get_
 
     return {"rain": {d.isoformat(): [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in w]
                      for d, w in monitor.mock_rain.items()}}
+
+
+# alerts and the navigated trip (spec 9)
+
+class WatchIn(BaseModel):
+    itinerary_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/api/monitor/watch")
+def watch_trip(body: WatchIn, request: Request):
+    """Navigation started: the monitor checks this trip on every step (and older trips no longer crowd the loop)."""
+    loop = get_loop(request)
+    loop.watch(body.itinerary_id)
+    return {"watching": loop.watching()}
+
+
+@router.get("/api/alerts")
+def get_alerts(request: Request, itinerary_id: str = Query(min_length=1), monitor: MonitorService = Depends(get_monitor)):
+    """Conditions that touch this trip now or ahead (rain, closures, jams, crowds), each with what it affects and
+    honest actions; a pending proposal for the same trip is linked. Simulation reads the simulator's located events;
+    Live has no source for them yet and answers []."""
+    from .alerts import LOOKAHEAD_KM, compute_alerts, remaining_stops, route_ahead
+
+    runtime = getattr(request.app.state, "runtime", None)
+    try:
+        stored = monitor.repository.get(itinerary_id)
+    except Exception as e:
+        return _v1_error(e)
+    if runtime is None or not runtime.is_sim:
+        return []
+    try:
+        now = runtime.now()
+        events = runtime.events().list()
+        pos = runtime.positions().latest(itinerary_id)
+    except SimUnavailable:
+        return []
+    itinerary = stored.itinerary
+    day = (now.date() - itinerary.trip_request.start_date).days + 1
+    route = itinerary.daily_routes.get(day)
+    if route is None:
+        return []
+    order = [v.poi.id for v in route.visits]
+    done: set[str] = set()
+    if pos and pos.get("vehicle"):
+        # stops before the one the car drives to (or is at) are behind it
+        target = pos.get("poi_id") if pos.get("status") == "at_stop" else pos.get("next_poi_id")
+        if target in order:
+            done = set(order[: order.index(target) + (1 if pos.get("status") == "at_stop" else 0)])
+        elif pos.get("status") == "finished":
+            done = set(order)
+    stops = remaining_stops(itinerary, day, done, now, pos if pos and pos.get("vehicle") else None)
+    legs = list(getattr(stored.day_routes.get(day), "legs", []) or [])
+    ahead = route_ahead(legs, stops, pos if pos and pos.get("vehicle") else None, LOOKAHEAD_KM)
+    pending = monitor.refresh(itinerary_id, now)
+    return compute_alerts(events, stops, ahead, pos if pos and pos.get("vehicle") else None, now, pending)

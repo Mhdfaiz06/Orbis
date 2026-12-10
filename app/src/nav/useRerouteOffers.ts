@@ -47,7 +47,11 @@ export function useRerouteOffers(nav: Navigation, day: number | null) {
       if (offerRef.current) return;
       try {
         const pending = await backend.proposals(itinerary.itinerary_id);
-        const today = (x: Proposal) => day === null || x.changes.some((c) => c.day === day) || x.impacts.some((i) => i.day === day);
+        // a proposal that changes the day being driven, or touches a stop still ahead today (spec 9)
+        const ahead = new Set((itinerary.days.find((d) => d.day === day)?.visits ?? []).filter((v) => (v.status ?? "planned") === "planned").map((v) => v.poi_id));
+        const today = (x: Proposal) =>
+          day === null || x.changes.some((c) => c.day === day || ahead.has(c.poi_id)) || x.impacts.some((i) => i.day === day || ahead.has(i.poi_id));
+        for (const x of pending) if (!today(x)) console.debug(`Proposal ${x.id} hidden while navigating: it changes another day.`);
         const p = pending.find((x) => !dismissed.current.has(x.id) && today(x));
         if (!stopped && p && !offerRef.current) {
           const minutes = p.delta?.travel_minutes ?? 0;
@@ -80,8 +84,12 @@ export function useRerouteOffers(nav: Navigation, day: number | null) {
       setOffer({
         key: `${kind}:${Date.now()}`,
         kind,
-        reason: kind === "off_route" ? "You left the route." : "A new route from where you are.",
-        delta: deltaText(leg.duration_s - now),
+        reason: leg.no_alternative
+          ? "No road around the closure was found: this route still goes through it. You can wait, or replan from here."
+          : kind === "off_route"
+            ? "You left the route."
+            : "A new route from where you are.",
+        delta: leg.no_alternative ? null : deltaText(leg.duration_s - now),
         detail: `To ${leg.name}`,
         leg,
       });

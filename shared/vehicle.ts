@@ -18,6 +18,7 @@ interface Seg {
   dwellMin: number;
   poi: string | null;
   name: string;
+  wait: boolean;
 }
 
 function seg(s: SimSegment): Seg {
@@ -25,9 +26,9 @@ function seg(s: SimSegment): Seg {
     const path = s.path.map((p) => [p[0], p[1]] as LonLat);
     const cum = [0];
     for (let i = 1; i < path.length; i += 1) cum.push(cum[i - 1] + metres(path[i - 1], path[i]));
-    return { kind: "drive", path, cum, dwellMin: 0, poi: s.to_poi_id ?? null, name: s.name ?? "" };
+    return { kind: "drive", path, cum, dwellMin: 0, poi: s.to_poi_id ?? null, name: s.name ?? "", wait: false };
   }
-  return { kind: "dwell", path: [], cum: [0], dwellMin: s.dwell_minutes, poi: s.poi_id ?? null, name: s.name ?? "" };
+  return { kind: "dwell", path: [], cum: [0], dwellMin: s.dwell_minutes, poi: s.poi_id ?? null, name: s.name ?? "", wait: !!s.wait };
 }
 
 const lengthOf = (s: Seg) => (s.kind === "drive" ? s.cum[s.cum.length - 1] : 0);
@@ -103,7 +104,7 @@ export class SimVehicleModel {
         const here = at(cur, p.d).p;
         const tail = cur.path.filter((_, i) => cur.cum[i] > p.d);
         rest.push(seg({ kind: "drive", path: [here, ...tail], to_poi_id: cur.poi ?? undefined, name: cur.name }));
-      } else rest.push(seg({ kind: "dwell", dwell_minutes: Math.max(0, p.dwellLeftMin), poi_id: cur.poi ?? undefined, name: cur.name }));
+      } else rest.push(seg({ kind: "dwell", dwell_minutes: Math.max(0, p.dwellLeftMin), poi_id: cur.poi ?? undefined, name: cur.name, wait: cur.wait }));
       rest.push(...this.segs.slice(p.seg + 1));
       this.legsBefore = p.pos.leg_index ?? this.legsBefore;
     }
@@ -146,6 +147,21 @@ export class SimVehicleModel {
     this.parked = false;
   }
 
+  /** End the visit now and drive on from here. */
+  leave(now: number, w: TrafficWindow[]) {
+    if (this.position(now, w).state !== "dwelling") throw new Error("the vehicle is not at a stop");
+    this.rebase(now, w);
+    if (this.segs[0]?.kind === "dwell") this.segs = this.segs.slice(1);
+    if (!this.segs.length) this.parked = true;
+  }
+
+  extend(extraMin: number, now: number, w: TrafficWindow[]) {
+    if (!(extraMin > 0)) throw new Error("extra_minutes must be above 0");
+    if (this.position(now, w).state !== "dwelling") throw new Error("the vehicle is not at a stop");
+    this.rebase(now, w);
+    this.segs[0].dwellMin += extraMin;
+  }
+
   park(now: number, w: TrafficWindow[]) {
     const p = this.read(now, w).pos;
     this.origin = [p.lon, p.lat];
@@ -177,6 +193,10 @@ export class SimVehicleModel {
     const base = { itinerary_id: this.itineraryId ?? "", at: iso(now), style: "vehicle", simulated: true as const, vehicle: true, cruise_kmh: this.speedKmh, minutes_behind: 0 };
     const [lon, lat] = this.origin;
     const nextPoi = (from: number) => this.segs.slice(from).find((s) => s.kind === "drive")?.poi ?? null;
+    const nextName = (from: number) => {
+      const s = this.segs.slice(from).find((x) => x.kind === "drive");
+      return s ? s.name || s.poi : null;
+    };
     if (this.parked || this.t0 === null || now < this.t0) {
       return { pos: { ...base, lat, lon, heading: null, speed_kmh: 0, state: "parked", status: "not_started", poi_id: null, next_poi_id: nextPoi(0), leg_index: this.legsBefore, progress: 0, distance_m_along: this.metresBefore }, seg: null, d: 0, dwellLeftMin: 0 };
     }
@@ -207,12 +227,13 @@ export class SimVehicleModel {
         lastPoi = s.poi;
       } else {
         const end = t + s.dwellMin * 60000;
-        if (now < end) {
+        if (now < end || s.wait) {
+          const left = Math.max(0, (end - now) / 60000);
           return {
-            pos: { ...base, lat: prev[1], lon: prev[0], heading: null, speed_kmh: 0, state: "dwelling", status: "at_stop", poi_id: s.poi ?? lastPoi, next_poi_id: nextPoi(i + 1), leg_index: legs, progress: 1, distance_m_along: along, leave_at: iso(end) },
+            pos: { ...base, lat: prev[1], lon: prev[0], heading: null, speed_kmh: 0, state: "dwelling", status: "at_stop", poi_id: s.poi ?? lastPoi, next_poi_id: nextPoi(i + 1), next_name: nextName(i + 1), leg_index: legs, progress: 1, distance_m_along: along, leave_at: iso(end), leaves_at: iso(end), dwell_left_min: Math.round(left * 100) / 100, waits_for_next: s.wait },
             seg: i,
             d: 0,
-            dwellLeftMin: (end - now) / 60000,
+            dwellLeftMin: left,
           };
         }
         t = end;

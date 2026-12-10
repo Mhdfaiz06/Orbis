@@ -19,7 +19,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
+
+from .located import Event, pieces
 
 MIN_SPEED, MAX_SPEED, DEFAULT_SPEED = 20.0, 120.0, 50.0
 
@@ -53,6 +55,7 @@ class Segment:
     dwell_minutes: float = 0.0
     poi_id: Optional[str] = None  # drive: the stop it ends at; dwell: the stop
     name: str = ""
+    wait: bool = False  # dwell: stay until leave() ("At each stop: Ask me"); dwell_minutes is then the planned visit
 
     def __post_init__(self) -> None:
         if self.kind not in ("drive", "dwell"):
@@ -68,13 +71,14 @@ class Segment:
         if kind == "drive" and len(path) < 1:
             raise ValueError("a drive segment needs a path")
         return cls(kind=kind, path=path, dwell_minutes=float(d.get("dwell_minutes") or 0.0),
-                   poi_id=d.get("to_poi_id") or d.get("poi_id"), name=str(d.get("name") or ""))
+                   poi_id=d.get("to_poi_id") or d.get("poi_id"), name=str(d.get("name") or ""), wait=bool(d.get("wait")))
 
     def to_dict(self) -> dict:
         if self.kind == "drive":
             return {"kind": "drive", "to_poi_id": self.poi_id, "name": self.name, "length_m": round(self.length, 1),
                     "path": [[round(x, 6), round(y, 6)] for x, y in self.path]}
-        return {"kind": "dwell", "poi_id": self.poi_id, "name": self.name, "dwell_minutes": self.dwell_minutes}
+        return {"kind": "dwell", "poi_id": self.poi_id, "name": self.name, "dwell_minutes": self.dwell_minutes,
+                "wait": self.wait}
 
     @property
     def cumulative(self) -> list[float]:
@@ -151,6 +155,41 @@ def covered(start: datetime, end: datetime, speed_ms: float, windows: list[Windo
     return total
 
 
+def walk(seg: "Segment", start: datetime, speed_ms: float, windows: list[Window], events: list[Event],
+         until: Optional[datetime] = None):
+    """Drive `seg` from `start` through traffic windows and located events (exact, piecewise constant).
+
+    Returns ("end", t_end) when the segment is finished (before `until`), ("at", d, factor, blocked_by) at `until`,
+    or ("blocked", d, event) when a closure that never ends stops it (only without `until`)."""
+    t = start
+    for d0, d1, evs in pieces(seg.path, seg.cumulative, events):
+        d = d0
+        while d < d1 - 1e-9:
+            bps = sorted({x for a, b, _ in windows for x in (a, b) if x > t} | {x for e in evs for x in (e.start, e.end) if x > t})
+            nxt = bps[0] if bps else None
+            closed = [e for e in evs if e.closed and e.active(t)]
+            if closed:  # stopped at the circle's edge (or where it was when the closure began)
+                if until is not None and (nxt is None or until < nxt):
+                    return ("at", d, None, closed[0])
+                if nxt is None:
+                    return ("blocked", d, closed[0])
+                t = nxt
+                continue
+            f = max([_factor(t, windows)] + [e.factor for e in evs if e.active(t) and e.factor])
+            v = speed_ms / f
+            need = (d1 - d) / v
+            span = (nxt - t).total_seconds() if nxt else math.inf
+            if until is not None:
+                avail = (until - t).total_seconds()
+                if avail < min(need, span):
+                    return ("at", d + v * max(0.0, avail), f, None)
+            if need <= span:
+                t, d = t + timedelta(seconds=need), d1
+            else:
+                d, t = d + v * span, nxt
+    return ("end", t)
+
+
 class Vehicle:
     def __init__(self, lat: float, lon: float, speed_kmh: float = DEFAULT_SPEED, itinerary_id: Optional[str] = None) -> None:
         self.origin = (float(lon), float(lat))
@@ -161,6 +200,7 @@ class Vehicle:
         self.parked = True
         self.legs_before = 0  # drive legs finished before the current route (leg_index keeps counting)
         self.metres_before = 0.0  # distance driven before the current route (distance_m_along keeps growing)
+        self.events: Callable[[], list[Event]] = lambda: []  # located events (the world sets this)
 
     # -- control -------------------------------------------------------------
     def _rebase(self, now: datetime, windows: list[Window]) -> dict:
@@ -175,7 +215,8 @@ class Vehicle:
             if cur.kind == "drive":
                 remaining.append(cur.after(p["_d"]))
             else:
-                remaining.append(Segment("dwell", dwell_minutes=max(0.0, p["_dwell_left_min"]), poi_id=cur.poi_id, name=cur.name))
+                remaining.append(Segment("dwell", dwell_minutes=max(0.0, p["_dwell_left_min"]), poi_id=cur.poi_id,
+                                         name=cur.name, wait=cur.wait))
             remaining += self.segments[i + 1:]
         self.legs_before = p["leg_index"] if i is not None else self.legs_before
         self.metres_before = p["distance_m_along"]
@@ -207,6 +248,25 @@ class Vehicle:
             keep = [self.segments[0]]  # finish the visit, then the new route
         self.segments, self.t0, self.parked = _from(self.origin, keep + segments), now, False
 
+    def leave(self, now: datetime, windows: list[Window]) -> None:
+        """End the visit now and drive on from here (no jump)."""
+        p = self.position(now, windows)
+        if p["state"] != "dwelling":
+            raise ValueError("the vehicle is not at a stop")
+        self._rebase(now, windows)
+        self.segments = [s for i, s in enumerate(self.segments) if not (i == 0 and s.kind == "dwell")]
+        if not self.segments:
+            self.parked = True
+
+    def extend(self, extra_minutes: float, now: datetime, windows: list[Window]) -> None:
+        """Stay longer at the current stop."""
+        if not 0 < float(extra_minutes) <= 24 * 60:
+            raise ValueError("extra_minutes must be between 0 and 1440")
+        if self.position(now, windows)["state"] != "dwelling":
+            raise ValueError("the vehicle is not at a stop")
+        self._rebase(now, windows)
+        self.segments[0].dwell_minutes += float(extra_minutes)
+
     def park(self, now: datetime, windows: list[Window]) -> None:
         p = self.position(now, windows)
         self.origin = (p["lon"], p["lat"])
@@ -237,32 +297,41 @@ class Vehicle:
         t, along, legs = self.t0, self.metres_before, self.legs_before
         prev_point = self.origin
         last_poi: Optional[str] = None
+        events = self.events()
         for i, seg in enumerate(self.segments):
             if seg.kind == "drive":
-                end = time_to_cover(t, seg.length, v, windows)
-                if now < end:
-                    d = covered(t, now, v, windows)
+                res = walk(seg, t, v, windows, events, until=now)
+                if res[0] == "at":
+                    _, d, f, blocked = res
                     x, y, heading = seg.at(d)
+                    full = walk(seg, t, v, windows, events)
+                    eta = full[1].isoformat(timespec="seconds") if full[0] == "end" else None
                     return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": round(heading, 1),
-                            "speed_kmh": round(self.speed_kmh / _factor(now, windows), 1), "state": "driving",
-                            "status": "travelling", "poi_id": None, "next_poi_id": seg.poi_id, "leg_index": legs,
+                            "speed_kmh": 0.0 if blocked else round(self.speed_kmh / f, 1), "state": "driving",
+                            "status": "travelling", "poi_id": None, "next_poi_id": seg.poi_id,
+                            "next_name": seg.name or seg.poi_id, "leg_index": legs,
                             "progress": round(d / seg.length, 4) if seg.length else 1.0,
                             "distance_m_along": round(along + d, 1), "distance_m_leg": round(d, 1),
-                            "remaining_m_leg": round(seg.length - d, 1),
-                            "eta_next": end.isoformat(timespec="seconds"), "_segment": i, "_d": d, "_dwell_left_min": 0.0}
+                            "remaining_m_leg": round(seg.length - d, 1), "eta_next": eta,
+                            "blocked": {"event_id": blocked.id, "kind": blocked.kind, "label": blocked.label} if blocked else None,
+                            "_segment": i, "_d": d, "_dwell_left_min": 0.0}
+                end = res[1]
                 t, along, legs = end, along + seg.length, legs + 1
                 prev_point = seg.path[-1] if seg.path else prev_point
                 last_poi = seg.poi_id
             else:
                 end = t + timedelta(minutes=seg.dwell_minutes)
-                if now < end:
+                if now < end or seg.wait:  # a waiting dwell lasts until leave()
                     x, y = prev_point
+                    left = (end - now).total_seconds() / 60
                     return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": None, "speed_kmh": 0.0,
                             "state": "dwelling", "status": "at_stop", "poi_id": seg.poi_id or last_poi,
-                            "next_poi_id": self._next_poi(i + 1), "leg_index": legs, "progress": 1.0,
+                            "next_poi_id": self._next_poi(i + 1), "next_name": self._next_name(i + 1),
+                            "leg_index": legs, "progress": 1.0,
                             "distance_m_along": round(along, 1), "eta_next": None,
-                            "leave_at": end.isoformat(timespec="seconds"), "_segment": i, "_d": 0.0,
-                            "_dwell_left_min": (end - now).total_seconds() / 60}
+                            "leave_at": end.isoformat(timespec="seconds"), "leaves_at": end.isoformat(timespec="seconds"),
+                            "dwell_left_min": round(max(0.0, left), 2), "waits_for_next": seg.wait,
+                            "_segment": i, "_d": 0.0, "_dwell_left_min": max(0.0, left)}
                 t = end
         x, y = prev_point
         return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": None, "speed_kmh": 0.0,
@@ -270,8 +339,30 @@ class Vehicle:
                 "progress": 1.0, "distance_m_along": round(along, 1), "eta_next": None, "_segment": None, "_d": 0.0,
                 "_dwell_left_min": 0.0}
 
+    def point_ahead(self, now: datetime, windows: list[Window], metres_ahead: float) -> tuple[float, float]:
+        """(lon, lat) `metres_ahead` along the remaining route (the end of the route if it is shorter)."""
+        p = self.position(now, windows)
+        i, d = p["_segment"], p["_d"]
+        if self.parked or i is None:
+            return self.origin
+        left = metres_ahead
+        for seg in self.segments[i:]:
+            if seg.kind != "drive":
+                continue
+            room = seg.length - d
+            if left <= room:
+                x, y, _ = seg.at(d + left)
+                return x, y
+            left -= room
+            d = 0.0
+        last = next((s.path[-1] for s in reversed(self.segments) if s.kind == "drive" and s.path), self.origin)
+        return last
+
     def _next_poi(self, start: int) -> Optional[str]:
         return next((s.poi_id for s in self.segments[start:] if s.kind == "drive"), None)
+
+    def _next_name(self, start: int) -> Optional[str]:
+        return next((s.name or s.poi_id for s in self.segments[start:] if s.kind == "drive"), None)
 
     def to_dict(self, now: datetime, windows: Optional[list[Window]] = None) -> dict:
         p = public(self.position(now, windows))

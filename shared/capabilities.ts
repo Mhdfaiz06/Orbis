@@ -19,7 +19,7 @@ export interface ResolvedCapabilities {
   error: string | null;
 }
 
-/** Keep the 17 known flags, each a real boolean; unknown extra flags are ignored, missing ones are false. */
+/** Keep the 18 known flags, each a real boolean; unknown extra flags are ignored, missing ones are false. */
 export function normaliseCapabilities(raw: unknown): Capabilities {
   const features = (raw as { features?: Record<string, unknown> } | null)?.features;
   const version = (raw as { version?: unknown } | null)?.version;

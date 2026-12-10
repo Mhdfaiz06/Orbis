@@ -109,11 +109,42 @@
       </div>
       <div class="row">
         <button class="primary" id="v-set">Set start here</button>
+        <button id="v-leave">Leave now</button>
         <button id="v-park">Park</button>
         <label>Speed km/h<input id="v-speed" type="number" min="20" max="120" step="5" value="50" style="width:70px"></label>
         <button id="v-speedset">Set speed</button>
       </div>
       <div id="v-status" class="empty">no vehicle yet</div>
+    </section>
+
+    <section>
+      <h2>Events</h2>
+      <p class="empty" style="margin:0 0 8px">Rain, closures, jams… in a circle, for a time. Choose where (the green marker on the map above, the car, its next stop, or on the road ahead), then a kind.</p>
+      <div class="row">
+        <label>Where<select id="e-where">
+          <option value="point">At the green marker</option>
+          <option value="vehicle">At the car</option>
+          <option value="next">At the next stop</option>
+          <option value="ahead1">On the road, 1 km ahead</option>
+          <option value="ahead2" selected>On the road, 2 km ahead</option>
+          <option value="ahead5">On the road, 5 km ahead</option>
+          <option value="ahead10">On the road, 10 km ahead</option>
+        </select></label>
+        <label>For<select id="e-dur">
+          <option value="15">15 min</option><option value="30">30 min</option><option value="60" selected>1 h</option>
+          <option value="120">2 h</option><option value="180">3 h</option><option value="360">6 h</option>
+        </select></label>
+        <label>Radius m<input id="e-radius" type="number" min="100" max="50000" step="100" placeholder="default" style="width:90px"></label>
+      </div>
+      <div class="row" id="e-kinds">
+        <button data-kind="rain">Rain</button><button data-kind="heavy_rain">Heavy rain</button>
+        <button data-kind="thunderstorm">Thunderstorm</button><button data-kind="fog">Fog</button>
+        <button data-kind="flood">Flood</button><button data-kind="landslide">Landslide</button>
+        <button data-kind="road_closed">Road closed</button><button data-kind="traffic_jam">Traffic jam</button>
+        <button data-kind="accident">Accident</button><button data-kind="crowd">Crowd</button>
+      </div>
+      <div id="e-list" class="empty" style="margin-top:8px">no events</div>
+      <div class="row"><button class="danger" id="e-clear">Clear all events</button></div>
     </section>
 
     <section>
@@ -237,7 +268,11 @@ async function api(path, body, retried) {
 }
 
 async function control(path, body, okMsg) {
-  try { render(await api(path, body ?? {})); if (okMsg) toast(okMsg); }
+  try {
+    const r = await api(path, body ?? {});
+    if (r && r.clock) render(r); // vehicle and event calls answer with their own object, not the world state
+    if (okMsg) toast(okMsg);
+  }
   catch (e) { toast(e.message, true); }
 }
 
@@ -355,17 +390,25 @@ async function travellerNow() {
   if (!id) throw new Error("Start a traveller first (Traveller section, or Start in the app).");
   return api(`/sim/position?itinerary_id=${encodeURIComponent(id)}`);
 }
-$("n-jam").onclick = () => control("/sim/control/traffic", { from: fromNow(0), to: fromNow(90), factor: 3 }, "Jam: traffic x3 for 90 min from now");
+// The one-tap tests are located events now (spec 9): at the vehicle or its next stop, never stacking.
+async function spawn(body, ok) { await control("/sim/control/event", body, ok); pollEvents(); }
+$("n-jam").onclick = () => {
+  if (!vehicle) return control("/sim/control/traffic", { from: fromNow(0), to: fromNow(90), factor: 3 }, "Jam: traffic x3 for 90 min from now (no vehicle: everywhere)");
+  spawn({ kind: "traffic_jam", where: { type: vehicle.state === "driving" ? "route_ahead" : "vehicle", ahead_km: 1 }, duration_min: 90 }, "Traffic jam on the road ahead for 90 min");
+};
 $("n-close").onclick = async () => {
   try {
-    const p = await travellerNow();
-    if (!p.next_poi_id) return toast("The traveller has no next stop.", true);
-    await control("/sim/control/closure", { poi_id: p.next_poi_id, from: fromNow(0), to: fromNow(360), reason: "road closed ahead" }, `Closed ${p.next_poi_id} for 6 h`);
+    const p = vehicle ? vehicle.position : await travellerNow();
+    if (!p.next_poi_id) return toast("There is no next stop.", true);
+    await spawn({ kind: "road_closed", where: { type: "poi", poi_id: p.next_poi_id }, duration_min: 360, label: "Road closed" }, `Closed the road at ${p.next_name || p.next_poi_id} for 6 h`);
   } catch (e) { toast(e.message, true); }
 };
 $("n-rain").onclick = () => {
-  const from = fromNow(0); const to = fromNow(180);
-  control("/sim/control/weather", { date: from.slice(0, 10), from: from.slice(11, 16), to: to.slice(0, 10) === from.slice(0, 10) ? to.slice(11, 16) : "23:59", condition: "heavy_rain" }, "Heavy rain for 3 h from now");
+  if (!vehicle) {
+    const from = fromNow(0); const to = fromNow(180);
+    return control("/sim/control/weather", { date: from.slice(0, 10), from: from.slice(11, 16), to: to.slice(0, 10) === from.slice(0, 10) ? to.slice(11, 16) : "23:59", condition: "heavy_rain" }, "Heavy rain for 3 h from now (no vehicle: everywhere)");
+  }
+  spawn({ kind: "heavy_rain", where: { type: "vehicle" }, duration_min: 180 }, "Heavy rain around the car for 3 h");
 };
 $("reset").onclick = () => { if (confirm("Reset the whole simulated world?")) control("/sim/control/reset", {}, "World reset"); };
 $("scenarios").onclick = (ev) => {
@@ -395,7 +438,7 @@ function initMap() {
     vReady = true; clearTimeout(timer);
     vmap.addSource("vroute", { type: "geojson", data: emptyLine() });
     vmap.addLayer({ id: "vroute", type: "line", source: "vroute", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#B8420F", "line-width": 4 } });
-    drawPois(); drawVehicle();
+    drawPois(); drawVehicle(); drawEvents();
   });
   startMarker = new maplibregl.Marker({ color: "#4B5A36", draggable: true }).setLngLat(MUNNAR).addTo(vmap);
   startMarker.on("dragend", () => { const p = startMarker.getLngLat(); setInputs(p.lat, p.lng); });
@@ -415,7 +458,7 @@ function drawPois() {
 function drawVehicle() {
   const v = vehicle;
   $("v-status").textContent = v
-    ? `${v.state} · ${v.speed_kmh} km/h cruise` + (v.position.speed_kmh ? ` · ${v.position.speed_kmh} km/h now` : "") + (v.itinerary_id ? ` · trip ${v.itinerary_id}` : "") + (v.position.next_poi_id ? ` · next ${v.position.next_poi_id}` : "") + ` · ${Number(v.position.lat).toFixed(5)}, ${Number(v.position.lon).toFixed(5)}`
+    ? `${v.state} · ${v.speed_kmh} km/h cruise` + (v.position.speed_kmh ? ` · ${v.position.speed_kmh} km/h now` : "") + (v.itinerary_id ? ` · trip ${v.itinerary_id}` : "") + (v.state === "dwelling" && v.position.leaves_at ? ` · at the stop until ${v.position.leaves_at.slice(11, 16)}${v.position.waits_for_next ? " (waits for Next)" : ""}` : "") + (v.position.next_poi_id ? ` · next ${v.position.next_name || v.position.next_poi_id}` : "") + ` · ${Number(v.position.lat).toFixed(5)}, ${Number(v.position.lon).toFixed(5)}`
     : "no vehicle yet";
   if (!vmap || !vReady) return;
   if (!v) { if (carMarker) { carMarker.remove(); carMarker = null; } vmap.getSource("vroute").setData(emptyLine()); return; }
@@ -446,6 +489,7 @@ $("v-set").onclick = async () => {
   await control("/sim/control/vehicle", { lat, lon, speed_kmh: Number($("v-speed").value) || 50 }, "Start set: the car is parked there");
   pollVehicle();
 };
+$("v-leave").onclick = async () => { await control("/sim/control/vehicle/leave", {}, "Left the stop: driving to the next one"); pollVehicle(); };
 $("v-park").onclick = async () => { await control("/sim/control/vehicle/park", {}, "Vehicle parked"); pollVehicle(); };
 $("v-speedset").onclick = async () => {
   const v = Number($("v-speed").value);
@@ -459,7 +503,66 @@ $("speedxbtn").onclick = () => {
   control("/sim/control/clock", { speed: x, paused: false });
 };
 
+// -- located events (spec 9) -------------------------------------------------------
+let events = [];
+const EVENT_COLOURS = { rain: "#3B82F6", heavy_rain: "#1D4ED8", thunderstorm: "#6D28D9", fog: "#9CA3AF", flood: "#0E7490",
+  landslide: "#92400E", road_closed: "#B3382C", traffic_jam: "#D97706", accident: "#DC2626", crowd: "#DB2777" };
+function circle(lon, lat, r) {
+  const pts = [];
+  for (let i = 0; i <= 48; i++) {
+    const a = (i / 48) * 2 * Math.PI;
+    pts.push([lon + (r * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)), lat + (r * Math.sin(a)) / 110540]);
+  }
+  return pts;
+}
+function drawEvents() {
+  $("e-list").innerHTML = events.length
+    ? `<ul class="items">${events.map(e => `<li><span class="tag ${e.active ? "high" : ""}">${esc(e.label)}</span>${hm(e.start)}–${hm(e.end)} · r ${Math.round(e.radius_m)} m · ${e.active ? "now" : "upcoming"} <button data-del="${esc(e.id)}" style="margin-left:6px">Delete</button></li>`).join("")}</ul>`
+    : "no events";
+  if (!vmap || !vReady) return;
+  const data = { type: "FeatureCollection", features: events.map(e => ({ type: "Feature", properties: { colour: EVENT_COLOURS[e.kind] || "#888", active: e.active ? 1 : 0 },
+    geometry: { type: "Polygon", coordinates: [circle(e.lon, e.lat, e.radius_m)] } })) };
+  if (!vmap.getSource("vevents")) {
+    vmap.addSource("vevents", { type: "geojson", data });
+    vmap.addLayer({ id: "vevents-fill", type: "fill", source: "vevents", paint: { "fill-color": ["get", "colour"], "fill-opacity": ["case", ["==", ["get", "active"], 1], 0.28, 0.12] } });
+    vmap.addLayer({ id: "vevents-line", type: "line", source: "vevents", paint: { "line-color": ["get", "colour"], "line-width": 2 } });
+  } else vmap.getSource("vevents").setData(data);
+}
+async function pollEvents() {
+  try { events = (await api("/sim/events")).events; } catch (e) { events = []; }
+  drawEvents();
+}
+$("e-kinds").onclick = (ev) => {
+  const b = ev.target.closest("[data-kind]");
+  if (!b) return;
+  const w = $("e-where").value;
+  let where;
+  if (w === "point") where = { type: "point", lat: Number($("v-lat").value), lon: Number($("v-lon").value) };
+  else if (w === "vehicle") where = { type: "vehicle" };
+  else if (w === "next") {
+    const next = vehicle && vehicle.position && vehicle.position.next_poi_id;
+    if (!next) return toast("The car has no next stop.", true);
+    where = { type: "poi", poi_id: next };
+  } else where = { type: "route_ahead", ahead_km: Number(w.slice(5)) };
+  const body = { kind: b.dataset.kind, where, duration_min: Number($("e-dur").value) };
+  if ($("e-radius").value) body.radius_m = Number($("e-radius").value);
+  spawn(body, `${b.textContent} spawned`);
+};
+$("e-list").onclick = async (ev) => {
+  const b = ev.target.closest("[data-del]");
+  if (!b) return;
+  try {
+    const r = await fetch(`/sim/control/event/${encodeURIComponent(b.dataset.del)}`, { method: "DELETE", headers: simKey() ? { "X-Sim-Token": simKey() } : {} });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    toast("Event removed");
+  } catch (e) { toast(e.message, true); }
+  pollEvents();
+};
+$("e-clear").onclick = async () => { await control("/sim/control/events/clear", {}, "All events cleared"); pollEvents(); };
+
 loadScenarios(); loadPois(); poll(); pollMonitor();
+pollEvents();
+setInterval(pollEvents, 2000);
 window.addEventListener("load", initMap);
 pollVehicle();
 setInterval(pollVehicle, 1000);

@@ -15,6 +15,7 @@ from typing import Optional
 from .clock import Clock
 from .events import EventLog, WorldEvent
 from .tracker import Stop, Traveller, demo_stops
+from .located import KINDS as EVENT_KINDS, WEATHER_RANK, WHERE, Event, metres, same_place
 from .vehicle import Segment, Vehicle, public
 
 # Same values as backend WeatherCondition (backend/app/scheduling/models.py).
@@ -65,6 +66,7 @@ class World:
         self.crowd: list[dict] = []
         self.travellers: dict[str, Traveller] = {}
         self.vehicle: Optional[Vehicle] = None  # the car the person drives (one per world)
+        self.located: list[Event] = []  # located events (spec 9): rain, closures, jams in a circle
 
     def _record(self, kind: str, message: str, **data) -> None:
         self.log.add(WorldEvent(kind=kind, message=message, virtual_at=self.clock.now(),
@@ -110,17 +112,31 @@ class World:
                 return w.condition
         return DEFAULT_CONDITION
 
-    def hourly_weather(self, day) -> list[dict]:
+    def located_condition(self, lat: float, lon: float, start: datetime, end: datetime) -> Optional[str]:
+        """The strongest weather of located events covering (lat, lon) at any time in [start, end), or None."""
+        best, rank = None, 0
+        for e in self.located:
+            cond = e.condition
+            if cond and e.start < end and start < e.end and e.contains(lon, lat) and WEATHER_RANK.get(cond, 0) > rank:
+                best, rank = cond, WEATHER_RANK[cond]
+        return best
+
+    def hourly_weather(self, day, lat: Optional[float] = None, lon: Optional[float] = None) -> list[dict]:
+        """Located events containing (lat, lon) win (strongest), then the global windows, then the default."""
         d = _date(day)
         rows = []
         with self.lock:
             for h in range(24):
                 at = datetime.combine(d, time(h))
-                cond = self.condition_at(at)
-                mm, pop, temp, code = _WEATHER_ROWS[cond]
-                rows.append({"at": at.isoformat(timespec="minutes"), "condition": cond,
+                here = self.located_condition(lat, lon, at, at + timedelta(hours=1)) if lat is not None and lon is not None else None
+                cond = here or self.condition_at(at)
+                row_cond = "cloudy" if cond == "fog" else cond
+                mm, pop, temp, code = _WEATHER_ROWS[row_cond]
+                rows.append({"at": at.isoformat(timespec="minutes"), "condition": row_cond,
                              "precipitation_mm": mm, "precipitation_probability": pop,
-                             "temperature_c": temp, "weather_code": code})
+                             "temperature_c": temp, "weather_code": 45 if cond == "fog" else code,
+                             "visibility_m": 200 if cond == "fog" else 20000,
+                             "located": here is not None})
         return rows
 
     # -- traffic -----------------------------------------------------------
@@ -203,6 +219,82 @@ class World:
                 return {**public(v.position(self.clock.now(), self.traffic)), "itinerary_id": itinerary_id}
             return None
 
+    # -- located events (spec 9) ----------------------------------------------
+    def add_event(self, kind: str, where: dict, duration_min: float, radius_m: Optional[float] = None,
+                  start: Optional[str] = None, severity: Optional[int] = None, label: Optional[str] = None) -> dict:
+        """A rain, closure, jam ... in a circle. `where`: {type: point|vehicle|poi|route_ahead, lat, lon, ahead_km}
+        (a poi is resolved to lat/lon by the caller). The same kind over the same place and time replaces the older
+        event instead of stacking."""
+        if kind not in EVENT_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(EVENT_KINDS)}")
+        if not 0 < float(duration_min) <= 24 * 60:
+            raise ValueError("duration_min must be between 0 and 1440")
+        kind_radius, _f, _c, _cond, kind_label = EVENT_KINDS[kind]
+        with self.lock:
+            lat, lon, where_type = self._resolve_where(where)
+            a = _dt(start) if start else self.clock.now()
+            e = Event(self._next_id("ev"), kind, lat, lon, float(radius_m or kind_radius), a,
+                      a + timedelta(minutes=float(duration_min)), int(severity or 2), label or kind_label, where_type)
+            if where_type == "poi" and (where or {}).get("poi_id"):
+                e.params["poi_id"] = str(where["poi_id"])  # a closure there closes the place itself
+            if e.radius_m <= 0 or not 1 <= e.severity <= 3:
+                raise ValueError("radius_m must be above 0 and severity 1-3")
+            replaced = [x for x in self.located if same_place(x, e)]
+            self.located = [x for x in self.located if x not in replaced] + [e]
+            self._record("event", f"{e.label} at {lat:.4f},{lon:.4f} r{e.radius_m:.0f} m {a:%H:%M}-{e.end:%H:%M}"
+                         + (f" (replaced {', '.join(x.id for x in replaced)})" if replaced else ""), id=e.id, event_kind=kind)
+            return {"event": e.to_dict(self.clock.now()), "replaced": [x.id for x in replaced]}
+
+    def _resolve_where(self, where: dict) -> tuple[float, float, str]:
+        kind = (where or {}).get("type", "point")
+        if kind not in WHERE:
+            raise ValueError(f"where.type must be one of {', '.join(WHERE)}")
+        if kind in ("point", "poi"):
+            try:
+                return float(where["lat"]), float(where["lon"]), kind
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError("where needs lat and lon") from e
+        if self.vehicle is None:
+            raise ValueError("there is no vehicle; set a start point first")
+        p = self.vehicle.position(self.clock.now(), self.traffic)
+        if kind == "vehicle":
+            return p["lat"], p["lon"], kind
+        ahead = float(where.get("ahead_km") or 2.0) * 1000
+        lon, lat = self.vehicle.point_ahead(self.clock.now(), self.traffic, ahead)
+        return lat, lon, kind
+
+    def closure_rows(self) -> list[dict]:
+        """The closures list the backend reads: manual ones, plus places closed by a located closure on them."""
+        with self.lock:
+            rows = list(self.closures)
+            for e in self.located:
+                if e.closed and e.params.get("poi_id"):
+                    rows.append({"id": e.id, "region": "munnar", "poi_id": e.params["poi_id"],
+                                 "from_ts": e.start.isoformat(timespec="minutes"), "to_ts": e.end.isoformat(timespec="minutes"),
+                                 "reason": e.label, "source": "sim"})
+            return rows
+
+    def delete_event(self, event_id: str) -> dict:
+        with self.lock:
+            before = len(self.located)
+            self.located = [e for e in self.located if e.id != event_id]
+            if len(self.located) == before:
+                raise ValueError(f"no event {event_id}")
+            self._record("event", f"event {event_id} removed", id=event_id)
+            return self.events_dict()
+
+    def clear_events(self) -> dict:
+        with self.lock:
+            self.located = []
+            self._record("event", "all events cleared")
+            return self.events_dict()
+
+    def events_dict(self) -> dict:
+        with self.lock:
+            now = self.clock.now()
+            rows = [e.to_dict(now) for e in self.located if e.end > now]
+            return {"events": rows, "active": [r["id"] for r in rows if r["active"]], "upcoming": [r["id"] for r in rows if r["upcoming"]]}
+
     # -- vehicle -------------------------------------------------------------
     def set_vehicle(self, lat: float, lon: float, speed_kmh: Optional[float] = None,
                     itinerary_id: Optional[str] = None) -> dict:
@@ -213,6 +305,7 @@ class World:
             v = self.vehicle
             if v is None:
                 v = self.vehicle = Vehicle(lat, lon, speed_kmh if speed_kmh is not None else 50.0, itinerary_id)
+                v.events = lambda: list(self.located)
             else:
                 v.move_to(lat, lon)
                 if speed_kmh is not None:
@@ -243,6 +336,20 @@ class World:
             v = self._need_vehicle()
             v.reroute(parsed, self.clock.now(), self.traffic)
             self._record("vehicle", f"vehicle rerouted ({len(parsed)} segment(s))")
+            return self.vehicle_dict()
+
+    def vehicle_leave(self) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.leave(self.clock.now(), self.traffic)
+            self._record("vehicle", "vehicle left the stop")
+            return self.vehicle_dict()
+
+    def vehicle_dwell(self, extra_minutes: float) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.extend(extra_minutes, self.clock.now(), self.traffic)
+            self._record("vehicle", f"vehicle stays {float(extra_minutes):g} min longer")
             return self.vehicle_dict()
 
     def vehicle_park(self) -> dict:
@@ -282,6 +389,7 @@ class World:
                 "travellers": [{"itinerary_id": i, "style": t.style, "position": self.position_for(i)}
                                for i, t in self.travellers.items()],
                 "vehicle": self.vehicle_dict(),
+                "events": self.events_dict()["events"],
                 "log": [e.to_dict() for e in self.log.items()][-50:],
             }
 

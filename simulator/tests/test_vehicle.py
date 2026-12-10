@@ -195,3 +195,65 @@ def test_vehicle_api(client, real):
     state = client.get("/sim/state").json()
     assert state["vehicle"]["state"] == "parked"
     assert client.post("/sim/control/reset").json()["vehicle"] is None
+
+
+# spec 9: arrival, Next and the "At each stop" modes
+
+def _two_stops(world, wait):
+    world.set_vehicle(10.0, 77.0)
+    return world.vehicle_drive("it-1", [
+        {"kind": "drive", "path": [(77.0, 10.0), (77.05, 10.0)], "to_poi_id": "s1", "name": "One"},
+        {"kind": "dwell", "dwell_minutes": 30, "poi_id": "s1", "name": "One", "wait": wait},
+        {"kind": "drive", "path": [(77.05, 10.0), (77.1, 10.0)], "to_poi_id": "s2", "name": "Two"},
+    ])
+
+
+@pytest.mark.parametrize("speed", [1, 10, 60])
+def test_leave_now_drives_on_from_the_stop_without_a_jump(world, real, speed):
+    world.set_clock(speed=speed)
+    _two_stops(world, wait=True)
+    real.advance(10 * 60 / speed)  # 10 simulated minutes: at the stop
+    at = world.position_for("it-1")
+    assert at["state"] == "dwelling" and at["next_poi_id"] == "s2" and at["next_name"] == "Two"
+    assert at["waits_for_next"] is True and at["dwell_left_min"] > 0 and at["leaves_at"]
+    world.vehicle_leave()
+    now = world.position_for("it-1")
+    assert now["state"] == "driving" and (now["lat"], now["lon"]) == (at["lat"], at["lon"]), "no jump"
+    real.advance(60 / speed)
+    assert world.position_for("it-1")["distance_m_leg"] == pytest.approx(50 / 3.6 * 60, abs=50 / 3.6)
+
+
+def test_ask_me_never_leaves_by_itself_and_plan_mode_does(world, real):
+    _two_stops(world, wait=True)
+    world.set_clock(jump_minutes=60 * 5)
+    p = world.position_for("it-1")
+    assert p["state"] == "dwelling" and p["dwell_left_min"] == 0, "waits past the planned leave time"
+    world.reset()
+    _two_stops(world, wait=False)
+    world.set_clock(jump_minutes=60)
+    assert world.position_for("it-1")["state"] in ("driving", "finished")
+
+
+def test_stay_longer_extends_the_visit(world, real):
+    _two_stops(world, wait=False)
+    real.advance(10 * 60)
+    before = world.position_for("it-1")
+    world.vehicle_dwell(15)
+    after = world.position_for("it-1")
+    assert after["dwell_left_min"] == pytest.approx(before["dwell_left_min"] + 15, abs=0.05)
+    with pytest.raises(ValueError):
+        world.vehicle_dwell(0)
+
+
+def test_leave_and_dwell_api(client, real):
+    client.post("/sim/control/vehicle", json={"lat": 10.0, "lon": 77.0})
+    assert client.post("/sim/control/vehicle/leave").status_code == 400  # parked: not at a stop
+    client.post("/sim/control/vehicle/drive", json={"itinerary_id": "it-x", "segments": [
+        {"kind": "drive", "path": [[77.0, 10.0], [77.001, 10.0]], "to_poi_id": "a", "name": "A"},
+        {"kind": "dwell", "dwell_minutes": 20, "poi_id": "a", "wait": True},
+        {"kind": "drive", "path": [[77.001, 10.0], [77.05, 10.0]], "to_poi_id": "b", "name": "B"}]})
+    real.advance(60)
+    assert client.get("/sim/vehicle").json()["state"] == "dwelling"
+    assert client.post("/sim/control/vehicle/dwell", json={"extra_minutes": 15}).status_code == 200
+    assert client.post("/sim/control/vehicle/dwell", json={"extra_minutes": 0}).status_code == 422
+    assert client.post("/sim/control/vehicle/leave").json()["state"] == "driving"

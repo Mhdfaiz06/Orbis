@@ -139,3 +139,14 @@ class SimPositions:
 
     def latest(self, itinerary_id: str) -> Optional[dict]:
         return self.client.get("/sim/position", itinerary_id=itinerary_id)
+
+
+class SimEvents:
+    """Located events (spec 9): rain, closures, jams in a circle, from GET /sim/events."""
+
+    def __init__(self, client: SimClient) -> None:
+        self.client = client
+
+    def list(self) -> list[dict]:
+        body = self.client.get("/sim/events")
+        return list(body.get("events", [])) if isinstance(body, dict) else []

@@ -56,6 +56,8 @@ export interface MapViewProps {
   /** Navigation: the user moved the map by hand (show the Recenter button). */
   onUserPan?: () => void;
   onStopClick?: (id: string) => void;
+  /** Conditions near the trip (alerts): translucent circles. */
+  circles?: { id: string; lat: number; lon: number; radius_m: number; colour: string; label: string }[];
   /** Long-press (touch) or right-click on the map: a point (Simulation: "Set simulated location here"). */
   onLongPress?: (lat: number, lon: number) => void;
   /** Milliseconds between position updates; the arrow and camera animate over it (no jumps). */

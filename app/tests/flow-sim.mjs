@@ -3,7 +3,7 @@
 // SIM_URL pointing at the simulator, monitor loop on every 5 s), on the production build the backend serves at /.
 //   1. plan a Munnar trip in the app
 //   2. switch to Simulation with the top-bar toggle
-//   3. in the in-app simulator: pause the clock, jump to day 1 09:00, add rain 11:00-14:00 on day 1
+//   3. in the in-app simulator: pause the clock, jump to day 1 09:00, add rain over the first stop's time on day 1 (tomorrow)
 //   4. wait for a suggested change on the Trip tab (the monitor loop finds it by itself), accept it
 //   5. check on the server that the itinerary changed (a new head version made by the monitor)
 //   6. E6: move the clock through the simulator's own API (what its panel does): the app's clock follows
@@ -49,9 +49,14 @@ const { check, summary } = makeRunner(browser);
 const api = async (path, init) => (await fetch(`${backend.base}${path}`, init)).json();
 
 try {
-  await check("simulation (real backend + simulator): plan -> Simulation -> rain 11:00 -> proposal -> accept -> plan changed", async (page, context) => {
+  await check("simulation (real backend + simulator): plan -> Simulation -> rain at the first stop -> proposal -> accept -> plan changed", async (page, context) => {
     await stubTiles(context);
     await page.goto(`${backend.base}/`);
+    // Plan tomorrow from 09:00, so the rain at 11:00-14:00 below meets the day whatever the time is now (the form's
+    // default is "today, Now", which late in the day leaves nothing for the rain to change).
+    const min = await page.getByTestId("field-start-date").getAttribute("min");
+    const tomorrow = new Date(Date.parse(`${min}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    await page.getByTestId("field-start-date").fill(tomorrow);
     await page.getByTestId("plan-submit").click();
     await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
     await raiseItinerary(page);
@@ -81,10 +86,17 @@ try {
     await page.getByTestId("sim-clock-now").filter({ hasText: "09:00" }).waitFor();
     await page.getByTestId("sim-tile-rain").click();
     await page.getByTestId("sim-rain-form").locator("select").first().selectOption(day1);
+    // rain over the first stop's time (the plan's first stop depends on the weekday's opening hours)
+    const firstArrival = (await api(`/api/itineraries/${id}`)).days[0].visits[0].arrival;
+    const fromH = Number(firstArrival.slice(0, 2));
+    const rainFrom = `${String(fromH).padStart(2, "0")}:00`;
+    const rainTo = `${String(Math.min(23, fromH + 3)).padStart(2, "0")}:00`;
+    await page.getByTestId("sim-rain-form").locator('input[type="time"]').nth(0).fill(rainFrom);
+    await page.getByTestId("sim-rain-form").locator('input[type="time"]').nth(1).fill(rainTo);
     await page.getByTestId("sim-rain-add").click();
     await page.getByTestId("sim-log").filter({ hasText: "rain on" }).waitFor();
     const world = await (await fetch(`${sim.base}/sim/state`)).json();
-    assert.deepEqual(world.weather, [{ date: day1, from: "11:00", to: "14:00", condition: "rain" }], "the simulator has the rain");
+    assert.deepEqual(world.weather, [{ date: day1, from: rainFrom, to: rainTo, condition: "rain" }], "the simulator has the rain");
 
     // 4. the monitor loop proposes by itself; accept
     const started = Date.now();

@@ -80,6 +80,13 @@ export interface SimPosition {
   remaining_m_leg?: number;
   /** At a stop: when the visit ends (simulated time). */
   leave_at?: string;
+  leaves_at?: string;
+  /** At a stop: simulated minutes left of the planned visit (0 once due). */
+  dwell_left_min?: number;
+  /** At a stop with "At each stop: Ask me": the car waits for Next. */
+  waits_for_next?: boolean;
+  /** The next stop's name (the panel and the arrival card). */
+  next_name?: string | null;
   cruise_kmh?: number;
 }
 
@@ -88,7 +95,37 @@ export type SimVehicleState = "parked" | "driving" | "dwelling" | "finished";
 /** One piece of the vehicle's route: drive a road path to a stop, or wait at a stop. */
 export type SimSegment =
   | { kind: "drive"; path: [number, number][]; to_poi_id?: string; name?: string }
-  | { kind: "dwell"; dwell_minutes: number; poi_id?: string; name?: string };
+  | { kind: "dwell"; dwell_minutes: number; poi_id?: string; name?: string; wait?: boolean };
+
+/** A located event (spec 9): rain, closure, jam... in a circle, for a time. */
+export type SimEventKind = "rain" | "heavy_rain" | "thunderstorm" | "fog" | "flood" | "landslide" | "road_closed" | "traffic_jam" | "accident" | "crowd";
+
+export interface SimEvent {
+  id: string;
+  kind: SimEventKind;
+  label: string;
+  lat: number;
+  lon: number;
+  radius_m: number;
+  start: string;
+  end: string;
+  severity: number;
+  where: "point" | "vehicle" | "poi" | "route_ahead";
+  factor: number | null;
+  closed: boolean;
+  active?: boolean;
+  upcoming?: boolean;
+}
+
+export interface SimEventIn {
+  kind: SimEventKind;
+  where: { type: "point" | "vehicle" | "poi" | "route_ahead"; lat?: number; lon?: number; poi_id?: string; ahead_km?: number };
+  radius_m?: number;
+  start?: string;
+  duration_min?: number;
+  severity?: number;
+  label?: string;
+}
 
 /** GET /sim/vehicle. */
 export interface SimVehicle {
@@ -168,7 +205,14 @@ export interface SimulatorApi {
   /** Replace the rest of the route from where the vehicle is (no jump). */
   rerouteVehicle(body: { segments: SimSegment[] }): Promise<SimVehicle>;
   park(): Promise<SimVehicle>;
+  /** End the visit now and drive on (no jump). */
+  leave(): Promise<SimVehicle>;
+  /** Stay `extraMinutes` longer at the current stop. */
+  extendDwell(extraMinutes: number): Promise<SimVehicle>;
   vehicleSpeed(speedKmh: number): Promise<SimVehicle>;
+  /** GET /sim/events (spec 9). Older simulators answer 404. */
+  events(): Promise<{ events: SimEvent[]; active: string[]; upcoming: string[] }>;
+  addEvent(body: SimEventIn): Promise<{ event: SimEvent; replaced: string[] }>;
   scenario(name: string, body: { itinerary_id?: string }): Promise<SimState>;
   reset(): Promise<SimState>;
 }
@@ -228,7 +272,11 @@ export function createSimulatorApi(
     drive: (body) => control<SimVehicle>("vehicle/drive", body),
     rerouteVehicle: (body) => control<SimVehicle>("vehicle/reroute", body),
     park: () => control<SimVehicle>("vehicle/park"),
+    leave: () => control<SimVehicle>("vehicle/leave"),
+    extendDwell: (extra) => control<SimVehicle>("vehicle/dwell", { extra_minutes: extra }),
     vehicleSpeed: (speed) => control<SimVehicle>("vehicle/speed", { speed_kmh: speed }),
+    events: () => call<{ events: SimEvent[]; active: string[]; upcoming: string[] }>("/sim/events"),
+    addEvent: (body) => control<{ event: SimEvent; replaced: string[] }>("event", body),
     scenario: (name, body) => control<SimState>(`scenario/${encodeURIComponent(name)}`, body),
     reset: () => control<SimState>("reset"),
   };

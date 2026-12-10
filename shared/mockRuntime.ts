@@ -12,6 +12,7 @@ import { parseTripText } from "./nlParse";
 import { ApiError, type RuntimeApi } from "./runtimeApi";
 import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimPosition, SimScenario, SimState, SimulatorApi, SimVehicle, SimWeatherWindow } from "./simulatorApi";
 import type {
+  Alert,
   AppNotification,
   Capabilities,
   CheckupItem,
@@ -39,7 +40,7 @@ import type {
 
 export const FEATURES: FeatureName[] = [
   "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
-  "events", "learning", "discover", "places", "navigation",
+  "events", "learning", "discover", "places", "navigation", "alerts",
 ];
 
 /** `?mock=1`: every feature on. */
@@ -349,6 +350,25 @@ export class MockRuntime implements RuntimeApi {
         self.record("vehicle", "vehicle parked");
         return self.vehicleDict();
       },
+      async leave() {
+        await self.wait();
+        self.carCall(() => self.needCar().leave(self.simMs(), self.windowsMs()));
+        self.record("vehicle", "vehicle left the stop");
+        return self.vehicleDict();
+      },
+      async extendDwell(extra) {
+        await self.wait();
+        self.carCall(() => self.needCar().extend(extra, self.simMs(), self.windowsMs()));
+        return self.vehicleDict();
+      },
+      async events() {
+        await self.wait();
+        return { events: [], active: [], upcoming: [] };
+      },
+      async addEvent() {
+        await self.wait();
+        throw new ApiError("invalid_request", "The offline demo has one scripted event; spawn events in the real simulator.", 400);
+      },
       async vehicleSpeed(speed) {
         await self.wait();
         self.carCall(() => self.needCar().setSpeed(speed, self.simMs(), self.windowsMs()));
@@ -428,6 +448,31 @@ export class MockRuntime implements RuntimeApi {
     }
     const last = visits[visits.length - 1];
     return { ...base, lat: last.lat, lon: last.lon, status: "finished", poi_id: last.poi_id, next_poi_id: null, heading: null, speed_kmh: 0 };
+  }
+
+  /** Demo alerts (spec 9): one scripted heavy-rain event over the trip's second stop of the day while the demo car
+   * drives, so the offline demo shows the alert bar. */
+  async getAlerts(itineraryId: string): Promise<Alert[]> {
+    await this.wait();
+    const plan = this.requirePlan(itineraryId);
+    const pos = this.car?.position(this.simMs(), this.windowsMs());
+    if (!pos || pos.state === "parked") return [];
+    const day = plan.days.find((d) => d.date === this.simNow().date) ?? plan.days[0];
+    const stop = day?.visits[1];
+    if (!stop) return [];
+    const clock = this.simNow();
+    const ends = addMinutes(clock, 120);
+    return [{
+      id: "demo-rain:stop", event_id: "demo-rain", kind: "weather", event_kind: "heavy_rain", severity: 2,
+      title: `Heavy rain at ${stop.name}`, detail: `Heavy rain from ${fromMinutes(clock.minutes)} to ${fromMinutes(ends.minutes)} near ${stop.name} (demo event).`,
+      where: { lat: stop.lat, lon: stop.lon, name: stop.name, radius_m: 2000 }, starts_in_min: 0, ends_at: `${ends.date}T${fromMinutes(ends.minutes)}`,
+      affects: "stop", stop_ids: [stop.poi_id], actions: ["continue", "replan"], proposal_id: null,
+    }];
+  }
+
+  async watchTrip(itineraryId: string) {
+    await this.wait();
+    return { watching: [itineraryId] };
   }
 
   async reroute(body: { itinerary_id: string; from: { lat: number; lon: number }; to_stop_id: string }) {

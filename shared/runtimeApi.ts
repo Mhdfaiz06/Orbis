@@ -8,6 +8,7 @@ import type {
   Capabilities,
   CheckupItem,
   DispatchResult,
+  Alert,
   Health,
   RerouteRequest,
   RerouteResult,
@@ -123,6 +124,10 @@ export interface RuntimeApi {
   getHealth(): Promise<Health>;
   /** POST /api/reroute (spec 5, `navigation`): road route with steps from the traveller to a stop. */
   reroute(body: RerouteRequest): Promise<RerouteResult>;
+  /** GET /api/alerts (spec 9, `alerts`). */
+  getAlerts(itineraryId: string): Promise<Alert[]>;
+  /** POST /api/monitor/watch: navigation started, the monitor checks this trip first. */
+  watchTrip(itineraryId: string): Promise<{ watching: string[] }>;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -176,6 +181,8 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
       request<PlaceDetails>(`/api/places/${enc(id)}/review`, { method: "POST", body, headers: { "X-Monitor-Token": token } }),
     getHealth: () => request<Health>("/api/health"),
     reroute: (body) => post<RerouteResult>("/api/reroute", body),
+    getAlerts: (id) => request<Alert[]>(`/api/alerts?${new URLSearchParams({ itinerary_id: id })}`),
+    watchTrip: (id) => post<{ watching: string[] }>("/api/monitor/watch", { itinerary_id: id }),
   };
 }
 

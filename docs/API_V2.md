@@ -326,6 +326,33 @@ OSRM: a straight line with a depart and an arrive step (`source: "haversine"` or
 the traveller then drives along it. `GET /sim/position` adds `heading` (null when still), `speed_kmh`, `leg_index`,
 `progress` (0..1) and `on_road`.
 
+## 7d. Arrival, located events and alerts (sim-fixes-v1, spec 9)
+
+**Vehicle at a stop.** A dwell segment may carry `wait: true` ("At each stop: Ask me"): the car stays until
+`POST /sim/control/vehicle/leave` (drives on from where it is, no jump). `POST /sim/control/vehicle/dwell
+{extra_minutes}` stays longer. Positions at a stop add `dwell_left_min`, `leaves_at`, `waits_for_next`, `next_name`
+(driving positions add `next_name` and `blocked` {event_id, kind, label} when a closure stops the car).
+
+**Located events (simulator).** `POST /sim/control/event {kind, where: {type: point|vehicle|poi|route_ahead, lat?,
+lon?, poi_id?, ahead_km?}, radius_m?, start?, duration_min, severity?, label?}` -> `{event, replaced[]}`. Kinds and
+defaults (radius, effect): rain 8 km x1.15, heavy_rain 8 km x1.4, thunderstorm 8 km x1.5, fog 5 km x1.3 (visibility
+200 m), flood 2 km closed, landslide 1 km closed, road_closed 500 m closed, traffic_jam 1.5 km x2.5, accident 1 km x3,
+crowd 1 km x1.2. The same kind over the same place and time replaces the older event. `GET /sim/events` -> `{events,
+active, upcoming}`; `DELETE /sim/control/event/{id}`; `POST /sim/control/events/clear`. `GET /sim/weather/hourly`
+honours events over the point (strongest wins), then the global windows; rows add `visibility_m` and `located`. A
+closure placed on a place also appears in `GET /sim/closures`. The car slows inside slowing circles and stops at a
+closure's edge until it ends or a reroute leaves it.
+
+**Alerts.** `GET /api/alerts?itinerary_id=` (capability `alerts`) -> `[{id, event_id, kind: weather|closure|traffic|
+crowd|hazard, event_kind, severity, title, detail, where {lat, lon, name, radius_m}, starts_in_min, ends_at, affects:
+vehicle|route|stop, stop_ids, actions: [continue|replan|reroute|wait], proposal_id}]`: conditions touching the trip
+within max(45 simulated minutes, 15 km of remaining road), from the car's position, its route and the remaining
+stops' expected times. Live has no source of located events yet and answers `[]`. `POST /api/monitor/watch
+{itinerary_id}`: navigation is running (the app re-sends it every minute); while any trip is watched, the monitor
+checks only the watched trips; a watch lapses after 3 minutes. In Simulation the monitor reads each stop's own weather.
+Proposals stay open at least 30 minutes. `POST /api/reroute` routes around active closures (OSRM alternatives);
+`no_alternative: true` when every road found passes through one.
+
 ## 8. Endpoints that already exist (do not change)
 
 The app depends on these exactly as they are on `v1-complete`. Types are in `dashboard/src/types.ts`. Do not rename, remove or reshape anything here; add fields only.

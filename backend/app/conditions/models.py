@@ -16,6 +16,13 @@ class HourForecast:
     wind_kmh: Optional[float] = None
 
 
+GRID_DEG = 0.05  # ~5 km: places this close share a weather fetch
+
+
+def point_key(latitude: float, longitude: float) -> tuple[float, float]:
+    return (round(round(latitude / GRID_DEG) * GRID_DEG, 3), round(round(longitude / GRID_DEG) * GRID_DEG, 3))
+
+
 @dataclass
 class Forecast:
     """Hourly weather for some dates; `source_by_date` says where each date came from."""
@@ -23,6 +30,12 @@ class Forecast:
     hours: list[HourForecast] = field(default_factory=list)
     source_by_date: dict[date, str] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    # per-place forecasts (Simulation's located events, spec 9), keyed by point_key(lat, lon)
+    points: dict = field(default_factory=dict)
+
+    def at_point(self, latitude: float, longitude: float) -> "Forecast":
+        """The forecast for this place when one was fetched, else the trip-wide one."""
+        return self.points.get(point_key(latitude, longitude), self)
 
     def for_date(self, day: date) -> list[HourForecast]:
         return [h for h in self.hours if h.at.date() == day]
