@@ -131,7 +131,7 @@ def test_rain_at_noon_leaves_rain_window_on_right_date(client):
 def test_scenarios_list_and_state(client):
     assert len(client.get("/sim/scenarios").json()) == 4
     s = client.get("/sim/state").json()
-    assert set(s) == {"clock", "weather", "traffic", "closures", "crowd", "travellers", "log"}
+    assert set(s) == {"clock", "weather", "traffic", "closures", "crowd", "travellers", "vehicle", "log"}  # vehicle: spec 8
 
 
 def test_panel_served(client):
