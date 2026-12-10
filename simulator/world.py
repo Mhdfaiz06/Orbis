@@ -235,6 +235,8 @@ class World:
             a = _dt(start) if start else self.clock.now()
             e = Event(self._next_id("ev"), kind, lat, lon, float(radius_m or kind_radius), a,
                       a + timedelta(minutes=float(duration_min)), int(severity or 2), label or kind_label, where_type)
+            if where_type == "poi" and (where or {}).get("poi_id"):
+                e.params["poi_id"] = str(where["poi_id"])  # a closure there closes the place itself
             if e.radius_m <= 0 or not 1 <= e.severity <= 3:
                 raise ValueError("radius_m must be above 0 and severity 1-3")
             replaced = [x for x in self.located if same_place(x, e)]
@@ -260,6 +262,17 @@ class World:
         ahead = float(where.get("ahead_km") or 2.0) * 1000
         lon, lat = self.vehicle.point_ahead(self.clock.now(), self.traffic, ahead)
         return lat, lon, kind
+
+    def closure_rows(self) -> list[dict]:
+        """The closures list the backend reads: manual ones, plus places closed by a located closure on them."""
+        with self.lock:
+            rows = list(self.closures)
+            for e in self.located:
+                if e.closed and e.params.get("poi_id"):
+                    rows.append({"id": e.id, "region": "munnar", "poi_id": e.params["poi_id"],
+                                 "from_ts": e.start.isoformat(timespec="minutes"), "to_ts": e.end.isoformat(timespec="minutes"),
+                                 "reason": e.label, "source": "sim"})
+            return rows
 
     def delete_event(self, event_id: str) -> dict:
         with self.lock:

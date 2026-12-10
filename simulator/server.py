@@ -235,7 +235,7 @@ def get_traffic():
 
 @app.get("/sim/closures")
 def get_closures():
-    return list(world.closures)
+    return world.closure_rows()
 
 
 @app.get("/sim/crowd")

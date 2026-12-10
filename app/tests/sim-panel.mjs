@@ -49,6 +49,21 @@ await check("panel: the map loads; Set start here parks the car where the inputs
   await page.locator(".car").waitFor({ timeout: 5000 });
 }, { viewport: LAPTOP });
 
+await check("panel: an event spawned at the marker is listed, drawn, not stacked, and deleted", async (page, context) => {
+  await routes(context, { library: true, tiles: true });
+  await page.goto(`${BASE}/`);
+  await page.locator("#vmap canvas").waitFor({ timeout: 15000 });
+  await page.locator("#e-where").selectOption("point");
+  await page.locator('#e-kinds [data-kind="heavy_rain"]').click();
+  await page.locator("#e-list li").filter({ hasText: "Heavy rain" }).waitFor({ timeout: 5000 });
+  await page.locator('#e-kinds [data-kind="heavy_rain"]').click(); // the same again: replaces, no second row
+  await page.waitForTimeout(2500);
+  assert.equal(await page.locator("#e-list li").count(), 1, "no stacking");
+  assert.equal(await page.evaluate(() => !!vmap.getLayer("vevents-fill")), true, "the circle is on the map");
+  await page.locator("#e-list [data-del]").click();
+  await page.locator("#e-list").filter({ hasText: "no events" }).waitFor({ timeout: 5000 });
+}, { viewport: LAPTOP });
+
 await check("panel: without the map library the fallback says so and the inputs still work", async (page, context) => {
   await routes(context, { library: false, tiles: false });
   await page.goto(`${BASE}/`);

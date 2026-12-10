@@ -35,3 +35,12 @@ def test_panel_has_the_vehicle_map_with_a_fallback():
         assert needle in html, needle
     # the map is optional: without the library the panel says so instead of throwing
     assert 'if (!window.maplibregl) return vehicleFallback(' in html
+
+
+def test_panel_has_the_events_card():
+    """Spec 9: the Events card spawns located events (no stacking: the server merges), draws circles, deletes."""
+    html = PANEL.read_text(encoding="utf-8")
+    for needle in ('id="e-kinds"', 'data-kind="heavy_rain"', 'data-kind="road_closed"', 'data-kind="traffic_jam"',
+                   'id="e-where"', 'value="ahead2"', 'id="e-clear"', "/sim/control/event", "/sim/control/events/clear",
+                   "function drawEvents", "vevents-fill", "setInterval(pollEvents, 2000)"):
+        assert needle in html, needle
