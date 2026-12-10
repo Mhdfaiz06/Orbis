@@ -175,7 +175,7 @@ class MonitorService:
                 port = self.runtime.forecast()
                 forecast = port.forecast(lat, lon, dates, today)
                 # Located events (spec 9): each stop's own weather, one fetch per ~5 km grid cell
-                for poi in stored.pois:
+                for poi in {v.poi.id: v.poi for r in stored.itinerary.daily_routes.values() for v in r.visits}.values():
                     key = point_key(poi.location.latitude, poi.location.longitude)
                     if key not in forecast.points:
                         forecast.points[key] = port.forecast(key[0], key[1], dates, today)

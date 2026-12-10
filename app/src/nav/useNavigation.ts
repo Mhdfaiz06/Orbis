@@ -183,7 +183,7 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1,
     const planned = fresh ? null : plannedLeg(d, stop.poi_id, stop.name);
     if (planned && progressOf(planned, here).snap.offset <= OFF_ROUTE_M) return planned;
     const r = await runtime.reroute({ itinerary_id: it.itinerary_id, from: { lat: here[1], lon: here[0] }, to_stop_id: stop.poi_id });
-    return { to_poi_id: r.to_stop_id, name: r.name, line: r.geometry.coordinates as LonLat[], steps: r.steps, distance_m: r.distance_m, duration_s: r.duration_s, source: r.source };
+    return { to_poi_id: r.to_stop_id, name: r.name, line: r.geometry.coordinates as LonLat[], steps: r.steps, distance_m: r.distance_m, duration_s: r.duration_s, source: r.source, no_alternative: !!r.no_alternative };
   }, []);
 
   /** Simulation: hand the vehicle the rest of the day from where it is, `first` being the leg to the next stop. */
@@ -462,6 +462,14 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1,
       forceRef.current = true;
     }
   }, [active, day, applyLeg]);
+
+  // While navigating the monitor watches this trip (a heartbeat: it stops watching a few minutes after we stop)
+  useEffect(() => {
+    if (!active || !itinerary) return;
+    const id = itinerary.itinerary_id;
+    const t = window.setInterval(() => void runtime.watchTrip(id).catch(() => undefined), 60_000);
+    return () => window.clearInterval(t);
+  }, [active, itinerary]);
 
   useEffect(() => {
     if (!notice) return;

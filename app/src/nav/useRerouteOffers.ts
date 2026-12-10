@@ -84,8 +84,12 @@ export function useRerouteOffers(nav: Navigation, day: number | null) {
       setOffer({
         key: `${kind}:${Date.now()}`,
         kind,
-        reason: kind === "off_route" ? "You left the route." : "A new route from where you are.",
-        delta: deltaText(leg.duration_s - now),
+        reason: leg.no_alternative
+          ? "No road around the closure was found: this route still goes through it. You can wait, or replan from here."
+          : kind === "off_route"
+            ? "You left the route."
+            : "A new route from where you are.",
+        delta: leg.no_alternative ? null : deltaText(leg.duration_s - now),
         detail: `To ${leg.name}`,
         leg,
       });

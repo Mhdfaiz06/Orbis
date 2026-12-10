@@ -75,3 +75,15 @@ def test_each_stop_reads_its_own_weather():
     assert f.at_point(10.201, 77.099).hours == [wet], "inside the rain's grid cell"
     assert f.at_point(10.10, 77.10).hours == [dry], "elsewhere: the trip-wide forecast"
     assert point_key(10.024, 77.026) == (10.0, 77.05)
+
+
+def test_a_watch_lapses_without_a_heartbeat(client):
+    trip = plan(client, number_of_days=1)["itinerary"]["itinerary_id"]
+    loop = client.app.state.monitor_loop
+    clock = [1000.0]
+    loop._real = lambda: clock[0]
+    loop.watch(trip)
+    clock[0] += MonitorLoop.WATCH_TTL_S - 1
+    assert loop.watching() == [trip]
+    clock[0] += 2
+    assert loop.watching() == [], "the app stopped navigating: the trip drops out"

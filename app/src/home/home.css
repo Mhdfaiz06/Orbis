@@ -886,3 +886,11 @@
     top: calc(110px + env(safe-area-inset-top));
   }
 }
+
+/* the arrival toast sits under the Sim speed chips and wraps (spec 9 screenshots) */
+.is-navigating .nav-toast[data-testid="nav-arrived"] {
+  top: calc(150px + env(safe-area-inset-top));
+  white-space: normal;
+  max-width: calc(100% - 32px);
+  text-align: center;
+}

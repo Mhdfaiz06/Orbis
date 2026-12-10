@@ -59,10 +59,10 @@ class MonitorLoop:
         self.watched: dict[str, float] = {}
 
     # -- which trips ----------------------------------------------------------------
-    WATCH_TTL_S = 6 * 3600
+    WATCH_TTL_S = 180  # the app re-sends the watch every minute while navigating; a closed app drops out in 3 min
 
     def watch(self, itinerary_id: str) -> None:
-        """Navigation started (Live or Simulation): this trip is checked on every step."""
+        """Navigation is running (Live or Simulation): this trip is checked on every step while the watch is fresh."""
         self.watched[itinerary_id] = self._real()
 
     def watching(self) -> list[str]:
