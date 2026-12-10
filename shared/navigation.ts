@@ -23,6 +23,8 @@ export interface NavLeg {
   distance_m: number;
   duration_s: number;
   source: string;
+  /** The route goes through an active closure: no road around it was found (spec 9). */
+  no_alternative?: boolean;
 }
 
 /** Metres between two [lon, lat] points (equirectangular: exact enough for a few km). */

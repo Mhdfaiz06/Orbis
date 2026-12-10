@@ -298,7 +298,7 @@ def get_events():
 
 
 def _poi_point(poi_id: str) -> tuple[float, float]:
-    for p in get_pois()["pois"]:
+    for p in get_pois("munnar")["pois"]:
         if p["poi_id"] == poi_id and p.get("lat") is not None:
             return float(p["lat"]), float(p["lon"])
     raise ValueError(f"unknown place {poi_id}")

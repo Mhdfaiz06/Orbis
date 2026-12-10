@@ -110,7 +110,7 @@ def client(world, monkeypatch):
 
 
 def test_events_api(client, monkeypatch):
-    monkeypatch.setattr(server, "get_pois", lambda region="munnar": {"pois": [{"poi_id": "mattu", "name": "Mattupetty", "lat": 10.1, "lon": 77.12}]})
+    monkeypatch.setattr(server, "get_pois", lambda region: {"pois": [{"poi_id": "mattu", "name": "Mattupetty", "lat": 10.1, "lon": 77.12}]})
     r = client.post("/sim/control/event", json={"kind": "heavy_rain", "where": {"type": "poi", "poi_id": "mattu"}, "duration_min": 90})
     assert r.status_code == 200 and r.json()["event"]["lat"] == 10.1
     again = client.post("/sim/control/event", json={"kind": "heavy_rain", "where": {"type": "poi", "poi_id": "mattu"}, "duration_min": 90}).json()
