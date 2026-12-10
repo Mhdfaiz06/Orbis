@@ -50,3 +50,16 @@ export function watchLocation(onSend: (fix: Fix) => void, onError: (message: str
   );
   return () => navigator.geolocation.clearWatch(id);
 }
+
+/** One position for "where am I now" (a trip planned for today starts here). Null when unavailable within
+ * `timeoutMs`; never throws. Only call it from a button press (it may ask for permission). */
+export function currentFix(timeoutMs = 4_000): Promise<Fix | null> {
+  if (!geolocationSupported()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, maximumAge: 30_000, timeout: timeoutMs },
+    );
+  });
+}

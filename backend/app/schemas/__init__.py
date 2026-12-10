@@ -57,6 +57,21 @@ class DayTotals(BaseModel):
     unknown_cost_visits: int = 0
 
 
+class StepOut(BaseModel):
+    """One turn-by-turn step (OSRM maneuver + our instruction text), spec 5 "Navigation mode"."""
+
+    type: str
+    modifier: Optional[str] = None
+    name: str = ""
+    exit: Optional[int] = None
+    distance_m: float
+    duration_s: float
+    location: list[float]
+    bearing_after: Optional[float] = None
+    geometry: dict
+    instruction: str
+
+
 class LegOut(BaseModel):
     from_poi_id: str
     to_poi_id: str
@@ -65,6 +80,33 @@ class LegOut(BaseModel):
     base_minutes: Optional[int] = None
     traffic_factor: float = 1.0
     traffic_samples: Optional[int] = None
+    # road geometry and turn-by-turn steps of this leg (OSRM routing only; absent with straight lines)
+    geometry: Optional[dict] = None
+    steps: list[StepOut] = Field(default_factory=list)
+
+
+class RerouteFrom(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class RerouteRequest(BaseModel):
+    itinerary_id: str
+    from_: RerouteFrom = Field(alias="from")
+    to_stop_id: str
+
+
+class RerouteOut(BaseModel):
+    """A route from where the traveller is to a stop of the trip, with steps (navigation start and reroutes)."""
+
+    to_stop_id: str
+    name: str
+    geometry: dict
+    distance_m: float
+    duration_s: float
+    steps: list[StepOut]
+    source: str
+    warning: Optional[str] = None
 
 
 class RouteOut(BaseModel):
@@ -209,6 +251,7 @@ class TraceIn(BaseModel):
 EditOp = Literal[
     "remove_stop", "insert_stop", "move_stop", "reorder_day", "set_duration", "set_lock", "set_note",
     "mark_status", "optimise_day", "swap_days", "shift_dates", "set_pace", "regenerate_day", "set_start",
+    "replan_from_here",
 ]
 RemovalReason = Literal["not_interested", "too_far", "too_expensive", "been_there", "too_crowded", "other"]
 

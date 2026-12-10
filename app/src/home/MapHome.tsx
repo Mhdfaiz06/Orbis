@@ -1,0 +1,261 @@
+// The home screen IS the map (docs/webapp/5_MAPS_UX_PROMPT.md "Screen model"): the trip's day drawn full screen, a
+// floating top bar (Where to? / clock / Live-Simulation / More) and a bottom sheet whose sections are the old screens
+// (Plan, Itinerary, Trip, Group, More). Old routes (#/plan, #/trip, ...) open the matching section and become #/.
+import { useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { dayColour, dayTextColour } from "@shared/colours";
+import { datePart, timePart } from "@shared/clock";
+import type { FeatureName } from "@shared/types";
+import MapView from "../map/MapView";
+import type { MapPadding } from "../map/types";
+import { Icon, OfflineIcon, TabIcon } from "../shell/icons";
+import type { TabDef, TabId } from "../shell/routes";
+import { useAppNow, useModeContext } from "../state/ModeContext";
+import { startState } from "@shared/navigation";
+import NavigationOverlay from "../nav/NavigationOverlay";
+import { useNavigation } from "../nav/useNavigation";
+import RerouteCard from "../nav/RerouteCard";
+import { useRerouteOffers } from "../nav/useRerouteOffers";
+import { useVoice, voiceSupported } from "../nav/useVoice";
+import { useWakeLock } from "../pwa/wakeLock";
+import { useTrip } from "../state/TripContext";
+import BottomSheet from "./BottomSheet";
+import "./home.css";
+import { HomeProvider, useHome } from "./HomeContext";
+import { stopsOf, summaryOf } from "./homeLogic";
+import { SECTION_SNAP, SNAP_RANK, type Snap } from "./sheetLogic";
+
+
+interface Props {
+  tabs: TabDef[];
+  section: TabId;
+  onSection: (id: TabId) => void;
+  snap: Snap;
+  onSnap: Dispatch<SetStateAction<Snap>>;
+  online: boolean;
+  simulation: boolean;
+  demo: boolean;
+  badges?: Partial<Record<TabId, boolean>>;
+  features: Record<FeatureName, boolean>;
+  /** Clock chip, Live/Simulation pill. */
+  controls: ReactNode;
+  /** Under the top bar (mode warning). */
+  banner: ReactNode;
+  /** Floating over the map (Start button, reroute card, snackbars). */
+  overlay?: ReactNode;
+  children: ReactNode;
+}
+
+export default function MapHome(props: Props) {
+  return (
+    <HomeProvider>
+      <MapHomeView {...props} />
+    </HomeProvider>
+  );
+}
+
+function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, banner, overlay, children }: Props) {
+  const { editor, entry } = useTrip();
+  const home = useHome();
+  const itinerary = editor.itinerary;
+  const now = useAppNow(15000);
+  const [covered, setCovered] = useState({ bottom: 0, left: 0 });
+  const reducedMotion = useReducedMotion();
+
+  const day = useMemo(() => {
+    if (!itinerary) return null;
+    return itinerary.days.find((d) => d.day === home?.day) ?? itinerary.days.find((d) => d.date === datePart(now)) ?? itinerary.days[0] ?? null;
+  }, [itinerary, home?.day, now]);
+
+  const padding: MapPadding = { top: window.innerWidth < 720 ? 116 : 64, right: 0, bottom: covered.bottom, left: covered.left };
+  const stops = useMemo(() => (day ? stopsOf(day, home?.focus?.poiId ?? null) : []), [day, home?.focus?.poiId]);
+  const route = useMemo(() => (day?.route && day.route.geometry.coordinates.length > 1 ? (day.route.geometry.coordinates as [number, number][]) : null), [day]);
+  const summary = itinerary && day ? summaryOf(itinerary, day, datePart(now), timePart(now)) : null;
+
+  // Start and navigation (spec 5): today's day, driven from the traveller's position.
+  const { mode, simulator } = useModeContext();
+  const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
+  const nav = useNavigation({ itinerary, day: today, mode, simulator });
+  const [panned, setPanned] = useState(false);
+  const [recenterKey, setRecenterKey] = useState(0);
+  const [voice, toggleVoice] = useVoice(nav);
+  const reroute = useRerouteOffers(nav, today?.day ?? null);
+  useWakeLock(nav.active); // keep the screen on while navigating (the app must stay in front)
+  const start = features.navigation && itinerary && !nav.active ? startState(itinerary, datePart(now), timePart(now)) : null;
+  const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
+
+  const choose = (id: TabId) => {
+    onSection(id);
+    // functional: a trip that finishes loading in the same moment must not leave the sheet lowered
+    onSnap((s) => (SNAP_RANK[s] < SNAP_RANK[SECTION_SNAP[id]] ? SECTION_SNAP[id] : s));
+  };
+
+  return (
+    <div
+      className={`home${simulation ? " is-simulation" : ""}${nav.active ? " is-navigating" : ""}`}
+      data-mode={simulation ? "sim" : "live"}
+      data-testid="map-home"
+      style={{ "--sheet-covered": `${covered.bottom}px` } as CSSProperties}
+    >
+      <div className="home-map">
+        <MapView
+          route={nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
+          passed={nav.active ? nav.progress?.passed ?? null : null}
+          stops={navStops}
+          start={itinerary?.start ?? null}
+          colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
+          textColour={nav.active ? "#FFFFFF" : day ? dayTextColour(day.day) : "#1F2A1C"}
+          mode={nav.active ? "navigate" : "overview"}
+          position={nav.active ? nav.position : null}
+          followMs={1000}
+          recenterKey={recenterKey}
+          routeKey={nav.legKey}
+          onUserPan={() => setPanned(true)}
+          padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
+          fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}`}
+          reducedMotion={reducedMotion}
+          label={day ? `Map of day ${day.day}` : "Map"}
+          onStopClick={(id) => {
+            home?.focusStop(id);
+            onSection("itinerary");
+            onSnap((s) => (s === "peek" ? "half" : s));
+          }}
+        />
+      </div>
+
+      <header className="home-top">
+        <button type="button" className="search-pill" onClick={() => choose("plan")} data-testid="search-pill" aria-label={itinerary ? "Plan a new trip" : "Where to? Plan a trip"}>
+          <Icon name="search" size={18} />
+          <span className="search-text">{itinerary ? entry?.title ?? "Your trip" : "Where to?"}</span>
+        </button>
+        <div className="home-top-end">
+          {demo && (
+            <span className="demo-badge" data-testid="demo-badge">
+              Demo
+            </span>
+          )}
+          {controls}
+        </div>
+        <button type="button" className="round-button" onClick={() => choose("more")} aria-label="More" data-testid="open-more">
+          <TabIcon tab="more" />
+        </button>
+        <span className="sim-line" aria-hidden="true" />
+      </header>
+
+      <div className="home-banners">
+        {banner}
+        {!online && (
+          <div className="offline-banner" role="status" data-testid="offline-banner">
+            <OfflineIcon />
+            <span>You are offline. Showing what is saved on this device.</span>
+          </div>
+        )}
+      </div>
+
+      {overlay}
+
+      {start?.kind === "start" && (
+        <button type="button" className="start-fab" onClick={() => void nav.start()} disabled={nav.starting} data-testid="start-trip" aria-label="Start navigation">
+          {nav.starting ? <span className="spinner spinner-small" aria-hidden="true" /> : "Start"}
+        </button>
+      )}
+      {start?.kind === "later" && (
+        <span className="start-chip" data-testid="starts-chip">
+          {start.label}
+        </span>
+      )}
+      {!nav.active && nav.error && (
+        <p className="start-error banner banner-warn" role="alert">
+          {nav.error}
+        </p>
+      )}
+
+      {nav.active && (
+        <NavigationOverlay
+          nav={nav}
+          now={timePart(now)}
+          panned={panned}
+          onRecenter={() => {
+            setPanned(false);
+            setRecenterKey((k) => k + 1);
+          }}
+          voice={voice}
+          onVoice={toggleVoice}
+          voiceSupported={voiceSupported()}
+          onReroute={reroute.offer ? undefined : reroute.manual}
+        />
+      )}
+      {nav.active && reroute.offer && (
+        <RerouteCard offer={reroute.offer} busy={reroute.busy} onAccept={() => void reroute.accept()} onKeep={(auto) => void reroute.keep(auto)} />
+      )}
+      {nav.active && reroute.notice && (
+        <div className="nav-toast nav-notice" role="status" data-testid="reroute-notice">
+          {reroute.notice}
+        </div>
+      )}
+
+      {!nav.active && <BottomSheet
+        snap={snap}
+        onSnap={onSnap}
+        onCovered={setCovered}
+        summary={
+          <div className="sheet-summary" data-testid="sheet-summary">
+            {summary ? (
+              <>
+                <p className="sheet-title">{summary.title}</p>
+                <p className="small muted">{summary.line}</p>
+                {summary.next && (
+                  <p className="small sheet-next" data-testid="sheet-next">
+                    {summary.next}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="sheet-title">Plan a trip</p>
+                <p className="small muted">Tap Where to? and Orbis builds the days on this map.</p>
+              </>
+            )}
+            <nav className="sheet-tabs" aria-label="Sections">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="tab"
+                  aria-current={t.id === section ? "page" : undefined}
+                  onClick={() => choose(t.id)}
+                  data-testid={`tab-${t.id}`}
+                >
+                  <TabIcon tab={t.id} />
+                  {badges[t.id] && <span className="tab-dot" data-testid={`tab-dot-${t.id}`} aria-hidden="true" />}
+                  <span className="tab-label">
+                    {t.label}
+                    {badges[t.id] && <span className="sr-only"> (new)</span>}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          </div>
+        }
+      >
+        <main className="content" id="main">
+          {children}
+        </main>
+      </BottomSheet>}
+    </div>
+  );
+}
+
+/** The remaining route while navigating: orange-deep (docs/webapp/2_DESIGN.md), the driven part grey. */
+const NAV_COLOUR = "#B8420F";
+
+function useReducedMotion(): boolean {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduced, setReduced] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setReduced(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return reduced;
+}

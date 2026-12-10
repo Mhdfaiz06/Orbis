@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { returningUser } from "./helpers.mjs";
+import { returningUser, stubTiles } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCREENS = fileURLToPath(new URL("../screenshots/", import.meta.url));
@@ -27,6 +27,7 @@ let failed = 0;
 async function check(name, viewport, fn, { offline = false, routes = null, allowFailedLoads = false, fresh = false, reducedMotion = "no-preference" } = {}) {
   const context = await browser.newContext({ viewport, reducedMotion });
   if (!fresh) await returningUser(context); // fresh: a first visit ever (intro tests)
+  await stubTiles(context);
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -69,14 +70,14 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
     await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
     assert.equal(await page.getByTestId("mode-sim").getAttribute("aria-pressed"), "true", "Simulation selected");
     assert.equal(await page.getByTestId("demo-badge").textContent(), "Demo", "demo badge");
-    assert.equal(await page.locator(".shell.is-simulation").count(), 1, "orange line state in Simulation");
+    assert.equal(await page.locator(".home.is-simulation").count(), 1, "orange line state in Simulation");
     assert.equal(await page.locator(".tab").count(), 5, "five tabs");
     assert.equal(await activeTab(page), "tab-plan", "Plan first");
 
     for (const tab of TABS) {
       await page.getByTestId(`tab-${tab}`).click();
-      await page.waitForFunction((t) => window.location.hash === `#/${t}`, tab);
       await waitActive(page, tab);
+      assert.ok(["", "#/"].includes(await page.evaluate(() => window.location.hash)), "sections are part of the map home: the address stays #/");
       await noHorizontalOverflow(page);
       const box = await page.getByTestId(`tab-${tab}`).boundingBox();
       assert.ok(box && box.height >= 44 && box.width >= 44, `${tab} tap target is at least 44 px`);
@@ -90,17 +91,16 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 16, "all 16 features on in mock (events, learning, discover, places added in integration-v2)");
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 17, "all 17 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1)");
 
-    // Layout: bottom bar on phones, left rail on wide screens.
-    const bar = await page.locator(".tab-bar").boundingBox();
-    if (viewport.width < 768) {
-      assert.ok(bar.y + bar.height >= viewport.height - 1 && bar.width >= viewport.width - 1, "bottom tab bar");
+    // Layout (spec 5, U3): the map fills the screen; the sheet is at the bottom on phones, a left panel on wide screens.
+    const map = await page.getByTestId("trip-map").boundingBox();
+    assert.ok(map.x <= 0 && map.y <= 0 && map.width >= viewport.width - 1 && map.height >= viewport.height - 1, "full-screen map");
+    const sheet = await page.getByTestId("bottom-sheet").boundingBox();
+    if (viewport.width < 1024) {
+      assert.ok(sheet.y + sheet.height >= viewport.height - 1 && sheet.width >= viewport.width - 1, "bottom sheet");
     } else {
-      assert.ok(bar.x === 0 && bar.width < 120 && bar.height >= viewport.height - 1, "left rail");
-      const content = await page.locator(".content").boundingBox();
-      assert.ok(content.x >= bar.width, "content is right of the rail");
-      assert.ok(content.width <= 960, "content max width");
+      assert.ok(sheet.x <= 24 && sheet.width <= 460 && sheet.height >= viewport.height * 0.8, "side panel");
     }
 
     const shot = viewport.width < 768 ? "itinerary" : "more";
@@ -110,14 +110,15 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
   });
 }
 
-await check("deep link #/trip opens the Trip tab; back button returns", PHONE, async (page) => {
+await check("old routes: #/trip opens the Trip section of the map home and the address becomes #/", PHONE, async (page) => {
   await page.goto(`${BASE}?mock=1#/trip`);
-  await page.locator('.tab[aria-current="page"]').waitFor();
-  assert.equal(await activeTab(page), "tab-trip");
-  await page.getByTestId("tab-more").click();
-  await waitActive(page, "more");
-  await page.goBack();
   await waitActive(page, "trip");
+  await page.waitForFunction(() => window.location.hash === "#/");
+  assert.equal(await page.getByTestId("bottom-sheet").getAttribute("data-snap"), "half", "the sheet opens");
+  await page.evaluate(() => (window.location.hash = "#/more"));
+  await waitActive(page, "more");
+  await page.waitForFunction(() => window.location.hash === "#/");
+  assert.equal(await page.getByTestId("bottom-sheet").getAttribute("data-snap"), "full");
 });
 
 await check("offline banner appears and goes", PHONE, async (page, context) => {
@@ -172,7 +173,7 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
   await page.goto(BASE);
   await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
   assert.equal(await page.getByTestId("mode-live").getAttribute("aria-pressed"), "true", "Live selected");
-  assert.equal(await page.locator(".shell.is-simulation").count(), 0, "no orange line in Live");
+  assert.equal(await page.locator(".home.is-simulation").count(), 0, "no orange line in Live");
   assert.equal(await page.getByTestId("tab-group").count(), 1, "Group shown");
 }, {
   routes: (route) => {
@@ -198,7 +199,7 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
     await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
     const warning = page.getByTestId("mode-warning");
     await warning.filter({ hasText: "The simulator is not reachable at http://localhost:8100. Checks are paused until it is." }).waitFor();
-    assert.equal(await page.locator(".shell.is-simulation").count(), 1, "the switch happened");
+    assert.equal(await page.locator(".home.is-simulation").count(), 1, "the switch happened");
     await page.getByTestId("mode-recheck").click();
     await warning.waitFor(); // still down: still warned
     await page.getByTestId("mode-back-live").click();

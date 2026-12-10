@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { APP, dayStops, makeRunner, noOverflow, startBackend, stopCount, stubTiles, tab } from "./helpers.mjs";
+import { APP, dayStops, makeRunner, noOverflow, startBackend, stopCount, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 8012;
 
@@ -38,6 +38,7 @@ try {
     await page.getByTestId("planning").waitFor();
     await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 }); // the real planner
     await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+    await raiseItinerary(page);
     await page.getByTestId("itinerary").waitFor();
     await noOverflow(page);
 
@@ -103,6 +104,7 @@ try {
       await page.goto(`${backend.base}/`);
       await page.getByTestId("plan-submit").click();
       await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+      await raiseItinerary(page);
       await page.getByTestId("itinerary").waitFor();
       await tab(page, "trip");
       await page.getByTestId("trip-screen").waitFor();

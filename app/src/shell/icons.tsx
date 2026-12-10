@@ -121,6 +121,22 @@ const SMALL: Record<string, ReactNode> = {
       <path d="M14 6v12" strokeDasharray="2 2" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </>
+  ),
+  recenter: (
+    <>
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+    </>
+  ),
+  navigate: <path d="M12 3l7 18-7-4-7 4z" />,
+  volume: <path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />,
+  mute: <path d="M4 9h4l5-4v14l-5-4H4zM16 9l5 6M21 9l-5 6" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
   retry: <path d="M4 12a8 8 0 0 1 14-5.3M20 4v5h-5M20 12a8 8 0 0 1-14 5.3M4 20v-5h5" />,
 };
 

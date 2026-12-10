@@ -19,7 +19,7 @@ from recommender.nl_preferences import gemini_nl, parse_preferences
 
 from ..config import REPO_ROOT, get_settings
 from ..live import LiveService, LiveSimConflictError
-from ..observability import get_trace_store, record_span
+from ..observability import get_trace_store, record_span, span, trace
 from ..scheduling.group_split import MAX_WANTED, ORIGIN, Subgroup, plan_split_and_meet
 from ..scheduling.models import POIType
 from ..scheduling.travel import estimate_travel_time, haversine_distance
@@ -41,6 +41,8 @@ from ..schemas import (
     StartOut,
     RecommendationOut,
     ReplanRequest,
+    RerouteOut,
+    RerouteRequest,
     ReplanResponse,
     RestoreRequest,
     SimulateRainRequest,
@@ -377,6 +379,28 @@ def undo_itinerary(itinerary_id: str, body: UndoRequest, editor: EditService = D
         return _versioned(editor.undo(itinerary_id, body.base_version))
     except Exception as e:
         return _v1_error(e)
+
+
+@router.post("/api/reroute", response_model=RerouteOut)
+def reroute(body: RerouteRequest, planner: PlannerService = Depends(get_planner)):
+    """Spec 5: a road route with turn-by-turn steps from the traveller's position to one stop of the trip (navigation
+    start, off-route, an accepted proposal). Nothing in the plan changes; the app swaps the line on the map."""
+    from ..services.routing import Point
+
+    try:
+        stored = planner.repository.get(body.itinerary_id)
+    except Exception as e:
+        return _v1_error(e)
+    visit = next((v for r in stored.itinerary.daily_routes.values() for v in r.visits if v.poi.id == body.to_stop_id), None)
+    if visit is None:
+        return _error_body(404, "not_found", f"Stop {body.to_stop_id} is not part of this trip.")
+    here = Point("__here__", body.from_.lat, body.from_.lon)
+    there = Point(visit.poi.id, visit.poi.location.latitude, visit.poi.location.longitude)
+    with trace():
+        with span("routing.route", component="routing", input={"reroute": body.to_stop_id}) as s:
+            leg = planner.router.leg_route(here, there, visit.poi.name)
+            s.output = {"steps": len(leg["steps"]), "source": leg["source"]}
+    return RerouteOut(to_stop_id=visit.poi.id, name=visit.poi.name, **leg)
 
 
 @router.post("/api/itineraries/{itinerary_id}/position")

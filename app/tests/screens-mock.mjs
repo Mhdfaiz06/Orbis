@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { returningUser } from "./helpers.mjs";
+import { returningUser, stubTiles } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHOTS = fileURLToPath(new URL("../screenshots/", import.meta.url));
@@ -26,6 +26,7 @@ async function check(name, fn, { viewport = PHONE } = {}) {
   if (ONLY && !name.includes(ONLY)) return;
   const context = await browser.newContext({ viewport });
   await returningUser(context);
+  await stubTiles(context); // map tiles and the vector style: no network
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -55,12 +56,18 @@ async function noOverflow(page) {
 }
 
 /** Plan the example trip through the form; returns when the Itinerary tab shows it. */
+/** Plan from the map home: "Where to?" opens the Plan sheet; after Create the route is on the map and the sheet drops
+ * to its summary (spec 5); then the Itinerary section is raised so its cards can be used. */
 async function planTrip(page) {
   await page.goto(BASE);
+  await page.getByTestId("search-pill").click();
   await page.getByTestId("plan-submit").click();
   await page.getByTestId("planning").waitFor();
   await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+  await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor();
+  await page.getByTestId("tab-itinerary").click();
+  await page.locator('[data-testid="bottom-sheet"][data-snap="half"]').waitFor();
 }
 
 // ---------- 5.1 Plan ----------
@@ -138,16 +145,17 @@ await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
   await planTrip(page);
   await page.getByTestId("itinerary").waitFor();
   assert.equal(await page.locator('[data-testid^="day-tab-"]').count(), 3, "three days");
-  await page.getByTestId("trip-map").waitFor();
+  await page.getByTestId("trip-map").waitFor(); // the home map, behind the sheet
   assert.equal((await dayStops(page, 1)).length, 4, "day 1 has 4 stops");
+  assert.equal(await page.getByTestId("map-stop").count(), 4, "four pins on the map");
   await page.getByTestId("day-tab-2").click();
   assert.equal((await dayStops(page, 2)).length, 6, "day 2 has 6 stops");
-  await page.getByTestId("map-hide").click();
-  assert.equal(await page.getByTestId("trip-map").count(), 0, "map hidden");
-  await page.getByTestId("map-bigger").click();
-  await page.getByTestId("trip-map").waitFor();
+  await page.getByTestId("sheet-summary").filter({ hasText: "Day 2" }).waitFor();
+  await page.locator('[data-testid="map-stop"]').nth(5).waitFor(); // the map follows the chosen day
+  await page.getByTestId("map-stop").first().click(); // a pin opens its stop
+  await page.getByTestId("stop-sheet").waitFor();
+  await page.keyboard.press("Escape");
   await noOverflow(page);
-  await page.getByRole("button", { name: "Smaller map" }).click();
   await page.getByTestId("day-tab-1").click();
   await page.waitForTimeout(800); // tiles
   await page.screenshot({ path: `${SHOTS}itinerary-390.png` });
@@ -244,6 +252,77 @@ await check("trip: next stop, live lateness and the Navigate link", async (page)
   await page.screenshot({ path: `${SHOTS}trip-390.png` });
 });
 
+await check("clock: Sim time in the header; plans follow it; Replan from here rebuilds the rest of today", async (page) => {
+  await page.goto(BASE);
+  // the demo runs in Simulation with its clock on the trip's first day, 09:00 (paused)
+  await page.getByTestId("clock-chip").filter({ hasText: /^Sim \d\d:\d\d$/ }).waitFor();
+  const min = await page.getByTestId("field-start-date").getAttribute("min");
+  assert.equal(await page.getByTestId("field-start-date").inputValue() >= min, true, "the form never defaults to a past date");
+  await planTrip(page);
+  await tab(page, "trip");
+  await page.getByTestId("replan-here").waitFor();
+  await page.getByTestId("replan-here-button").click();
+  await page.getByTestId("snackbar").filter({ hasText: "Rest of day 1 rebuilt" }).waitFor();
+  await noOverflow(page);
+});
+
+await check("navigation: Start shows near the first departure; the arrow drives, the banner and ETA update; End returns", async (page) => {
+  await planTrip(page);
+  // the demo clock is on day 1 at 09:00, the first stop's departure: Start is offered (U4)
+  await page.getByTestId("start-trip").waitFor();
+  const box = await page.getByTestId("start-trip").boundingBox();
+  assert.ok(box.width >= 56 && box.height >= 56 && box.x < 40, "round 56 px button on the left");
+  await tab(page, "trip");
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("sim-speed-10").click();
+  await page.getByTestId("sim-handle").click();
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  await page.getByTestId("nav-instruction").waitFor();
+  assert.equal(await page.getByTestId("bottom-sheet").count(), 0, "the sheet steps aside while navigating");
+  const first = await page.getByTestId("nav-bottom").textContent();
+  await page.waitForFunction((t) => document.querySelector('[data-testid="nav-bottom"]')?.textContent !== t, first, { timeout: 15000 });
+  assert.match(await page.getByTestId("nav-eta").textContent(), /^\d\d:\d\d$/);
+  await page.getByTestId("map-me").waitFor();
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}navigation-390.png` });
+  await page.getByTestId("nav-end").click();
+  await page.getByTestId("bottom-sheet").waitFor();
+});
+
+await check("reroute: a traffic jam's proposal pops up while navigating; Accept changes the plan in place; a manual reroute can be kept", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "traffic_jam");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  // the scenario starts the clock at 08:00; jump to the day's first departure (09:00 on the drawer's jump field)
+  await page.getByTestId("sim-jump").click();
+  await page.getByTestId("clock-chip").filter({ hasText: "Sim 09:00" }).waitFor();
+  await page.getByTestId("sim-handle").click();
+  const version = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]")[0]?.itinerary_id);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  const card = page.getByTestId("reroute-card");
+  await card.waitFor({ timeout: 15000 });
+  assert.equal(await card.getAttribute("data-kind"), "proposal");
+  assert.match(await card.textContent(), /Heavy traffic/);
+  const box = await card.boundingBox();
+  assert.ok(box.y > 844 / 2, "the card is at the bottom of the map");
+  await page.screenshot({ path: `${SHOTS}reroute-390.png` });
+  const urlBefore = page.url();
+  await page.getByTestId("reroute-accept").click();
+  await page.getByTestId("reroute-notice").filter({ hasText: "Plan changed" }).waitFor();
+  await card.waitFor({ state: "detached" });
+  assert.equal(page.url(), urlBefore, "no navigation away");
+  await page.getByTestId("nav-banner").waitFor(); // still navigating, no reload
+  assert.ok(version, "trip kept");
+  // the Reroute button offers a route from here; Keep current closes it
+  await page.getByTestId("nav-reroute").click();
+  await card.waitFor();
+  assert.equal(await card.getAttribute("data-kind"), "manual");
+  await page.getByTestId("reroute-keep").click();
+  await card.waitFor({ state: "detached" });
+});
+
 await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
   await planTrip(page);
   await startScenario(page, "rain_at_noon");
@@ -330,6 +409,8 @@ await check("group: create a trip, share link, plan together opens the itinerary
   assert.equal(await page.getByTestId("member").count(), 1);
   await page.getByTestId("plan-together").click();
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout: 10000 });
+  await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor(); // the group's route on the map
+  await tab(page, "itinerary");
   await page.getByTestId("itinerary").waitFor();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
   assert.equal(saved[0].kind, "group");
@@ -369,6 +450,9 @@ await check("group: a wrong code is a plain message", async (page) => {
 await check("my trips: the trip reopens after a reload; Remove asks first and keeps the server copy", async (page) => {
   await planTrip(page);
   await page.reload();
+  await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor(); // the saved trip on the map
+  await page.getByTestId("sheet-summary").filter({ hasText: "Day 1" }).waitFor();
+  await tab(page, "itinerary");
   await page.getByTestId("itinerary").waitFor();
   await tab(page, "more");
   await page.getByTestId("my-trip").first().waitFor(); // the More tab loads on first open (code splitting)

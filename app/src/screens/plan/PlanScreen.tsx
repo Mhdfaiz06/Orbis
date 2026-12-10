@@ -5,16 +5,20 @@ import { ApiError } from "@shared/runtimeApi";
 import type { FeatureName, NlParseResult, PoiSummary } from "@shared/types";
 import { IS_MOCK, currentBackend, plan, runtime } from "../../services";
 import { useTrip } from "../../state/TripContext";
+import { useAppNow, useAppNowReader, useModeContext } from "../../state/ModeContext";
+import { whereAmI } from "../../pwa/whereAmI";
+import { datePart, earliestStart } from "@shared/clock";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
 import {
   DESTINATIONS,
   INTERESTS,
   MAX_DAYS,
+  NEAR_KM,
+  kmBetween,
   TRAVEL_MODES,
   WEATHER,
   applyParse,
   defaultValues,
-  localToday,
   stageAt,
   toRequest,
   validate,
@@ -30,13 +34,35 @@ interface Props {
 
 export default function PlanScreen({ features, onPlanned }: Props) {
   const trip = useTrip();
-  const [values, setValues] = useState<FormValues>(() => defaultValues(localToday()));
+  const readNow = useAppNowReader();
+  const { mode, simulator } = useModeContext();
+  const nowIso = useAppNow(15000);
+  const today = datePart(nowIso);
+  const [values, setValues] = useState<FormValues>(() => {
+    const now = readNow();
+    const e = earliestStart(datePart(now), now);
+    return defaultValues(datePart(now), e === "" ? null : e);
+  });
+  const earliestToday = earliestStart(today, nowIso);
+  const earliest = earliestToday === "" ? null : earliestToday;
+  const isToday = values.start_date === today;
+
+  // The clock's date moved past the chosen date (Simulation's clock loaded, or midnight passed): follow it.
+  useEffect(() => {
+    setValues((v) => {
+      if (v.start_date >= today) return v;
+      const d = defaultValues(today, earliest);
+      return { ...v, start_date: d.start_date, daily_start_time: d.daily_start_time, start_now: d.start_now };
+    });
+  }, [today, earliest]);
   const [errors, setErrors] = useState<FormErrors>({});
   const [attention, setAttention] = useState<FieldName[]>([]);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planning, setPlanning] = useState<{ started: number; controller: AbortController } | null>(null);
 
+  const dateTouched = useRef(false);
   const set = <K extends FieldName>(field: K, value: FormValues[K]) => {
+    if (field === "start_date") dateTouched.current = true;
     setValues((v) => ({ ...v, [field]: value }));
     setAttention((a) => a.filter((f) => f !== field));
     setErrors((e) => ({ ...e, [field]: undefined }));
@@ -46,7 +72,17 @@ export default function PlanScreen({ features, onPlanned }: Props) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const found = validate(values, localToday());
+    const now = readNow();
+    const e = earliestStart(datePart(now), now);
+    const slot = e === "" ? null : e;
+    // A default date the clock has just moved past (Simulation's clock arriving) follows the clock, like the effect.
+    let form = values;
+    if (!dateTouched.current && form.start_date < datePart(now)) {
+      const d = defaultValues(datePart(now), slot);
+      form = { ...form, start_date: d.start_date, daily_start_time: d.daily_start_time, start_now: d.start_now };
+      setValues(form);
+    }
+    const found = validate(form, datePart(now), slot);
     setErrors(found);
     if (Object.values(found).some(Boolean)) return;
 
@@ -54,7 +90,12 @@ export default function PlanScreen({ features, onPlanned }: Props) {
     setPlanError(null);
     setPlanning({ started: Date.now(), controller });
     try {
-      const response = await plan(toRequest(values), controller.signal);
+      // Hard rule 0: a trip today starts where the traveller is (GPS in Live, the simulator traveller in Simulation),
+      // else at the default start point.
+      const position = form.start_date === datePart(now) && !IS_MOCK ? await whereAmI(mode, simulator) : null;
+      const centre = DESTINATIONS.find((d) => d.region === form.region)?.center;
+      const here = position && centre && kmBetween(position, centre) <= NEAR_KM ? position : null; // far away: the default start
+      const response = await plan(toRequest(form, slot, here ?? undefined), controller.signal);
       trip.adopt(response.itinerary, { kind: "solo", facts: { recommender_mode: response.recommender_mode, warnings: response.itinerary.warnings } });
       onPlanned();
     } catch (e) {
@@ -78,6 +119,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
         <PlainLanguageBox
           onFilled={(result) => {
             const applied = applyParse(values, result);
+            if (result.preferences.start_date) dateTouched.current = true; // a date the person gave is kept
             setValues(applied.values);
             setAttention(applied.attention);
             setErrors({});
@@ -101,7 +143,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           </label>
           <label className={fieldClass("start_date")}>
             <span>Start date</span>
-            <input type="date" value={values.start_date} min={localToday()} onChange={(e) => set("start_date", e.target.value)} data-testid="field-start-date" />
+            <input type="date" value={values.start_date} min={today} onChange={(e) => set("start_date", e.target.value)} data-testid="field-start-date" />
             <ErrorLine text={errors.start_date ?? null} />
           </label>
         </div>
@@ -132,10 +174,35 @@ export default function PlanScreen({ features, onPlanned }: Props) {
         </label>
 
         <div className="field-row">
-          <label className={fieldClass("daily_start_time")}>
-            <span>Day starts</span>
-            <input type="time" value={values.daily_start_time} onChange={(e) => set("daily_start_time", e.target.value)} />
-          </label>
+          <div className={fieldClass("daily_start_time")}>
+            <label htmlFor="field-start-time">{isToday ? "Leave" : "Day starts"}</label>
+            <div className="start-time">
+              {isToday && earliest && (
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={values.start_now}
+                  onClick={() => set("start_now", !values.start_now)}
+                  data-testid="start-now"
+                >
+                  Now
+                </button>
+              )}
+              {!(isToday && values.start_now) && (
+                <input
+                  id="field-start-time"
+                  type="time"
+                  step={300}
+                  value={values.daily_start_time}
+                  min={isToday && earliest ? earliest : undefined}
+                  onChange={(e) => set("daily_start_time", e.target.value)}
+                  data-testid="field-start-time"
+                />
+              )}
+            </div>
+            {isToday && values.start_now && earliest && <span className="small muted">From {earliest}</span>}
+            <ErrorLine text={errors.daily_start_time ?? null} />
+          </div>
           <label className={fieldClass("daily_end_time")}>
             <span>Day ends</span>
             <input type="time" value={values.daily_end_time} onChange={(e) => set("daily_end_time", e.target.value)} />
@@ -164,6 +231,10 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           <ErrorLine text={errors.interests ?? null} />
         </fieldset>
 
+        {/* Step 2 (spec 5: the plan is a sheet with 1-2 compact steps): everything with a sensible default. */}
+        <details className="plan-more" data-testid="plan-more" open={attention.includes("travel_mode") || values.must_visit.length > 0 || undefined}>
+          <summary>More options</summary>
+          <div className="stack">
         <MustVisit region={values.region} selected={values.must_visit} onChange={(list) => set("must_visit", list)} />
 
         <div className="field-row">
@@ -197,6 +268,8 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           <span>Keep a lunch break</span>
           <input type="checkbox" checked={values.include_lunch} onChange={(e) => set("include_lunch", e.target.checked)} />
         </label>
+          </div>
+        </details>
 
         <ErrorLine text={planError} testId="plan-error" />
         <div className="plan-submit-bar">
@@ -401,3 +474,4 @@ function PlanningProgress({ started, onCancel }: { started: number; onCancel: ()
     </div>
   );
 }
+

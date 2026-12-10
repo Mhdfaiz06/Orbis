@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Callable, ContextManager, Iterator, Optional, Sequence
 
 from .models import (
+    day_start_at,
     Disruption,
     Itinerary,
     POI,
@@ -90,7 +91,7 @@ def _unmet_reason(poi: POI, request: TripRequest) -> str:
     if poi.opening_windows:
         open_fits = any(
             check_visit_time_feasibility(
-                datetime.combine(d, request.daily_start_time),
+                day_start_at(request, d),
                 poi,
                 replace(request, start_date=d, number_of_days=1),
             )[0]

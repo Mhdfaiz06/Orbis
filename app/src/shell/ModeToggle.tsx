@@ -2,7 +2,8 @@
 // sentence per mode and the simulator's address and status. Tapping the other segment switches at once (a spinner for
 // at least 400 ms, then a toast); the warning banner under the top bar handles an unreachable simulator.
 import type { ModeState } from "@shared/types";
-import { useModeContext } from "../state/ModeContext";
+import { useAppNow, useModeContext } from "../state/ModeContext";
+import { clockLabel } from "@shared/clock";
 import { Icon } from "./icons";
 
 const LABEL: Record<ModeState["mode"], string> = { live: "Live", sim: "Simulation" };
@@ -67,5 +68,17 @@ export function ModeToast() {
         </div>
       )}
     </div>
+  );
+}
+
+/** "Live 19:18" / "Sim 19:18": the one clock every time in the app is measured against (hard rule 0). */
+export function ClockChip() {
+  const { mode } = useModeContext();
+  const now = useAppNow(5000);
+  const label = clockLabel(mode, now);
+  return (
+    <span className={`clock-chip clock-${mode === "sim" ? "sim" : "live"}`} data-testid="clock-chip" aria-label={`${mode === "sim" ? "Simulated" : "Local"} time ${label.split(" ")[1]}`}>
+      {label}
+    </span>
   );
 }

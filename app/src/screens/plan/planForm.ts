@@ -5,10 +5,23 @@ import type { NlParseResult, PlanRequest, Preferences } from "@shared/types";
 export interface Destination {
   region: string;
   label: string;
+  /** Town centre; a position further than NEAR_KM from it is not used as a trip's start. */
+  center: { lat: number; lon: number };
 }
 
 /** Regions the backend has place data for. */
-export const DESTINATIONS: Destination[] = [{ region: "munnar", label: "Munnar" }];
+export const DESTINATIONS: Destination[] = [{ region: "munnar", label: "Munnar", center: { lat: 10.0889, lon: 77.0595 } }];
+
+export const NEAR_KM = 60;
+
+/** Straight-line km between two points (haversine). */
+export function kmBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
 
 /** Interest chips. `category` maps to the recommender's preferred_categories; words without one match place text. */
 export const INTERESTS: { key: string; label: string; category?: string }[] = [
@@ -52,6 +65,8 @@ export interface FormValues {
   accessibility_required: boolean;
   weather_condition: string;
   include_lunch: boolean;
+  /** Start "Now" (a trip today): the start time is the next 5-minute slot when the plan is sent. */
+  start_now: boolean;
 }
 
 export type FieldName = keyof FormValues;
@@ -62,16 +77,25 @@ function addDays(isoDate: string, days: number): string {
   return t.toISOString().slice(0, 10);
 }
 
-/** `today` is the device's local date, YYYY-MM-DD. */
-export function defaultValues(today: string): FormValues {
+const DEFAULT_START = "09:00";
+const DEFAULT_END = "18:00";
+/** A trip today needs at least this much of the day left to be the default. */
+const MIN_DAY_LEFT_MINUTES = 120;
+
+const minutesOf = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** `today` is the app clock's date (YYYY-MM-DD); `earliest` the next 5-minute slot today ("HH:MM", null when the day
+ * is over). Hard rule 0: the default is "today, now" while at least two hours of the day are left, else tomorrow. */
+export function defaultValues(today: string, earliest: string | null = null): FormValues {
+  const startToday = earliest !== null && minutesOf(DEFAULT_END) - minutesOf(earliest) >= MIN_DAY_LEFT_MINUTES;
   return {
     region: DESTINATIONS[0].region,
-    start_date: addDays(today, 1),
+    start_date: startToday ? today : addDays(today, 1),
     number_of_days: 2,
     budget: 15000,
     currency: "INR",
-    daily_start_time: "09:00",
-    daily_end_time: "18:00",
+    daily_start_time: startToday && earliest > DEFAULT_START ? earliest : DEFAULT_START,
+    daily_end_time: DEFAULT_END,
     travel_mode: "driving",
     interests: ["nature", "tea"],
     must_visit: [],
@@ -79,6 +103,7 @@ export function defaultValues(today: string): FormValues {
     accessibility_required: false,
     weather_condition: "clear",
     include_lunch: true,
+    start_now: startToday,
   };
 }
 
@@ -149,11 +174,16 @@ export function applyParse(values: FormValues, result: NlParseResult): ParseAppl
 
 export type FormErrors = Partial<Record<FieldName, string>>;
 
-export function validate(v: FormValues, today: string): FormErrors {
+/** `earliest`: the next 5-minute slot today ("HH:MM"), null once the day is over. */
+export function validate(v: FormValues, today: string, earliest: string | null = null): FormErrors {
   const errors: FormErrors = {};
   if (!DESTINATIONS.some((d) => d.region === v.region)) errors.region = "Choose a destination.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.start_date)) errors.start_date = "Choose a start date.";
   else if (v.start_date < today) errors.start_date = "The trip cannot start in the past.";
+  else if (v.start_date === today && earliest === null) errors.start_date = "Today is over. Choose tomorrow or later.";
+  else if (v.start_date === today && !v.start_now && earliest !== null && v.daily_start_time < earliest) {
+    errors.daily_start_time = `That time has passed. Start at ${earliest} or later, or choose Now.`;
+  }
   if (!Number.isInteger(v.number_of_days) || v.number_of_days < 1 || v.number_of_days > MAX_DAYS) {
     errors.number_of_days = `Choose 1 to ${MAX_DAYS} days.`;
   }
@@ -168,18 +198,21 @@ export function validate(v: FormValues, today: string): FormErrors {
   return errors;
 }
 
-export function toRequest(v: FormValues): PlanRequest {
+/** `earliest` replaces the start time when the form says "Now"; `start` is the traveller's position for a trip today. */
+export function toRequest(v: FormValues, earliest: string | null = null, start?: { lat: number; lon: number }): PlanRequest {
   const destination = DESTINATIONS.find((d) => d.region === v.region)?.label ?? v.region;
+  const startTime = v.start_now && earliest !== null && earliest > v.daily_start_time ? earliest : v.daily_start_time;
   return {
     region: v.region,
     include_lunch: v.include_lunch,
+    ...(start ? { start } : {}),
     preferences: {
       destination,
       start_date: v.start_date,
       number_of_days: v.number_of_days,
       budget: v.budget,
       currency: v.currency,
-      daily_start_time: v.daily_start_time,
+      daily_start_time: startTime,
       daily_end_time: v.daily_end_time,
       travel_mode: v.travel_mode,
       interests: v.interests,

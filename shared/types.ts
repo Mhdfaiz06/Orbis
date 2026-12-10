@@ -21,6 +21,8 @@ export interface PlanRequest {
   preferences: Preferences;
   region: string;
   include_lunch: boolean;
+  /** Where the first day starts. For a trip today: the traveller's position (hard rule 0); else the default start. */
+  start?: { lat: number; lon: number };
 }
 
 export interface Visit {
@@ -83,6 +85,41 @@ export interface Leg {
   to_poi_id: string;
   minutes: number;
   km: number;
+  /** Road geometry of this leg and its turn-by-turn steps (OSRM routing only; spec 5). */
+  geometry?: { type: "LineString"; coordinates: [number, number][] } | null;
+  steps?: NavStep[];
+}
+
+/** One turn-by-turn step: OSRM's maneuver plus the instruction text the backend writes (StepOut). */
+export interface NavStep {
+  type: string;
+  modifier?: string | null;
+  name: string;
+  exit?: number | null;
+  distance_m: number;
+  duration_s: number;
+  location: number[];
+  bearing_after?: number | null;
+  geometry: { type: "LineString"; coordinates: [number, number][] };
+  instruction: string;
+}
+
+/** POST /api/reroute: a road route from the traveller to one stop of the trip. */
+export interface RerouteRequest {
+  itinerary_id: string;
+  from: { lat: number; lon: number };
+  to_stop_id: string;
+}
+
+export interface RerouteResult {
+  to_stop_id: string;
+  name: string;
+  geometry: { type: "LineString"; coordinates: [number, number][] };
+  distance_m: number;
+  duration_s: number;
+  steps: NavStep[];
+  source: string;
+  warning?: string | null;
 }
 
 export type RouteSource = "osrm" | "cache" | "haversine" | "haversine_fallback" | "straight_line";
@@ -167,7 +204,8 @@ export type EditOpName =
   | "set_lock"
   | "set_note"
   | "mark_status"
-  | "optimise_day";
+  | "optimise_day"
+  | "replan_from_here";
 
 export type VisitStatus = "planned" | "completed" | "skipped";
 
@@ -187,6 +225,8 @@ export interface EditOp {
   locked?: boolean;
   note?: string;
   status?: VisitStatus;
+  /** replan_from_here: the traveller's position (GPS in Live, the simulator traveller in Simulation). */
+  start?: { lat: number; lon: number; name?: string };
 }
 
 export interface EditRequest extends EditOp {
@@ -346,7 +386,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places" | "navigation";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {

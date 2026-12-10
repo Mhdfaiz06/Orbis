@@ -1,3 +1,4 @@
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -57,3 +58,25 @@ def offline_places(monkeypatch):
     monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
     monkeypatch.setenv("PLACES_LLM", "off")
     monkeypatch.setenv("PLACES_WIKIDATA", "off")
+
+
+# Hard rule 0 (spec 5): the planner rejects past start dates and starts today's trips no earlier than now. Most tests
+# plan fixed dates in Nov-Dec 2026, so apps built in tests plan "as of" 2026-10-01 06:00 unless a test sets
+# `app.state.planner.clock` itself (tests/backend/test_clock_rule.py does).
+PLAN_CLOCK = datetime(2026, 10, 1, 6, 0)
+
+
+@pytest.fixture(autouse=True)
+def pinned_plan_clock(monkeypatch):
+    from backend.app import main
+    from backend.app.services.planner import PlannerService
+
+    monkeypatch.setattr(main, "bind_planner_clock", lambda planner, runtime: setattr(planner, "clock", lambda: PLAN_CLOCK))
+    original = PlannerService.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.clock = lambda: PLAN_CLOCK
+
+    monkeypatch.setattr(PlannerService, "__init__", init)
+    return PLAN_CLOCK

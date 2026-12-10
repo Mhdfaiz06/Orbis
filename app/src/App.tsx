@@ -10,15 +10,16 @@ const TripScreen = lazy(() => import("./screens/trip/TripScreen"));
 const GroupScreen = lazy(() => import("./screens/group/GroupScreen"));
 const MoreScreen = lazy(() => import("./screens/more/MoreScreen"));
 import { IS_MOCK, runtime } from "./services";
-import AppShell from "./shell/AppShell";
+import MapHome from "./home/MapHome";
+import { SECTION_SNAP, type Snap } from "./home/sheetLogic";
 import Splash from "./shell/Splash";
 import { shouldShowSplash, shouldShowWelcome } from "./shell/intro";
 import Onboarding from "./screens/welcome/Onboarding";
 import Welcome from "./screens/welcome/Welcome";
-import { useHashRoute, useOnline } from "./shell/hooks";
+import { useOnline, useSheetSection } from "./shell/hooks";
 import { usePoll } from "./shell/usePoll";
 import { PROPOSAL_POLL_MS } from "./screens/trip/tripLogic";
-import { ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
+import { ClockChip, ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
 import { visibleTabs } from "./shell/routes";
 import { ModeProvider, useModeContext } from "./state/ModeContext";
 import { TripProvider, useTrip } from "./state/TripContext";
@@ -71,10 +72,29 @@ function Screens() {
 function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> }) {
   const features = caps.capabilities.features;
   const tabs = visibleTabs(features);
-  const [tab, navigate] = useHashRoute(tabs);
   const online = useOnline();
   const { mode } = useModeContext();
   const { editor, backend } = useTrip();
+  const hasTrip = !!editor.itinerary;
+  const [snap, setSnap] = useState<Snap>(hasTrip ? "peek" : "half");
+  // an old route (#/trip, a link inside a screen) opens its section at its usual height
+  const routed = useRef(false);
+  const [tab, navigate] = useSheetSection(tabs, !caps.loading, hasTrip ? "itinerary" : "plan", (id) => {
+    routed.current = true;
+    setSnap(SECTION_SNAP[id]);
+  });
+  // A saved trip that opens after the first render shows on the map with its summary, unless a route or the user
+  // already chose a section (a reload on #/plan stays on Plan; a tab tapped while the trip loads wins).
+  const autoOpened = useRef(hasTrip);
+  useEffect(() => {
+    if (!hasTrip || autoOpened.current) return;
+    autoOpened.current = true;
+    if (!routed.current && tab === "plan") {
+      navigate("itinerary");
+      setSnap("peek");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasTrip]);
   const [pending, setPending] = useState(0);
   const tripId = editor.itinerary?.itinerary_id ?? null;
 
@@ -91,9 +111,9 @@ function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> })
   const updateReady = useUpdateAvailable();
   const invited = useRef(tripCodeFromUrl(window.location.search));
 
-  // A new tab starts at its top, not at the scroll position of the previous screen.
+  // A new section starts at its top, not at the scroll position of the previous one.
   useEffect(() => {
-    window.scrollTo(0, 0);
+    document.querySelector(".sheet-body")?.scrollTo(0, 0);
   }, [tab]);
 
   // Opening the app with ?trip=CODE goes to the Group tab once the server says it has groups.
@@ -105,21 +125,49 @@ function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> })
   }, [features.groups, navigate]);
 
   return (
-    <AppShell
+    <MapHome
       tabs={tabs}
-      active={tab}
+      section={tab}
+      onSection={(id) => {
+        routed.current = true;
+        navigate(id);
+      }}
+      snap={snap}
+      onSnap={setSnap}
       online={online}
       simulation={mode === "sim"}
       badges={{ trip: pending > 0 }}
       demo={IS_MOCK}
-      modeControl={features.mode ? <ModeToggle /> : null}
+      features={features}
+      controls={
+        <>
+          <ClockChip />
+          {features.mode ? <ModeToggle /> : null}
+        </>
+      }
       banner={<ModeWarning />}
     >
-      {tab === "plan" && <PlanScreen features={features} onPlanned={() => navigate("itinerary")} />}
+      {tab === "plan" && (
+        <PlanScreen
+          features={features}
+          onPlanned={() => {
+            // the route draws on the map and the sheet drops to its summary
+            navigate("itinerary");
+            setSnap("peek");
+          }}
+        />
+      )}
       <Suspense fallback={<Skeleton label="Opening…" cards={2} lines={2} />}>
       {tab === "itinerary" && <ItineraryScreen features={features} />}
       {tab === "trip" && <TripScreen features={features} />}
-      {tab === "group" && <GroupScreen onPlanned={() => navigate("itinerary")} />}
+      {tab === "group" && (
+        <GroupScreen
+          onPlanned={() => {
+            navigate("itinerary");
+            setSnap("peek");
+          }}
+        />
+      )}
       {tab === "more" && (
         <MoreScreen capabilities={caps} loading={caps.loading} mock={IS_MOCK} onOpenTrip={() => navigate("itinerary")} />
       )}
@@ -127,6 +175,6 @@ function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> })
       {updateReady && !editor.toast ? <UpdateBar onReload={applyUpdate} /> : <Snackbar editor={editor} />}
       <ConflictDialog editor={editor} />
       <ModeToast />
-    </AppShell>
+    </MapHome>
   );
 }

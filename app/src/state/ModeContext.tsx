@@ -8,6 +8,7 @@ import type { SimClockState, SimulatorApi } from "@shared/simulatorApi";
 import type { FeatureName, ModeState } from "@shared/types";
 import { runtime } from "../services";
 import { usePoll } from "../shell/usePoll";
+import { appNow } from "@shared/clock";
 
 export const MIN_SWITCH_MS = 400;
 export const MODE_POLL_MS = 15000;
@@ -143,4 +144,22 @@ export function useModeContext(): ModeContextValue {
   const value = useContext(ModeContext);
   if (!value) throw new Error("useModeContext needs <ModeProvider>.");
   return value;
+}
+
+/** The app's clock (hard rule 0): simulator time in Simulation, Kerala time in Live, as "YYYY-MM-DDTHH:MM:SS".
+ * Re-renders every `tickMs`. */
+export function useAppNow(tickMs = 1000): string {
+  const { mode, simClock } = useModeContext();
+  const [ms, setMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setMs(Date.now()), tickMs);
+    return () => window.clearInterval(id);
+  }, [tickMs]);
+  return appNow(mode, simClock, ms);
+}
+
+/** Read the app clock once, outside render (event handlers). */
+export function useAppNowReader(): () => string {
+  const { mode, simClock } = useModeContext();
+  return useCallback(() => appNow(mode, simClock, Date.now()), [mode, simClock]);
 }

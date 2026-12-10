@@ -6,11 +6,16 @@ Styles:
   slow_driver  drives 50% slower between stops
 
 Traffic windows from the world slow every leg further (factor >= 1).
+
+A stop may carry `path`, the road geometry of the leg that ends at it ([[lon, lat], ...] from the plan). Between stops
+the traveller then moves along that road at constant speed (distance along the line, not a straight cut), and the
+position has the heading of the road under it, the speed, the leg index and the progress (spec 5).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
@@ -29,6 +34,7 @@ class Stop:
     arrival: datetime
     departure: datetime
     name: str = ""
+    path: tuple = field(default=(), compare=False)  # ((lon, lat), ...) of the leg ending here
 
     @classmethod
     def from_dict(cls, d: dict) -> "Stop":
@@ -43,6 +49,7 @@ class Stop:
             arrival=arrival,
             departure=departure,
             name=str(d.get("name", "")),
+            path=tuple((float(x), float(y)) for x, y in (d.get("path") or [])),
         )
 
     def to_dict(self) -> dict:
@@ -104,28 +111,30 @@ class Traveller:
         first = legs[0]
         if now < first.arrive:
             return {**base, **_point(first.stop), "status": "not_started", "poi_id": None,
-                    "next_poi_id": first.stop.poi_id, "minutes_behind": 0}
+                    "next_poi_id": first.stop.poi_id, "minutes_behind": 0, **_still(-1)}
 
         for i, leg in enumerate(legs):
             if leg.arrive <= now < leg.leave:
                 nxt = legs[i + 1].stop.poi_id if i + 1 < len(legs) else None
                 return {**base, **_point(leg.stop), "status": "at_stop", "poi_id": leg.stop.poi_id,
-                        "next_poi_id": nxt, "minutes_behind": _behind(leg.arrive, leg.stop.arrival)}
+                        "next_poi_id": nxt, "minutes_behind": _behind(leg.arrive, leg.stop.arrival), **_still(i)}
             if i + 1 < len(legs) and leg.leave <= now < legs[i + 1].arrive:
                 nxt = legs[i + 1]
                 span = (nxt.arrive - leg.leave).total_seconds() or 1.0
                 f = (now - leg.leave).total_seconds() / span
-                lat = leg.stop.lat + (nxt.stop.lat - leg.stop.lat) * f
-                lon = leg.stop.lon + (nxt.stop.lon - leg.stop.lon) * f
+                line = _leg_line(leg.stop, nxt.stop)
+                lon, lat, heading, length_m = along(line, f)
                 # How late we will be at the next stop, as known now.
                 return {**base, "lat": round(lat, 6), "lon": round(lon, 6), "status": "travelling",
                         "poi_id": None, "next_poi_id": nxt.stop.poi_id,
                         "eta_next": nxt.arrive.isoformat(timespec="seconds"),
-                        "minutes_behind": _behind(nxt.arrive, nxt.stop.arrival)}
+                        "minutes_behind": _behind(nxt.arrive, nxt.stop.arrival),
+                        "heading": round(heading, 1), "speed_kmh": round(length_m / 1000 / (span / 3600), 1),
+                        "leg_index": i, "progress": round(f, 4), "on_road": bool(nxt.stop.path)}
 
         last = legs[-1]
         return {**base, **_point(last.stop), "status": "finished", "poi_id": last.stop.poi_id,
-                "next_poi_id": None, "minutes_behind": _behind(last.leave, last.stop.departure)}
+                "next_poi_id": None, "minutes_behind": _behind(last.leave, last.stop.departure), **_still(len(legs) - 1)}
 
     def to_dict(self) -> dict:
         return {"itinerary_id": self.itinerary_id, "style": self.style,
@@ -134,6 +143,50 @@ class Traveller:
 
 def _point(stop: Stop) -> dict:
     return {"lat": stop.lat, "lon": stop.lon}
+
+
+def _still(leg_index: int) -> dict:
+    """Not moving: no heading, speed 0. `leg_index` is the last leg finished (-1 before the first)."""
+    return {"heading": None, "speed_kmh": 0.0, "leg_index": leg_index, "progress": 0.0 if leg_index < 0 else 1.0}
+
+
+def _leg_line(a: Stop, b: Stop) -> list[tuple[float, float]]:
+    """The road from stop a to stop b: b's path, pinned to both stops; a straight line without one."""
+    line = [(a.lon, a.lat), *b.path, (b.lon, b.lat)] if b.path else [(a.lon, a.lat), (b.lon, b.lat)]
+    out: list[tuple[float, float]] = []
+    for p in line:
+        if not out or out[-1] != p:
+            out.append(p)
+    return out if len(out) > 1 else [out[0], out[0]]
+
+
+def _metres(p: tuple[float, float], q: tuple[float, float]) -> float:
+    lat = math.radians((p[1] + q[1]) / 2)
+    return math.hypot((q[0] - p[0]) * 111320.0 * math.cos(lat), (q[1] - p[1]) * 110540.0)
+
+
+def bearing(p: tuple[float, float], q: tuple[float, float]) -> float:
+    la1, la2 = math.radians(p[1]), math.radians(q[1])
+    dl = math.radians(q[0] - p[0])
+    y = math.sin(dl) * math.cos(la2)
+    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def along(line: list[tuple[float, float]], f: float) -> tuple[float, float, float, float]:
+    """(lon, lat, heading, total metres) at fraction `f` (0..1) of the line's length."""
+    f = min(1.0, max(0.0, f))
+    seg = [_metres(p, q) for p, q in zip(line, line[1:])]
+    total = sum(seg)
+    target = total * f
+    walked = 0.0
+    for (p, q), d in zip(zip(line, line[1:]), seg):
+        if d > 0 and walked + d >= target:
+            k = (target - walked) / d
+            return p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, bearing(p, q), total
+        walked += d
+    p, q = line[-2], line[-1]
+    return q[0], q[1], bearing(p, q) if p != q else 0.0, total
 
 
 def _behind(actual: datetime, planned: datetime) -> int:

@@ -153,6 +153,15 @@
 
   <div>
     <section>
+      <h2>Navigation tests</h2>
+      <p class="empty" style="margin:0 0 8px">For the traveller of the itinerary above, starting now on the simulated clock. The app should show a reroute card within one monitor interval.</p>
+      <div class="row">
+        <button class="primary" id="n-jam">Jam on current leg</button>
+        <button class="primary" id="n-close">Close the next stop</button>
+        <button class="primary" id="n-rain">Rain now</button>
+      </div>
+    </section>
+    <section>
       <h2>Current world</h2>
       <div id="world"><span class="empty">loading…</span></div>
     </section>
@@ -306,6 +315,26 @@ $("k-add").onclick = () => control("/sim/control/crowd",
   { poi_id: $("k-poi").value, from: onDay($("k-from").value), to: onDay($("k-to").value), level: $("k-level").value }, "Crowd added");
 $("r-start").onclick = () => control("/sim/control/traveller",
   { itinerary_id: $("r-itin").value.trim(), style: $("r-style").value }, "Traveller started");
+// Navigation tests (spec 5): one tap each, from the simulated now. The traveller decides which stop is next.
+function isoAt(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`; }
+function fromNow(minutes) { const n = virtualNow() || new Date(); return isoAt(new Date(n.getTime() + minutes * 60000)); }
+async function travellerNow() {
+  const id = $("r-itin").value.trim() || (state && state.travellers[0] && state.travellers[0].itinerary_id);
+  if (!id) throw new Error("Start a traveller first (Traveller section, or Start in the app).");
+  return api(`/sim/position?itinerary_id=${encodeURIComponent(id)}`);
+}
+$("n-jam").onclick = () => control("/sim/control/traffic", { from: fromNow(0), to: fromNow(90), factor: 3 }, "Jam: traffic x3 for 90 min from now");
+$("n-close").onclick = async () => {
+  try {
+    const p = await travellerNow();
+    if (!p.next_poi_id) return toast("The traveller has no next stop.", true);
+    await control("/sim/control/closure", { poi_id: p.next_poi_id, from: fromNow(0), to: fromNow(360), reason: "road closed ahead" }, `Closed ${p.next_poi_id} for 6 h`);
+  } catch (e) { toast(e.message, true); }
+};
+$("n-rain").onclick = () => {
+  const from = fromNow(0); const to = fromNow(180);
+  control("/sim/control/weather", { date: from.slice(0, 10), from: from.slice(11, 16), to: to.slice(0, 10) === from.slice(0, 10) ? to.slice(11, 16) : "23:59", condition: "heavy_rain" }, "Heavy rain for 3 h from now");
+};
 $("reset").onclick = () => { if (confirm("Reset the whole simulated world?")) control("/sim/control/reset", {}, "World reset"); };
 $("scenarios").onclick = (ev) => {
   const b = ev.target.closest("[data-scenario]");

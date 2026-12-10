@@ -37,7 +37,7 @@ export function makeRunner(browser, { only = "", shots = null, contextOptions = 
     await returningUser(context);
     const page = await context.newPage();
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text() + (m.location()?.url ? ` (${m.location().url})` : "")));
     page.on("pageerror", (e) => errors.push(String(e)));
     try {
       if (setup) await setup(page, context);
@@ -107,6 +107,23 @@ const GREY_TILE = greyPng();
 
 export async function stubTiles(context) {
   await context.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: GREY_TILE, headers: { "Access-Control-Allow-Origin": "*" } }));
+  // The map home's vector style (OpenFreeMap): a tiny raster style over the stubbed tiles, so tests use no network.
+  await context.route("https://tiles.openfreemap.org/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify(TEST_STYLE) }),
+  );
+}
+
+export const TEST_STYLE = {
+  version: 8,
+  sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 19 } },
+  layers: [{ id: "osm", type: "raster", source: "osm" }],
+};
+
+/** After planning: the sheet shows the trip's summary over the map; raise the Itinerary section to use its cards. */
+export async function raiseItinerary(page, timeout = 60000) {
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout });
+  await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor({ timeout });
+  await tab(page, "itinerary");
 }
 
 /** Start a uvicorn app from the repo on `port` and wait for GET `health`. Resolves to { base, stop } or { reason }. */

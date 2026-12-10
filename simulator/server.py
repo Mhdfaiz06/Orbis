@@ -119,6 +119,9 @@ class StopIn(_Body):
     lon: float
     arrival: str
     departure: str
+    # road geometry of the leg that ends at this stop, [[lon, lat], ...] (the plan's legs[i].geometry); the traveller
+    # drives along it. Without it the traveller moves in a straight line.
+    path: Optional[list[list[float]]] = Field(default=None, max_length=20000)
 
 
 class TravellerIn(_Body):

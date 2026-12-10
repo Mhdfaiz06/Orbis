@@ -144,7 +144,7 @@ try {
     assert.match(banner ?? "", /offline/i);
     for (const tab of ["itinerary", "trip", "more"]) {
       await page.getByTestId(`tab-${tab}`).click();
-      await page.waitForFunction((t) => window.location.hash === `#/${t}`, tab);
+      await page.locator(`.tab[aria-current="page"][data-testid="tab-${tab}"]`).waitFor(); // a section of the map home
     }
     const urls = await cachedUrls(page);
     assert.deepEqual(urls.filter((u) => / \/api\//.test(u)), [], "still no /api in the cache");

@@ -64,7 +64,19 @@ Rules in `app/src/shell/intro.ts` (pure functions):
 
 ## 1. Navigation map
 
-Five tabs. Phones: top bar, content, bottom tab bar. From 768 px wide: a left rail instead of the bottom bar.
+**Map home (spec 5, ux-maps-v1).** The home screen is the trip's day on a full-screen map (`app/src/home/MapHome.tsx`,
+map behind `app/src/map/MapView.tsx`: MapLibre GL with OpenFreeMap vector tiles, raster OpenStreetMap when the style
+does not load, Leaflet without WebGL or with `?map=leaflet`). A floating top bar: **Where to?** (opens Plan), the clock
+chip (`Live 19:18` / `Sim 19:18`), Live | Simulation, and a round More button. The five sections below are parts of a
+bottom sheet with three heights (peek: day title, stops, times, next stop; half; full), dragged by its handle or
+summary; from 1024 px the sheet is a side panel. After planning the route draws and the sheet drops to peek. Old routes
+(`#/plan`, `#/trip`, ...) open their section and the address becomes `#/`. A map pin opens its stop. **Start** (round,
+56 px, sage, left middle) shows from 10 minutes before the day's first planned departure (before that a muted "Starts
+09:00"); it opens navigation (next-turn banner, ETA and remaining distance, End, Recenter, arrival within 60 m with the
+dwell time, voice toggle, screen kept on) and the reroute card (a proposal for today, off-route, or Reroute; 20 s
+without an answer keeps the route and declines the proposal). Navigation limits are listed in More.
+
+The five sections (formerly tabs):
 
 | Tab | Route | Shown when | Screen |
 |---|---|---|---|
@@ -100,7 +112,7 @@ re-read every 15 s. Under the top bar, when the device is offline, a dark bar sa
 At start the app calls `GET /api/capabilities` once (`shared/capabilities.ts`):
 
 - demo mode: every feature on;
-- an answer with `features`: the 16 known flags, each exactly `true` or treated as `false` (unknown flags ignored);
+- an answer with `features`: the 17 known flags (`navigation`: `POST /api/reroute`, added in ux-maps-v1), each exactly `true` or treated as `false` (unknown flags ignored);
 - 404 (old backend), an error, or an answer of the wrong shape: **every flag false**, the "fallback". The More screen
   says which one happened: "Reported by the server.", "The server did not say, so only the basic features are
   shown.", or "Demo data (?mock=1): every feature is on."

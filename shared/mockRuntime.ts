@@ -5,10 +5,11 @@
 // a closure, a scenario) becomes a proposal at once, in MockBackend's normal proposal list, so Apply, Decline and Undo
 // work.
 import { fromMinutes, toMinutes } from "./format";
-import type { MockBackend } from "./mock";
+import { alongLine, straightLeg, type LonLat } from "./navigation";
+import { setMockClock, type MockBackend } from "./mock";
 import { parseTripText } from "./nlParse";
 import { ApiError, type RuntimeApi } from "./runtimeApi";
-import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimScenario, SimState, SimulatorApi, SimWeatherWindow } from "./simulatorApi";
+import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimPosition, SimScenario, SimState, SimulatorApi, SimWeatherWindow } from "./simulatorApi";
 import type {
   AppNotification,
   Capabilities,
@@ -37,7 +38,7 @@ import type {
 
 export const FEATURES: FeatureName[] = [
   "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
-  "events", "learning", "discover", "places",
+  "events", "learning", "discover", "places", "navigation",
 ];
 
 /** `?mock=1`: every feature on. */
@@ -137,7 +138,9 @@ export class MockRuntime implements RuntimeApi {
   constructor(
     private readonly backendOf: () => MockBackend,
     private readonly options: MockRuntimeOptions = {},
-  ) {}
+  ) {
+    setMockClock(() => this.now().minutes); // "Replan from here" in the demo uses this runtime's clock
+  }
 
   // ----- helpers -----
 
@@ -305,12 +308,61 @@ export class MockRuntime implements RuntimeApi {
         await self.runScenario(name, body.itinerary_id);
         return done();
       },
+      async position(id) {
+        await self.wait();
+        return self.simPosition(id);
+      },
       async reset() {
         await self.wait();
         self.resetWorld();
         return done();
       },
     };
+  }
+
+  /** The demo traveller drives today's legs at the planned times, along each leg's road (or a straight line), with
+   * fractional minutes so the arrow moves between whole simulated minutes. */
+  private simPosition(id: string): SimPosition {
+    if (!this.travellers.has(id)) throw new ApiError("not_found", "No simulated traveller for this itinerary.", 404);
+    const plan = this.requirePlan(id);
+    const clock = this.simNow();
+    const exact = clock.minutes + (this.paused ? 0 : Math.max(0, ((Date.now() - this.syncedAt) / 60000) * this.speed));
+    const day = plan.days.find((d) => d.date === clock.date) ?? plan.days[0];
+    const start = plan.start ?? { poi_id: "__start__", lat: 10.0889, lon: 77.0595 };
+    const base = { itinerary_id: id, at: formatClock(clock), style: this.travellers.get(id) ?? "punctual", simulated: true as const, minutes_behind: 0 };
+    const visits = day?.visits ?? [];
+    const first = visits[0];
+    if (!first) return { ...base, lat: start.lat, lon: start.lon, status: "finished", poi_id: null, next_poi_id: null, heading: null, speed_kmh: 0 };
+    let prev: { lat: number; lon: number; leave: number } = { lat: start.lat, lon: start.lon, leave: toMinutes(first.arrival) - first.travel_minutes };
+    if (day.date !== clock.date || exact < prev.leave) {
+      return { ...base, lat: start.lat, lon: start.lon, status: "not_started", poi_id: null, next_poi_id: first.poi_id, heading: null, speed_kmh: 0, leg_index: -1, progress: 0 };
+    }
+    for (const [i, v] of visits.entries()) {
+      const arrive = toMinutes(v.arrival);
+      if (exact < arrive) {
+        const leg = day.route?.legs.find((l) => l.to_poi_id === v.poi_id);
+        const line: LonLat[] = leg?.geometry?.coordinates?.length ? (leg.geometry.coordinates as LonLat[]) : [[prev.lon, prev.lat], [v.lon, v.lat]];
+        const f = (exact - prev.leave) / Math.max(1, arrive - prev.leave);
+        const { point, heading } = alongLine(line, f);
+        return { ...base, lat: point[1], lon: point[0], status: "travelling", poi_id: null, next_poi_id: v.poi_id, heading: Math.round(heading),
+          speed_kmh: Math.round((v.travel_km / Math.max(1, arrive - prev.leave)) * 60), leg_index: i, progress: Math.round(f * 1000) / 1000, on_road: !!leg?.geometry };
+      }
+      if (exact < toMinutes(v.departure)) {
+        return { ...base, lat: v.lat, lon: v.lon, status: "at_stop", poi_id: v.poi_id, next_poi_id: visits[i + 1]?.poi_id ?? null, heading: null, speed_kmh: 0, leg_index: i, progress: 1 };
+      }
+      prev = { lat: v.lat, lon: v.lon, leave: toMinutes(v.departure) };
+    }
+    const last = visits[visits.length - 1];
+    return { ...base, lat: last.lat, lon: last.lon, status: "finished", poi_id: last.poi_id, next_poi_id: null, heading: null, speed_kmh: 0 };
+  }
+
+  async reroute(body: { itinerary_id: string; from: { lat: number; lon: number }; to_stop_id: string }) {
+    await this.wait();
+    const plan = this.requirePlan(body.itinerary_id);
+    const v = plan.days.flatMap((d) => d.visits).find((x) => x.poi_id === body.to_stop_id);
+    if (!v) throw new ApiError("not_found", `Stop ${body.to_stop_id} is not part of this trip.`, 404);
+    const leg = straightLeg(body.from, v, v.name);
+    return { to_stop_id: v.poi_id, name: v.name, geometry: { type: "LineString" as const, coordinates: leg.line }, distance_m: leg.distance_m, duration_s: leg.duration_s, steps: leg.steps, source: "haversine", warning: null };
   }
 
   private record(kind: string, message: string, data: Record<string, unknown> = {}) {

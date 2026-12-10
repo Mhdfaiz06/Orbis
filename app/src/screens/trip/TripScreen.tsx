@@ -10,6 +10,7 @@ import { virtualNow } from "@shared/simulatorApi";
 import type { AppNotification, CheckupItem, ConditionsReport, FeatureName, Itinerary, LiveState, Proposal } from "@shared/types";
 import { geolocationSupported, watchLocation } from "../../pwa/geolocation";
 import { useWakeLock, wakeLockSupported } from "../../pwa/wakeLock";
+import { whereAmI } from "../../pwa/whereAmI";
 import { runtime } from "../../services";
 import EmptyState from "../../shell/EmptyState";
 import { hrefFor } from "../../shell/routes";
@@ -30,6 +31,7 @@ import {
   findVisit,
   modeGaps,
   nextStopByClock,
+  replanOffer,
   proposalLabel,
   splitClock,
 } from "./tripLogic";
@@ -121,6 +123,7 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
         </p>
       )}
       <NextStopCard itinerary={itinerary} live={features.live ? live : null} clock={clock} liveError={liveError} />
+      <ReplanFromHere itinerary={itinerary} clock={clock} minutesBehind={features.live ? live?.minutes_behind ?? 0 : 0} />
       {features.live && mode?.gps !== "simulator" && <ShareLocation itineraryId={id} onState={setLive} />}
       <ProposalsSection itinerary={itinerary} refreshKey={tick} />
       {backend.reportDelay && (
@@ -139,6 +142,51 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
       )}
       {editor.busy && <span className="sr-only">Working…</span>}
     </div>
+  );
+}
+
+/** "Replan from here" (hard rule 0): rebuild the rest of today from now and the traveller's position; done stops stay
+ * done. Offered on every trip day with planned stops left, and made the main action when the traveller is late or a
+ * planned stop's slot has passed. Applied only on a tap (consent), with Undo. */
+function ReplanFromHere({ itinerary, clock, minutesBehind }: { itinerary: Itinerary; clock: { date: string; time: string }; minutesBehind: number }) {
+  const { editor } = useTrip();
+  const { mode, simulator } = useModeContext();
+  const [busy, setBusy] = useState(false);
+  const offer = replanOffer(itinerary, clock.date, clock.time, minutesBehind);
+  if (!offer) return null;
+
+  async function replan() {
+    if (!offer) return;
+    setBusy(true);
+    try {
+      const here = await whereAmI(mode, simulator, itinerary.itinerary_id);
+      const result = await editor.commit({ op: "replan_from_here", day: offer.day, ...(here ? { start: here } : {}) });
+      if (result.ok) editor.say(`Rest of day ${offer.day} rebuilt from ${clock.time}.`, "info", true);
+      else if (result.violations) editor.say(result.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const why =
+    offer.overdue.length > 0
+      ? `${offer.overdue.length === 1 ? offer.overdue[0].name + "'s" : `${offer.overdue.length} stops'`} planned time has passed.`
+      : minutesBehind > 0
+        ? `You are ${behindText(minutesBehind).toLowerCase()}.`
+        : "Rebuild the rest of today from where you are now.";
+  return (
+    <section className={`card replan-here${offer.late ? " is-late" : ""}`} data-testid="replan-here">
+      <p className="small">{why}</p>
+      <button
+        type="button"
+        className={`button button-block ${offer.late ? "button-primary" : "button-sage"}`}
+        onClick={() => void replan()}
+        disabled={busy || editor.busy}
+        data-testid="replan-here-button"
+      >
+        {busy ? <Spinner label="Replanning" /> : "Replan from here"}
+      </button>
+    </section>
   );
 }
 

@@ -298,6 +298,34 @@ shown). Unknown values stay `null`; every field has provenance.
 (token) `{"action": "approve" | "edit", "fields": {...}, "note": ""}`: approve marks fields `verified`; edit sets fields
 with source `review`. `GET /api/places/usage`: today's Google Places count and limit.
 
+## 7c. Clock rule, turn-by-turn navigation and reroutes (ux-maps-v1, spec 5)
+
+**Clock rule (hard rule 0).** One clock: Kerala wall time in Live, the simulator's clock in Simulation
+(`RuntimeState.now`). `POST /api/plan` answers **422** for a `start_date` before today ("...is in the past...") and
+for a one-day trip today whose `daily_end_time` has passed ("...Pick tomorrow..."). For a trip that runs today the first
+departure is `max(daily_start_time, now rounded up to the next 5 minutes)`; replans and `shift_dates` follow the same
+rule (`shift_dates` into the past is 422). `POST /api/plan` accepts the traveller's position as `start` for a trip today.
+
+**Replan from here.** `POST /api/itineraries/{id}/edit` with `{"op": "replan_from_here", "base_version", "day"?,
+"start"?: {lat, lon}}`: today's day only (else 422). Completed and skipped stops stay as they were; the rest keep their
+order and are re-timed from now and from `start` (or the last done stop); stops that no longer fit are dropped, last
+first, each with a warning. The first warning is "Rebuilt the rest of day N from HH:MM.". An ordinary version (undo).
+
+**Steps per leg.** With OSRM routing every `days[].route.legs[]` also has `geometry` (that leg's road, GeoJSON
+LineString) and `steps[]`: `{type, modifier, name, exit, distance_m, duration_s, location: [lon, lat], bearing_after,
+geometry, instruction}`. `type`/`modifier` are OSRM's maneuver; `instruction` is our text ("Turn left onto Munnar
+Road", "At the roundabout, take the second exit", "Arrive at Mattupetty Dam, on the right";
+`backend/app/navigation/instructions.py`). Straight-line routing has no steps.
+
+**`POST /api/reroute`** (capability `navigation`) `{"itinerary_id", "from": {lat, lon}, "to_stop_id"}` ->
+`{to_stop_id, name, geometry, distance_m, duration_s, steps[], source, warning}`: a road route with steps from the
+traveller to one stop of the trip. Nothing in the plan changes. `404` for an unknown trip or a stop not in it. Without
+OSRM: a straight line with a depart and an arrive step (`source: "haversine"` or `"straight_line"` with a warning).
+
+**Simulator.** A traveller stop may carry `path` (the plan's `legs[i].geometry` coordinates of the leg ending there);
+the traveller then drives along it. `GET /sim/position` adds `heading` (null when still), `speed_kmh`, `leg_index`,
+`progress` (0..1) and `on_road`.
+
 ## 8. Endpoints that already exist (do not change)
 
 The app depends on these exactly as they are on `v1-complete`. Types are in `dashboard/src/types.ts`. Do not rename, remove or reshape anything here; add fields only.

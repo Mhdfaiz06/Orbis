@@ -9,6 +9,8 @@ import type {
   CheckupItem,
   DispatchResult,
   Health,
+  RerouteRequest,
+  RerouteResult,
   LiveState,
   ModeRequest,
   ModeState,
@@ -119,6 +121,8 @@ export interface RuntimeApi {
   reviewPlace(poiId: string, body: { action: "approve" | "edit"; fields?: Record<string, unknown>; note?: string }, token: string): Promise<PlaceDetails>;
   /** GET /api/health (existing): status and, on v1 servers, which store and modes are in use. */
   getHealth(): Promise<Health>;
+  /** POST /api/reroute (spec 5, `navigation`): road route with steps from the traveller to a stop. */
+  reroute(body: RerouteRequest): Promise<RerouteResult>;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -171,6 +175,7 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     reviewPlace: (id, body, token) =>
       request<PlaceDetails>(`/api/places/${enc(id)}/review`, { method: "POST", body, headers: { "X-Monitor-Token": token } }),
     getHealth: () => request<Health>("/api/health"),
+    reroute: (body) => post<RerouteResult>("/api/reroute", body),
   };
 }
 

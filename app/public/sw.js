@@ -11,8 +11,8 @@ const PRECACHE = ["__ORBIS_PRECACHE__"];
 
 const SHELL_CACHE = `orbis-shell-${VERSION}`;
 const TILE_CACHE = "orbis-tiles-v1";
-const TILE_HOSTS = ["tile.openstreetmap.org"];
-const TILE_MAX_ENTRIES = 200;
+const TILE_HOSTS = ["tile.openstreetmap.org", "tiles.openfreemap.org"]; // raster fallback, vector map (style, tiles, fonts)
+const TILE_MAX_ENTRIES = 400;
 const NETWORK_ONLY = ["/api/", "/ws/", "/console", "/docs", "/redoc", "/openapi.json", "/health"];
 
 self.addEventListener("install", (event) => {

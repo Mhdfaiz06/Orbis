@@ -3,13 +3,14 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Callable, Optional
 
 from recommender.models import RecommendResponse, UserPreferences
 from recommender.service import get_mode, select
 
 from ..config import Settings
+from .clock_rule import PastDateError, check_start_date, floor_for
 from ..observability import new_id, span, stage_hook, trace
 from ..scheduling import (
     Disruption,
@@ -26,6 +27,7 @@ from ..scheduling import (
     validate_itinerary,
 )
 from ..scheduling.constraints import after_lunch
+from ..scheduling.models import day_start_at
 from ..scheduling.phase1.insertion import place_visit, rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
 from ..scheduling.phase2.destroy import DestroyConfig
@@ -259,6 +261,16 @@ def shortlist_recommendation(poi: dict, trip_budget: float):
     )
 
 
+def _with_roads(legs: list[dict], routed: list[dict]) -> list[dict]:
+    """Re-timed legs keep the road geometry and turn-by-turn steps of the routed leg between the same two stops."""
+    roads = {(leg["from_poi_id"], leg["to_poi_id"]): leg for leg in routed}
+    out = []
+    for leg in legs:
+        road = roads.get((leg["from_poi_id"], leg["to_poi_id"]), {})
+        out.append({**leg, **{k: road[k] for k in ("geometry", "steps") if k in road}})
+    return out
+
+
 def _overlaps(visit: Visit, start: datetime, end: datetime) -> bool:
     return visit.arrival_time < end and visit.departure_time > start
 
@@ -279,6 +291,14 @@ class PlannerService:
             if traffic_provider is not None
             else make_provider(settings.traffic_provider, api_key=settings.google_maps_api_key)
         )
+        # Hard rule 0: the one clock (RuntimeState.now in the app: Kerala time in Live, simulator time in Simulation).
+        self.clock: Callable[[], datetime] = datetime.now
+
+    def with_floor(self, request, strict: bool = False):
+        """`request` with `not_before` = now rounded up to 5 minutes when the trip runs today (hard rule 0).
+        `strict` (a new plan): a one-day trip for today whose end time has passed is an error."""
+        floor = floor_for(request.start_date, request.number_of_days, request.daily_end_time, self.clock(), strict)
+        return replace(request, not_before=floor) if floor is not None else request
 
     def _day_routes(self, itinerary: Itinerary, start: Point, matrix, source: str, days=None) -> dict[int, DayRoute]:
         """Geometry + legs per day; legs read from the same matrix the scheduler used."""
@@ -294,7 +314,8 @@ class PlannerService:
             ]
 
             with span("routing.route", component="routing", input={"day": day, "stops": len(stops)}) as s:
-                routes[day] = self.router.day_route(stops, matrix, source)
+                names = {v.poi.id: v.poi.name for v in route.visits}
+                routes[day] = self.router.day_route(stops, matrix, source, names)
                 s.output = {"legs": len(routes[day].legs), "source": routes[day].source}
                 s.meta["routing_source"] = routes[day].source
 
@@ -352,7 +373,7 @@ class PlannerService:
                 placed = []
                 legs = []
                 day_matrix = dict(matrix)
-                current_time = datetime.combine(day_date, day_request.daily_start_time)
+                current_time = day_start_at(day_request, day_date)
                 failed: Optional[tuple[int, Visit, dict]] = None
 
                 for idx, old_visit in enumerate(working_visits):
@@ -427,7 +448,7 @@ class PlannerService:
                 leg["minutes"] != leg["base_minutes"] for leg in legs
             )
             if not any_time_changed:
-                day_route.legs = legs
+                day_route.legs = _with_roads(legs, day_route.legs)
                 continue
 
             new_route = Route(visits=placed)
@@ -440,11 +461,11 @@ class PlannerService:
                 stops = [origin] + [
                     Point(v.poi.id, v.poi.location.latitude, v.poi.location.longitude) for v in placed
                 ]
-                rebuilt = self.router.day_route(stops, day_matrix, source)
-                rebuilt.legs = legs
+                rebuilt = self.router.day_route(stops, day_matrix, source, {v.poi.id: v.poi.name for v in placed})
+                rebuilt.legs = _with_roads(legs, rebuilt.legs)
                 day_routes[day] = rebuilt
             else:
-                day_route.legs = legs
+                day_route.legs = _with_roads(legs, day_route.legs)
 
         if any_day_changed:
             _recalculate_totals(itinerary)
@@ -475,6 +496,12 @@ class PlannerService:
         scale (a group's fairness re-plan); a boosted place the recommender did not rank is added as a candidate.
         `save=False` builds the plan without storing it (the group planner stores only the plan it keeps)."""
 
+        try:
+            check_start_date(date.fromisoformat(preferences.start_date), self.clock())
+        except ValueError as e:
+            if isinstance(e, PastDateError):
+                raise
+            # a malformed date is reported by the adapter below
         mode = get_mode(self.settings.recommender_mode)
         user = preferences.model_dump()
         exclude_ids = set(exclude_ids or ())
@@ -518,7 +545,7 @@ class PlannerService:
                 plan_warnings.append("Live recommender failed; the offline canned ranking was used.")
 
             with span("adapter") as s:
-                request = to_trip_request(preferences)
+                request = self.with_floor(to_trip_request(preferences), strict=True)
                 pois = to_scheduler_pois(
                     recommendations.recommended_places,
                     poi_data,
@@ -874,7 +901,7 @@ class PlannerService:
         warnings: list[str],
     ) -> Route:
         original = stored.itinerary
-        request = original.trip_request
+        request = self.with_floor(original.trip_request)
 
         used_elsewhere = {
             v.poi.id
@@ -889,7 +916,8 @@ class PlannerService:
         candidates = [p for p in stored.pois if p.id not in used_elsewhere]
         travel_matrix = stored.travel_matrix or build_travel_matrix(stored.pois, travel_mode=request.travel_mode)
 
-        suffix_start = prefix[-1].departure_time.time() if prefix else request.daily_start_time
+        floor = day_start_at(request, day_date)
+        suffix_start = (max(prefix[-1].departure_time, floor) if prefix else floor).time()
         suffix_request = replace(
             request,
             start_date=day_date,
@@ -952,7 +980,7 @@ class PlannerService:
         warnings: list[str],
     ) -> list[Visit]:
         while remainder:
-            start = datetime.combine(day_date, request.daily_start_time)
+            start = day_start_at(request, day_date)
             travel_minutes, travel_km = 0, 0.0
 
             if prefix:
@@ -961,6 +989,7 @@ class PlannerService:
                 start = after_lunch(
                     prefix[-1].departure_time, travel_minutes, remainder[0].poi.visit_duration_minutes, request
                 )
+                start = max(start, day_start_at(request, day_date))  # hard rule 0: never before now
 
             if start.date() == day_date:
                 rebuilt = rebuild_route(

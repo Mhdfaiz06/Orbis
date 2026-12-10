@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { APP, makeRunner, startBackend, startSimulator, stubTiles, tab } from "./helpers.mjs";
+import { APP, makeRunner, startBackend, startSimulator, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 8013;
 const SIM_PORT = 8112;
@@ -54,6 +54,7 @@ try {
     await page.goto(`${backend.base}/`);
     await page.getByTestId("plan-submit").click();
     await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+    await raiseItinerary(page);
     await page.getByTestId("itinerary").waitFor();
     const [entry] = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
     const id = entry.itinerary_id;

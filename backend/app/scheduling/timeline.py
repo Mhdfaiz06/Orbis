@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .constraints import after_lunch
-from .models import POI, Route, TripRequest, Visit, VisitStatus
+from .models import POI, Route, TripRequest, Visit, VisitStatus, day_start_at
 from .phase1.insertion import place_visit, update_route_totals
 from .travel import TravelMatrix, get_travel_info, start_leg
 
@@ -114,7 +114,7 @@ def step(
 
 
 def day_start(request: TripRequest) -> datetime:
-    return datetime.combine(request.start_date, request.daily_start_time)
+    return day_start_at(request)
 
 
 def retime_day(

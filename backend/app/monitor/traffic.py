@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from typing import Optional
 
-from ..scheduling.models import VisitStatus
+from ..scheduling.models import VisitStatus, day_start_at
 from ..services.traffic import TrafficLeg, TrafficWindow, legs_in_traffic
 from .impact import ConditionSnapshot, Impact
 
@@ -112,7 +112,7 @@ def live_windows(stored, provider, now: datetime, horizon: datetime) -> list[Tra
 
     for day, route in sorted(itinerary.daily_routes.items()):
         day_date = request.start_date + timedelta(days=day - 1)
-        prev_id, depart = start_id, datetime.combine(day_date, request.daily_start_time)
+        prev_id, depart = start_id, day_start_at(request, day_date)
         prev_xy = (start.lat, start.lon) if start is not None else None
         for visit in route.visits:
             here = (visit.poi.location.latitude, visit.poi.location.longitude)
