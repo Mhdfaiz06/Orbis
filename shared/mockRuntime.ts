@@ -6,10 +6,11 @@
 // work.
 import { fromMinutes, toMinutes } from "./format";
 import { alongLine, straightLeg, type LonLat } from "./navigation";
+import { SimVehicleModel, type TrafficWindow } from "./vehicle";
 import { setMockClock, type MockBackend } from "./mock";
 import { parseTripText } from "./nlParse";
 import { ApiError, type RuntimeApi } from "./runtimeApi";
-import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimPosition, SimScenario, SimState, SimulatorApi, SimWeatherWindow } from "./simulatorApi";
+import type { SimClockControl, SimCrowdLevel, SimLogEntry, SimPosition, SimScenario, SimState, SimulatorApi, SimVehicle, SimWeatherWindow } from "./simulatorApi";
 import type {
   AppNotification,
   Capabilities,
@@ -125,6 +126,7 @@ export class MockRuntime implements RuntimeApi {
   private syncedAt = Date.now();
   private events: MockEvent[] = [];
   private travellers = new Map<string, string>(); // itinerary id -> style
+  private car: SimVehicleModel | null = null; // the demo's simulated vehicle (spec 8)
   private log: SimLogEntry[] = [];
   private ids = 0;
   private trafficFactor = 1;
@@ -312,6 +314,47 @@ export class MockRuntime implements RuntimeApi {
         await self.wait();
         return self.simPosition(id);
       },
+      async vehicle() {
+        await self.wait();
+        if (!self.car) throw new ApiError("not_found", "No simulated vehicle. Set a start point first.", 404);
+        return self.vehicleDict();
+      },
+      async setVehicle(body) {
+        await self.wait();
+        self.carCall(() => {
+          if (!self.car) self.car = new SimVehicleModel(body.lat, body.lon, body.speed_kmh ?? 50, body.itinerary_id ?? null);
+          else {
+            self.car.moveTo(body.lat, body.lon);
+            if (body.speed_kmh) self.car.setSpeed(body.speed_kmh, self.simMs(), self.windowsMs());
+            if (body.itinerary_id) self.car.itineraryId = body.itinerary_id;
+          }
+        });
+        self.record("vehicle", `vehicle parked at ${body.lat.toFixed(5)},${body.lon.toFixed(5)}`);
+        return self.vehicleDict();
+      },
+      async drive(body) {
+        await self.wait();
+        self.carCall(() => self.needCar().drive(body.segments, self.simMs(), self.windowsMs(), body.itinerary_id));
+        self.record("vehicle", `vehicle driving ${body.itinerary_id}: ${body.segments.filter((x) => x.kind === "drive").length} leg(s)`);
+        return self.vehicleDict();
+      },
+      async rerouteVehicle(body) {
+        await self.wait();
+        self.carCall(() => self.needCar().reroute(body.segments, self.simMs(), self.windowsMs()));
+        self.record("vehicle", `vehicle rerouted (${body.segments.length} segment(s))`);
+        return self.vehicleDict();
+      },
+      async park() {
+        await self.wait();
+        self.carCall(() => self.needCar().park(self.simMs(), self.windowsMs()));
+        self.record("vehicle", "vehicle parked");
+        return self.vehicleDict();
+      },
+      async vehicleSpeed(speed) {
+        await self.wait();
+        self.carCall(() => self.needCar().setSpeed(speed, self.simMs(), self.windowsMs()));
+        return self.vehicleDict();
+      },
       async reset() {
         await self.wait();
         self.resetWorld();
@@ -322,7 +365,39 @@ export class MockRuntime implements RuntimeApi {
 
   /** The demo traveller drives today's legs at the planned times, along each leg's road (or a straight line), with
    * fractional minutes so the arrow moves between whole simulated minutes. */
+  /** Simulated time in ms (naive local time read as UTC, like virtualNow), with fractions of a minute. */
+  private simMs(): number {
+    const clock = this.simNow();
+    const exact = clock.minutes + (this.paused ? 0 : Math.max(0, ((Date.now() - this.syncedAt) / 60000) * this.speed));
+    return Date.parse(`${clock.date}T00:00:00Z`) + exact * 60000;
+  }
+
+  private windowsMs(): TrafficWindow[] {
+    return this.events.flatMap((e) => (e.type === "traffic" ? [[Date.parse(`${e.from.slice(0, 16)}:00Z`), Date.parse(`${e.to.slice(0, 16)}:00Z`), e.factor] as TrafficWindow] : []));
+  }
+
+  private needCar(): SimVehicleModel {
+    if (!this.car) throw new ApiError("invalid_request", "there is no vehicle; set a start point first", 400);
+    return this.car;
+  }
+
+  private carCall(fn: () => void) {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError("invalid_request", e instanceof Error ? e.message : String(e), 400);
+    }
+  }
+
+  private vehicleDict(): SimVehicle {
+    const car = this.needCar();
+    const position = car.position(this.simMs(), this.windowsMs());
+    return { position, speed_kmh: car.speedKmh, itinerary_id: car.itineraryId, state: position.state ?? "parked", origin: { lat: car.origin[1], lon: car.origin[0] }, route: [], t0: null };
+  }
+
   private simPosition(id: string): SimPosition {
+    if (this.car && (this.car.itineraryId === id || this.car.itineraryId === null)) return { ...this.car.position(this.simMs(), this.windowsMs()), itinerary_id: id };
     if (!this.travellers.has(id)) throw new ApiError("not_found", "No simulated traveller for this itinerary.", 404);
     const plan = this.requirePlan(id);
     const clock = this.simNow();
@@ -394,6 +469,7 @@ export class MockRuntime implements RuntimeApi {
             : null,
         };
       }),
+      vehicle: this.car ? this.vehicleDict() : null,
       log: this.log.map((x) => ({ ...x, data: { ...x.data } })),
     };
   }
@@ -506,6 +582,7 @@ export class MockRuntime implements RuntimeApi {
   }
 
   private resetWorld() {
+    this.car = null;
     this.events = [];
     this.trafficFactor = 1;
     this.lateMinutes = 0;

@@ -71,6 +71,34 @@ export interface SimPosition {
   progress?: number;
   /** Travelling along the plan's road geometry (false: a straight line). */
   on_road?: boolean;
+  /** The simulated vehicle (spec 8) rather than the timetable traveller. */
+  vehicle?: boolean;
+  state?: SimVehicleState;
+  /** Metres driven since the drive started (only grows). */
+  distance_m_along?: number;
+  distance_m_leg?: number;
+  remaining_m_leg?: number;
+  /** At a stop: when the visit ends (simulated time). */
+  leave_at?: string;
+  cruise_kmh?: number;
+}
+
+export type SimVehicleState = "parked" | "driving" | "dwelling" | "finished";
+
+/** One piece of the vehicle's route: drive a road path to a stop, or wait at a stop. */
+export type SimSegment =
+  | { kind: "drive"; path: [number, number][]; to_poi_id?: string; name?: string }
+  | { kind: "dwell"; dwell_minutes: number; poi_id?: string; name?: string };
+
+/** GET /sim/vehicle. */
+export interface SimVehicle {
+  position: SimPosition;
+  speed_kmh: number;
+  itinerary_id: string | null;
+  state: SimVehicleState;
+  origin: { lat: number; lon: number };
+  route: unknown[];
+  t0: string | null;
 }
 
 export interface SimLogEntry {
@@ -89,6 +117,8 @@ export interface SimState {
   closures: SimClosure[];
   crowd: SimCrowd[];
   travellers: { itinerary_id: string; style: string; position: SimPosition | null }[];
+  /** The car the person drives (spec 8), or null. Optional: older simulators have none. */
+  vehicle?: SimVehicle | null;
   log: SimLogEntry[];
 }
 
@@ -128,8 +158,17 @@ export interface SimulatorApi {
   closure(body: { poi_id: string; from: string; to: string; reason?: string; region?: string }): Promise<SimState>;
   crowd(body: { poi_id: string; from: string; to: string; level: SimCrowdLevel }): Promise<SimState>;
   traveller(body: { itinerary_id: string; style?: SimTravellerStyle; stops?: SimTravellerStop[] }): Promise<SimState>;
-  /** GET /sim/position: the traveller of this trip (404 when none). Polled once a second while navigating. */
+  /** GET /sim/position: the vehicle driving this trip, else its traveller (404 when none). */
   position(itineraryId: string): Promise<SimPosition>;
+  /** GET /sim/vehicle (404 when there is none). */
+  vehicle(): Promise<SimVehicle>;
+  /** Park the vehicle at a point (the chosen start), creating it. Refused while it drives. */
+  setVehicle(body: { lat: number; lon: number; speed_kmh?: number; itinerary_id?: string }): Promise<SimVehicle>;
+  drive(body: { itinerary_id: string; segments: SimSegment[] }): Promise<SimVehicle>;
+  /** Replace the rest of the route from where the vehicle is (no jump). */
+  rerouteVehicle(body: { segments: SimSegment[] }): Promise<SimVehicle>;
+  park(): Promise<SimVehicle>;
+  vehicleSpeed(speedKmh: number): Promise<SimVehicle>;
   scenario(name: string, body: { itinerary_id?: string }): Promise<SimState>;
   reset(): Promise<SimState>;
 }
@@ -184,6 +223,12 @@ export function createSimulatorApi(
     crowd: (body) => control<SimState>("crowd", body),
     traveller: (body) => control<SimState>("traveller", body),
     position: (id) => call<SimPosition>(`/sim/position?itinerary_id=${encodeURIComponent(id)}`),
+    vehicle: () => call<SimVehicle>("/sim/vehicle"),
+    setVehicle: (body) => control<SimVehicle>("vehicle", body),
+    drive: (body) => control<SimVehicle>("vehicle/drive", body),
+    rerouteVehicle: (body) => control<SimVehicle>("vehicle/reroute", body),
+    park: () => control<SimVehicle>("vehicle/park"),
+    vehicleSpeed: (speed) => control<SimVehicle>("vehicle/speed", { speed_kmh: speed }),
     scenario: (name, body) => control<SimState>(`scenario/${encodeURIComponent(name)}`, body),
     reset: () => control<SimState>("reset"),
   };

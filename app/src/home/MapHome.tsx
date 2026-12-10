@@ -10,7 +10,8 @@ import type { MapPadding } from "../map/types";
 import { Icon, OfflineIcon, TabIcon } from "../shell/icons";
 import type { TabDef, TabId } from "../shell/routes";
 import { useAppNow, useModeContext } from "../state/ModeContext";
-import { startState } from "@shared/navigation";
+import { VOICE_MAX_SPEED, startState } from "@shared/navigation";
+import { useSimVehicle } from "../nav/useSimVehicle";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
 import RerouteCard from "../nav/RerouteCard";
@@ -72,9 +73,18 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const summary = itinerary && day ? summaryOf(itinerary, day, datePart(now), timePart(now)) : null;
 
   // Start and navigation (spec 5): today's day, driven from the traveller's position.
-  const { mode, simulator } = useModeContext();
+  const { mode, simulator, simClock, setSimClock } = useModeContext();
+  const clockSpeed = mode === "sim" && simClock ? simClock.clock.speed : 1;
   const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
-  const nav = useNavigation({ itinerary, day: today, mode, simulator });
+  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed });
+  // Simulation: the parked or driving vehicle is "you are here" on the map (spec 8)
+  const simCar = useSimVehicle(mode === "sim" && !nav.active ? simulator : null);
+  const [homeNote, setHomeNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!homeNote) return;
+    const t = window.setTimeout(() => setHomeNote(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [homeNote]);
   const [panned, setPanned] = useState(false);
   const [recenterKey, setRecenterKey] = useState(0);
   const [voice, toggleVoice] = useVoice(nav);
@@ -105,15 +115,25 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
           textColour={nav.active ? "#FFFFFF" : day ? dayTextColour(day.day) : "#1F2A1C"}
           mode={nav.active ? "navigate" : "overview"}
-          position={nav.active ? nav.position : null}
-          followMs={1000}
+          position={nav.active ? nav.position : simCar}
+          followMs={nav.active ? nav.fixMs : 1000}
           recenterKey={recenterKey}
           routeKey={nav.legKey}
+          zoomOut={nav.active && mode === "sim" ? (clockSpeed >= 60 ? 2 : clockSpeed >= 10 ? 1 : 0) : 0}
           onUserPan={() => setPanned(true)}
           padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
           fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}`}
           reducedMotion={reducedMotion}
           label={day ? `Map of day ${day.day}` : "Map"}
+          onLongPress={
+            mode === "sim" && simulator && !nav.active
+              ? (lat, lon) =>
+                  void simulator
+                    .setVehicle({ lat, lon })
+                    .then(() => setHomeNote(`Simulated location set to ${lat.toFixed(4)}, ${lon.toFixed(4)}.`))
+                    .catch((e: unknown) => setHomeNote(e instanceof Error ? e.message : "The simulated location could not be set."))
+              : undefined
+          }
           onStopClick={(id) => {
             home?.focusStop(id);
             onSection("itinerary");
@@ -163,6 +183,11 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           {start.label}
         </span>
       )}
+      {homeNote && (
+        <div className="nav-toast home-note" role="status" data-testid="sim-location-note">
+          {homeNote}
+        </div>
+      )}
       {!nav.active && nav.error && (
         <p className="start-error banner banner-warn" role="alert">
           {nav.error}
@@ -178,14 +203,21 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
             setPanned(false);
             setRecenterKey((k) => k + 1);
           }}
-          voice={voice}
+          voice={voice && clockSpeed <= VOICE_MAX_SPEED}
           onVoice={toggleVoice}
           voiceSupported={voiceSupported()}
+          voiceNote={mode === "sim" && clockSpeed > VOICE_MAX_SPEED ? `Voice is off above ${VOICE_MAX_SPEED}x.` : null}
+          sim={mode === "sim" && simulator ? { speed: clockSpeed, paused: !!simClock?.clock.paused, setSpeed: (x) => void simulator.setClock({ speed: x, paused: false }).then((st) => setSimClock(st.clock)) } : null}
           onReroute={reroute.offer ? undefined : reroute.manual}
         />
       )}
       {nav.active && reroute.offer && (
         <RerouteCard offer={reroute.offer} busy={reroute.busy} onAccept={() => void reroute.accept()} onKeep={(auto) => void reroute.keep(auto)} />
+      )}
+      {nav.active && nav.notice && (
+        <div className="nav-toast nav-notice nav-notice-start" role="status" data-testid="nav-notice">
+          {nav.notice}
+        </div>
       )}
       {nav.active && reroute.notice && (
         <div className="nav-toast nav-notice" role="status" data-testid="reroute-notice">

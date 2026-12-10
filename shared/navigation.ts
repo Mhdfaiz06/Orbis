@@ -2,6 +2,7 @@
 // snap-to-route (project the position onto the leg's line), progress (passed / remaining line, next maneuver,
 // distance to it, remaining distance and time), off-route detection (> 40 m for > 8 s), arrival (within 60 m) and
 // when the Start button shows.
+import type { SimSegment } from "./simulatorApi";
 import type { Day, Itinerary, NavStep, Visit } from "./types";
 import { toMinutes } from "./format";
 
@@ -89,6 +90,20 @@ export function project(pos: LonLat, line: LonLat[]): Snap {
   return best;
 }
 
+function snapAt(line: LonLat[], along: number, pos: LonLat): Snap {
+  let walked = 0;
+  for (let i = 0; i < line.length - 1; i += 1) {
+    const d = metres(line[i], line[i + 1]);
+    if (walked + d >= along || i === line.length - 2) {
+      const k = d === 0 ? 0 : Math.min(1, (along - walked) / d);
+      const point: LonLat = [line[i][0] + (line[i + 1][0] - line[i][0]) * k, line[i][1] + (line[i + 1][1] - line[i][1]) * k];
+      return { along, offset: metres(point, pos), point, segment: i, heading: d > 0 ? bearing(line[i], line[i + 1]) : 0 };
+    }
+    walked += d;
+  }
+  return { along, offset: line.length ? metres(line[0], pos) : 0, point: line[0] ?? pos, segment: 0, heading: 0 };
+}
+
 /** The line cut at `along` metres: [passed part, remaining part], both including the cut point. */
 export function cutAt(line: LonLat[], along: number): [LonLat[], LonLat[]] {
   if (line.length < 2) return [line.slice(), line.slice()];
@@ -118,10 +133,12 @@ export interface Progress {
   arrived: boolean;
 }
 
-/** Where along the leg the traveller is. Step starts come from the steps' distances, scaled to the drawn line. */
-export function progressOf(leg: NavLeg, pos: LonLat): Progress {
-  const snap = project(pos, leg.line);
+/** Where along the leg the traveller is. Step starts come from the steps' distances, scaled to the drawn line.
+ * `alongHint`: metres along the line when the source knows it exactly (the simulated vehicle drives this very line),
+ * which is monotonic and immune to hairpins where the nearest point of the line is on another bend. */
+export function progressOf(leg: NavLeg, pos: LonLat, alongHint?: number): Progress {
   const total = lineLength(leg.line);
+  const snap = alongHint === undefined ? project(pos, leg.line) : snapAt(leg.line, Math.min(Math.max(alongHint, 0), total), pos);
   const [passed, remaining] = cutAt(leg.line, snap.along);
   const stepsTotal = leg.steps.reduce((n, s) => n + s.distance_m, 0);
   const scale = stepsTotal > 0 && total > 0 ? total / stepsTotal : 1;
@@ -147,7 +164,9 @@ export function progressOf(leg: NavLeg, pos: LonLat): Progress {
     toNext_m: Math.max(0, at - snap.along),
     remaining_m,
     remaining_s: total > 0 ? (leg.duration_s * remaining_m) / total : 0,
-    arrived: !!end && metres(pos, end) <= ARRIVE_M,
+    // Arrival by progress along the leg (spec 8): the remaining distance, not only the distance to the end point, so a
+    // fix that jumps past the end (high clock speed) or a place off the road still counts.
+    arrived: !!end && (metres(pos, end) <= ARRIVE_M || (total > 0 && remaining_m <= ARRIVE_M)),
   };
 }
 
@@ -269,3 +288,58 @@ export function deltaText(seconds: number): string {
 
 /** The reroute card waits this long, then keeps the current route (a proposal is declined and logged). */
 export const REROUTE_TIMEOUT_MS = 20_000;
+
+// ---------- Simulation drive (spec 8) ----------
+
+/** Poll interval for the simulated vehicle: about one fix per simulated second at 1x, never faster than 150 ms. */
+export function pollMs(clockSpeed: number): number {
+  return Math.round(Math.min(1000, Math.max(150, 1000 / Math.max(1, clockSpeed))));
+}
+
+/** Voice is muted above this clock speed (prompts would overlap). */
+export const VOICE_MAX_SPEED = 10;
+
+/** Show the maneuver after the next one when the two come within this much real time of each other. */
+export const THEN_REAL_S = 2;
+
+/** True when the maneuver after `next` is close enough (at this real speed) to say both at once. */
+export function showThen(leg: NavLeg, p: Progress, realMetresPerSecond: number): boolean {
+  const after = leg.steps[p.next + 1];
+  if (!after || after.type === "arrive") return false;
+  const total = lineLength(leg.line);
+  const stepsTotal = leg.steps.reduce((n, s) => n + s.distance_m, 0);
+  const gap = leg.steps[p.next].distance_m * (stepsTotal > 0 ? total / stepsTotal : 1);
+  return p.toNext_m < 400 || gap < realMetresPerSecond * THEN_REAL_S;
+}
+
+/** The next-maneuver index never goes back on the same leg (fixes far apart cannot reorder the banner). */
+export function monotonicNext(prev: number | null, computed: number): number {
+  return prev === null ? computed : Math.max(prev, computed);
+}
+
+export interface DrivePlan {
+  segments: SimSegment[];
+  /** The leg shown for each stop, the same line the vehicle drives (keyed by poi_id). */
+  legs: Record<string, NavLeg>;
+}
+
+/** The vehicle's route for the rest of the day: drive to each planned stop and wait there for its visit. The first
+ * leg is `first` (a route from the vehicle); later legs use the plan's road geometry and steps (a straight line when
+ * the plan has none). Each drive ends at the place itself, so a place off the road is reached. */
+export function drivePlan(day: Day, first: NavLeg, from: { lat: number; lon: number }, done: Set<string> = new Set()): DrivePlan {
+  const todo = day.visits.filter((v) => isPlanned(v) && !done.has(v.poi_id));
+  const segments: SimSegment[] = [];
+  const legs: Record<string, NavLeg> = {};
+  let prev: LonLat = [from.lon, from.lat];
+  const start = todo.findIndex((v) => v.poi_id === first.to_poi_id);
+  for (const v of todo.slice(Math.max(0, start))) {
+    const here: LonLat = [v.lon, v.lat];
+    const base = v.poi_id === first.to_poi_id ? first : plannedLeg(day, v.poi_id, v.name) ?? { ...straightLeg({ lat: prev[1], lon: prev[0] }, v, v.name), to_poi_id: v.poi_id, source: "straight" };
+    const line: LonLat[] = [prev, ...base.line, here].filter((p, i, a) => i === 0 || metres(a[i - 1], p) > 0.5);
+    legs[v.poi_id] = { ...base, line, to_poi_id: v.poi_id, name: v.name };
+    segments.push({ kind: "drive", path: line, to_poi_id: v.poi_id, name: v.name });
+    segments.push({ kind: "dwell", dwell_minutes: v.stay_minutes, poi_id: v.poi_id, name: v.name });
+    prev = here;
+  }
+  return { segments, legs };
+}

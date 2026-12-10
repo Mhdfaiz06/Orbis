@@ -1,4 +1,4 @@
-// "Where is the traveller now" for hard rule 0 (a trip today starts here; "Replan from here" rebuilds from here):
+// "Where is the traveller now" for hard rule 0 (Simulation: the simulated vehicle first, spec 8) (a trip today starts here; "Replan from here" rebuilds from here):
 // the simulator traveller in Simulation, one GPS fix in Live. Null when unknown; never throws. In Live it may ask for
 // location permission, so call it from a button press only.
 import type { SimulatorApi } from "@shared/simulatorApi";
@@ -11,6 +11,13 @@ export async function whereAmI(
 ): Promise<{ lat: number; lon: number } | null> {
   if (mode === "sim") {
     if (!simulator) return null;
+    try {
+      // the simulated vehicle (spec 8: the start chosen in the simulator, or where it drives now) comes first
+      const car = await simulator.vehicle();
+      return { lat: car.position.lat, lon: car.position.lon };
+    } catch {
+      /* no vehicle: fall back to a timetable traveller */
+    }
     try {
       const travellers = (await simulator.state()).travellers;
       const mine = travellers.find((t) => t.itinerary_id === itineraryId && t.position) ?? travellers.find((t) => t.position);
