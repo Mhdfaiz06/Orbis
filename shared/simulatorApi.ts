@@ -160,8 +160,8 @@ export interface SimulatorApi {
   traveller(body: { itinerary_id: string; style?: SimTravellerStyle; stops?: SimTravellerStop[] }): Promise<SimState>;
   /** GET /sim/position: the vehicle driving this trip, else its traveller (404 when none). */
   position(itineraryId: string): Promise<SimPosition>;
-  /** GET /sim/vehicle (404 when there is none). */
-  vehicle(): Promise<SimVehicle>;
+  /** GET /sim/vehicle: null when no start has been set. */
+  vehicle(): Promise<SimVehicle | null>;
   /** Park the vehicle at a point (the chosen start), creating it. Refused while it drives. */
   setVehicle(body: { lat: number; lon: number; speed_kmh?: number; itinerary_id?: string }): Promise<SimVehicle>;
   drive(body: { itinerary_id: string; segments: SimSegment[] }): Promise<SimVehicle>;
@@ -223,7 +223,7 @@ export function createSimulatorApi(
     crowd: (body) => control<SimState>("crowd", body),
     traveller: (body) => control<SimState>("traveller", body),
     position: (id) => call<SimPosition>(`/sim/position?itinerary_id=${encodeURIComponent(id)}`),
-    vehicle: () => call<SimVehicle>("/sim/vehicle"),
+    vehicle: () => call<SimVehicle | null>("/sim/vehicle"),
     setVehicle: (body) => control<SimVehicle>("vehicle", body),
     drive: (body) => control<SimVehicle>("vehicle/drive", body),
     rerouteVehicle: (body) => control<SimVehicle>("vehicle/reroute", body),

@@ -17,7 +17,7 @@ export function useSimVehicle(simulator: SimulatorApi | null): NavPosition | nul
     const tick = async () => {
       try {
         const v = await simulator.vehicle();
-        if (!stopped) setPos({ lat: v.position.lat, lon: v.position.lon, heading: v.position.heading ?? null });
+        if (!stopped) setPos(v ? { lat: v.position.lat, lon: v.position.lon, heading: v.position.heading ?? null } : null);
       } catch {
         if (!stopped) setPos(null); // no vehicle (404) or the simulator is away
       }

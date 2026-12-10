@@ -174,7 +174,8 @@ def client(world, monkeypatch):
 
 
 def test_vehicle_api(client, real):
-    assert client.get("/sim/vehicle").status_code == 404
+    none = client.get("/sim/vehicle")
+    assert none.status_code == 200 and none.json() is None
     v = client.post("/sim/control/vehicle", json={"lat": 10.0, "lon": 77.0, "speed_kmh": 60}).json()
     assert v["state"] == "parked" and v["speed_kmh"] == 60
     # an unassigned parked vehicle answers /sim/position for any trip (the app's "current location")

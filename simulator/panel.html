@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbis simulator · god mode</title>
+<!-- the vehicle map (spec 8): MapLibre GL + OpenFreeMap tiles, no key; the panel works without it (fallback inputs) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js" defer></script>
 <style>
   /* Same palette as the traveller app (design/design-tokens.json, docs/webapp/2_DESIGN.md): cream page, beige cards,
      orange for the main action and for "this changes the world". Single file, system fonts (works offline). */
@@ -27,6 +30,11 @@
   header button.active { background:var(--sage); border-color:var(--sage); color:var(--ink); }
   main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(320px, 1fr); gap:16px; padding:16px 22px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  #vmap { height: 300px; border-radius: 12px; margin-bottom: 8px; background: #EAE2D6; }
+  #v-fallback { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: #FFE3D8; }
+  .car { width: 26px; height: 26px; }
+  .car svg { display: block; }
+  #v-status { margin-top: 6px; }
   section { background:var(--card); border:0; border-radius:16px; padding:14px 16px; margin-bottom:14px;
             box-shadow:0 1px 2px rgba(31,42,28,.06), 0 4px 14px rgba(31,42,28,.06); }
   h2 { font:600 15px/1.3 Georgia, "Times New Roman", serif; color:var(--ink); margin:0 0 10px; }
@@ -74,6 +82,8 @@
     <button data-speed="10">10x</button>
     <button data-speed="60">60x</button>
     <button id="pause">Pause</button>
+    <label title="Any speed up to 3600x">x<input type="number" id="speedx" min="0.1" max="3600" step="0.1" style="width:72px"></label>
+    <button id="speedxbtn">Set speed</button>
     <button data-jump="15">+15 min</button>
     <button data-jump="60">+1 h</button>
   </div>
@@ -87,6 +97,25 @@
 
 <main>
   <div>
+    <section>
+      <h2>Vehicle</h2>
+      <p class="empty" style="margin:0 0 8px">The car you drive in the app. Click or drag the green marker (or pick a place, or type lat/lon), then Set start here. In the app, Start drives it at the speed below.</p>
+      <div id="vmap" aria-label="Vehicle map"></div>
+      <p id="v-fallback" hidden></p>
+      <div class="row">
+        <label>Lat<input id="v-lat" type="number" step="0.00001" value="10.0889" style="width:110px"></label>
+        <label>Lon<input id="v-lon" type="number" step="0.00001" value="77.0595" style="width:110px"></label>
+        <label>Start from place<select id="v-poi"><option value="">choose…</option></select></label>
+      </div>
+      <div class="row">
+        <button class="primary" id="v-set">Set start here</button>
+        <button id="v-park">Park</button>
+        <label>Speed km/h<input id="v-speed" type="number" min="20" max="120" step="5" value="50" style="width:70px"></label>
+        <button id="v-speedset">Set speed</button>
+      </div>
+      <div id="v-status" class="empty">no vehicle yet</div>
+    </section>
+
     <section>
       <h2>Scenarios</h2>
       <div class="scen" id="scenarios"><span class="empty">loading…</span></div>
@@ -292,6 +321,9 @@ async function loadPois() {
     const r = await api("/sim/pois");
     const opts = r.pois.map(p => `<option value="${esc(p.poi_id)}">${esc(p.name || p.poi_id)}</option>`).join("");
     document.querySelectorAll("select.poi").forEach(s => s.innerHTML = opts);
+    poiList = r.pois.filter(p => typeof p.lat === "number" && typeof p.lon === "number");
+    $("v-poi").innerHTML = `<option value="">choose…</option>` + poiList.map(p => `<option value="${esc(p.poi_id)}">${esc(p.name || p.poi_id)}</option>`).join("");
+    drawPois();
     if (r.source !== "backend") toast("Backend not reachable: showing demo places.");
   } catch (e) { toast(e.message, true); }
 }
@@ -341,7 +373,96 @@ $("scenarios").onclick = (ev) => {
   if (b) control(`/sim/control/scenario/${encodeURIComponent(b.dataset.scenario)}`, { itinerary_id: $("r-itin").value.trim() || null }, `Scenario ${b.dataset.scenario} applied`);
 };
 
+// -- vehicle (spec 8) -----------------------------------------------------------
+let vmap = null, vReady = false, startMarker = null, carMarker = null, poiList = [], vehicle = null, poiMarkers = [];
+const MUNNAR = [77.0595, 10.0889];
+const CAR_SVG = '<svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="rgba(75,90,54,0.2)" stroke="#fff" stroke-width="2"/><path d="M13 3 L20 21 L13 17 L6 21 Z" fill="#4B5A36" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+function emptyLine() { return { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [] } }; }
+function vehicleFallback(why) {
+  $("v-fallback").textContent = `Map unavailable (${why}). Pick a place or type lat/lon; everything else works.`;
+  $("v-fallback").hidden = false;
+  $("vmap").hidden = true;
+}
+function setInputs(lat, lon) { $("v-lat").value = Number(lat).toFixed(5); $("v-lon").value = Number(lon).toFixed(5); }
+function initMap() {
+  if (!window.maplibregl) return vehicleFallback("the map library did not load");
+  try {
+    vmap = new maplibregl.Map({ container: "vmap", style: "https://tiles.openfreemap.org/styles/liberty", center: MUNNAR, zoom: 11, attributionControl: { compact: true } });
+  } catch (e) { return vehicleFallback(e.message || "no WebGL"); }
+  const timer = setTimeout(() => { if (!vReady) vehicleFallback("the map tiles did not load"); }, 10000);
+  vmap.on("error", () => { if (!vReady) { clearTimeout(timer); vehicleFallback("the map tiles did not load"); } });
+  vmap.on("load", () => {
+    vReady = true; clearTimeout(timer);
+    vmap.addSource("vroute", { type: "geojson", data: emptyLine() });
+    vmap.addLayer({ id: "vroute", type: "line", source: "vroute", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#B8420F", "line-width": 4 } });
+    drawPois(); drawVehicle();
+  });
+  startMarker = new maplibregl.Marker({ color: "#4B5A36", draggable: true }).setLngLat(MUNNAR).addTo(vmap);
+  startMarker.on("dragend", () => { const p = startMarker.getLngLat(); setInputs(p.lat, p.lng); });
+  vmap.on("click", (e) => { startMarker.setLngLat(e.lngLat); setInputs(e.lngLat.lat, e.lngLat.lng); });
+}
+function drawPois() {
+  if (!vmap || !vReady) return;
+  poiMarkers.forEach(m => m.remove());
+  poiMarkers = poiList.map(p => {
+    const el = document.createElement("div");
+    el.style.cssText = "width:9px;height:9px;border-radius:50%;background:#8B9A6E;border:1.5px solid #fff;cursor:pointer";
+    el.title = p.name || p.poi_id;
+    el.addEventListener("click", (ev) => { ev.stopPropagation(); startMarker.setLngLat([p.lon, p.lat]); setInputs(p.lat, p.lon); $("v-poi").value = p.poi_id; });
+    return new maplibregl.Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(vmap);
+  });
+}
+function drawVehicle() {
+  const v = vehicle;
+  $("v-status").textContent = v
+    ? `${v.state} · ${v.speed_kmh} km/h cruise` + (v.position.speed_kmh ? ` · ${v.position.speed_kmh} km/h now` : "") + (v.itinerary_id ? ` · trip ${v.itinerary_id}` : "") + (v.position.next_poi_id ? ` · next ${v.position.next_poi_id}` : "") + ` · ${Number(v.position.lat).toFixed(5)}, ${Number(v.position.lon).toFixed(5)}`
+    : "no vehicle yet";
+  if (!vmap || !vReady) return;
+  if (!v) { if (carMarker) { carMarker.remove(); carMarker = null; } vmap.getSource("vroute").setData(emptyLine()); return; }
+  if (!carMarker) {
+    const el = document.createElement("div"); el.className = "car"; el.innerHTML = CAR_SVG; el.title = "Vehicle";
+    carMarker = new maplibregl.Marker({ element: el, rotationAlignment: "map" }).setLngLat([v.position.lon, v.position.lat]).addTo(vmap);
+  }
+  carMarker.setLngLat([v.position.lon, v.position.lat]).setRotation(v.position.heading || 0);
+  const coords = [];
+  (v.route || []).forEach(seg => { if (seg.kind === "drive" && seg.path) seg.path.forEach(c => coords.push(c)); });
+  vmap.getSource("vroute").setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } });
+}
+async function pollVehicle() {
+  try { const r = await fetch("/sim/vehicle"); vehicle = r.ok ? await r.json() : null; }
+  catch (e) { vehicle = null; }
+  drawVehicle();
+}
+$("v-poi").onchange = () => {
+  const p = poiList.find(x => x.poi_id === $("v-poi").value);
+  if (!p) return;
+  setInputs(p.lat, p.lon);
+  if (startMarker) startMarker.setLngLat([p.lon, p.lat]);
+  if (vmap && vReady) vmap.easeTo({ center: [p.lon, p.lat] });
+};
+$("v-set").onclick = async () => {
+  const lat = Number($("v-lat").value), lon = Number($("v-lon").value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return toast("Type a latitude and a longitude.", true);
+  await control("/sim/control/vehicle", { lat, lon, speed_kmh: Number($("v-speed").value) || 50 }, "Start set: the car is parked there");
+  pollVehicle();
+};
+$("v-park").onclick = async () => { await control("/sim/control/vehicle/park", {}, "Vehicle parked"); pollVehicle(); };
+$("v-speedset").onclick = async () => {
+  const v = Number($("v-speed").value);
+  if (!(v >= 20 && v <= 120)) return toast("Vehicle speed is 20 to 120 km/h.", true);
+  await control("/sim/control/vehicle/speed", { speed_kmh: v }, `Vehicle speed ${v} km/h`);
+  pollVehicle();
+};
+$("speedxbtn").onclick = () => {
+  const x = Number($("speedx").value);
+  if (!(x > 0 && x <= 3600)) return toast("Clock speed is above 0 and at most 3600x.", true);
+  control("/sim/control/clock", { speed: x, paused: false });
+};
+
 loadScenarios(); loadPois(); poll(); pollMonitor();
+window.addEventListener("load", initMap);
+pollVehicle();
+setInterval(pollVehicle, 1000);
 setInterval(poll, 2000);
 setInterval(pollMonitor, 5000);
 setInterval(showMonitor, 1000);

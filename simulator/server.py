@@ -229,10 +229,8 @@ def get_position(itinerary_id: str):
 
 @app.get("/sim/vehicle")
 def get_vehicle():
-    v = world.vehicle_dict()
-    if v is None:
-        raise HTTPException(404, "No simulated vehicle. Set a start point first.")
-    return v
+    """The vehicle, or null when no start point has been set (not a 404: the panel polls this every second)."""
+    return world.vehicle_dict()
 
 
 @app.post("/sim/control/vehicle")
@@ -279,13 +277,15 @@ def get_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
         r.raise_for_status()
         data = r.json()
         items = data.get("pois", data) if isinstance(data, dict) else data
-        pois = [{"poi_id": str(p.get("poi_id") or p.get("id") or p.get("key")), "name": p.get("name", "")}
+        pois = [{"poi_id": str(p.get("poi_id") or p.get("id") or p.get("key")), "name": p.get("name", ""),
+                 "lat": p.get("latitude", p.get("lat")), "lon": p.get("longitude", p.get("lon"))}
                 for p in items if isinstance(p, dict)]
         if pois:
             return {"source": "backend", "pois": pois}
     except (requests.RequestException, ValueError):
         pass
-    return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name} for s in demo_stops(world.clock.now())]}
+    return {"source": "demo", "pois": [{"poi_id": s.poi_id, "name": s.name, "lat": s.lat, "lon": s.lon}
+                                       for s in demo_stops(world.clock.now())]}
 
 
 @app.get("/sim/monitor")

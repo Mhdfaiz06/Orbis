@@ -316,8 +316,7 @@ export class MockRuntime implements RuntimeApi {
       },
       async vehicle() {
         await self.wait();
-        if (!self.car) throw new ApiError("not_found", "No simulated vehicle. Set a start point first.", 404);
-        return self.vehicleDict();
+        return self.car ? self.vehicleDict() : null;
       },
       async setVehicle(body) {
         await self.wait();

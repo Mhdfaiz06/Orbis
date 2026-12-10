@@ -14,7 +14,7 @@ export async function whereAmI(
     try {
       // the simulated vehicle (spec 8: the start chosen in the simulator, or where it drives now) comes first
       const car = await simulator.vehicle();
-      return { lat: car.position.lat, lon: car.position.lon };
+      if (car) return { lat: car.position.lat, lon: car.position.lon };
     } catch {
       /* no vehicle: fall back to a timetable traveller */
     }

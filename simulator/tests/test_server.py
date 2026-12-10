@@ -148,6 +148,7 @@ def test_pois_falls_back_to_demo(client, monkeypatch):
     monkeypatch.setattr(server.requests, "get", down)
     r = client.get("/sim/pois").json()
     assert r["source"] == "demo" and r["pois"]
+    assert all(isinstance(p["lat"], float) and isinstance(p["lon"], float) for p in r["pois"])  # the panel map (spec 8)
 
 
 def test_traveller_path_comes_in_through_the_api(client):
