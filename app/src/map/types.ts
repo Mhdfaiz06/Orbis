@@ -47,6 +47,8 @@ export interface MapViewProps {
   padding: MapPadding;
   /** The overview camera refits when this changes (day, plan version). */
   fitKey: string;
+  /** Bumps when the route is swapped (a reroute): the new line fades in. */
+  routeKey?: number;
   /** Navigation: re-follow the traveller after the user panned away (bump to recenter). */
   recenterKey?: number;
   /** Navigation: the user moved the map by hand (show the Recenter button). */

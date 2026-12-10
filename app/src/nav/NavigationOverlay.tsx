@@ -16,6 +16,8 @@ interface Props {
   voice: boolean;
   onVoice: () => void;
   voiceSupported: boolean;
+  /** The Reroute button (absent while a reroute card is open). */
+  onReroute?: () => void;
 }
 
 function addMinutes(hhmm: string, minutes: number): string {
@@ -23,7 +25,7 @@ function addMinutes(hhmm: string, minutes: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
-export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported }: Props) {
+export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported, onReroute }: Props) {
   const { leg, progress, arrival } = nav;
   const step = leg && progress ? leg.steps[progress.next] : undefined;
   const after = leg && progress ? leg.steps[progress.next + 1] : undefined;
@@ -74,6 +76,11 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
         {panned && (
           <button type="button" className="round-button" onClick={onRecenter} aria-label="Recenter on your position" data-testid="nav-recenter">
             <Icon name="recenter" size={22} />
+          </button>
+        )}
+        {onReroute && nav.leg && (
+          <button type="button" className="round-button" onClick={onReroute} aria-label="Reroute from here" title="Reroute" data-testid="nav-reroute">
+            <Icon name="retry" size={22} />
           </button>
         )}
         {voiceSupported && (

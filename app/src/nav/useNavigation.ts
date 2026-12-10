@@ -50,6 +50,12 @@ export interface Navigation {
   error: string | null;
   /** Replace the leg (an accepted reroute): same stop, new line and steps, no reload. */
   swapLeg: (leg: NavLeg) => void;
+  /** A road route from where the traveller is to the next stop (a preview: nothing changes). */
+  routeFromHere: () => Promise<NavLeg | null>;
+  /** On the next position, route from there to the (possibly new) next stop: after an accepted change. */
+  rerouteNext: () => void;
+  /** Bumps when the leg is replaced (the map fades the new line in). */
+  legKey: number;
   start: () => Promise<void>;
   end: () => void;
 }
@@ -100,6 +106,8 @@ export function useNavigation({ itinerary, day, mode, simulator }: Options): Nav
   const lastFix = useRef<LonLat | null>(null);
   const routing = useRef(false);
   const sentAt = useRef<number | null>(null);
+  const forceRef = useRef(false);
+  const [legKey, setLegKey] = useState(0);
   const ctx = useRef({ itinerary, day });
   ctx.current = { itinerary, day };
 
@@ -111,15 +119,16 @@ export function useNavigation({ itinerary, day, mode, simulator }: Options): Nav
   const applyLeg = useCallback((next: NavLeg | null) => {
     legRef.current = next;
     setLeg(next);
+    if (next) setLegKey((k) => k + 1);
     offSince.current = null;
     setIsOff(false);
   }, []);
 
-  /** The leg to `stop` from `here`: the plan's own leg when the traveller is on it, else a fresh route. */
-  const legTo = useCallback(async (stop: Visit, here: LonLat): Promise<NavLeg | null> => {
+  /** The leg to `stop` from `here`: the plan's own leg when the traveller is on it (unless `fresh`), else a route. */
+  const legTo = useCallback(async (stop: Visit, here: LonLat, fresh = false): Promise<NavLeg | null> => {
     const { itinerary: it, day: d } = ctx.current;
     if (!it || !d) return null;
-    const planned = plannedLeg(d, stop.poi_id, stop.name);
+    const planned = fresh ? null : plannedLeg(d, stop.poi_id, stop.name);
     if (planned && progressOf(planned, here).snap.offset <= OFF_ROUTE_M) return planned;
     const r = await runtime.reroute({ itinerary_id: it.itinerary_id, from: { lat: here[1], lon: here[0] }, to_stop_id: stop.poi_id });
     return { to_poi_id: r.to_stop_id, name: r.name, line: r.geometry.coordinates as LonLat[], steps: r.steps, distance_m: r.distance_m, duration_s: r.duration_s, source: r.source };
@@ -132,6 +141,8 @@ export function useNavigation({ itinerary, day, mode, simulator }: Options): Nav
       const h = heading ?? headingFrom(lastFix.current, here);
       lastFix.current = here;
       let current = legRef.current;
+      const fresh = forceRef.current;
+      if (fresh) current = null;
       if (!current) {
         const stop = nextStop();
         if (!stop) {
@@ -142,7 +153,8 @@ export function useNavigation({ itinerary, day, mode, simulator }: Options): Nav
         if (routing.current) return;
         routing.current = true;
         try {
-          current = await legTo(stop, here);
+          current = await legTo(stop, here, fresh);
+          forceRef.current = false;
           applyLeg(current);
           setError(null);
         } catch (e) {
@@ -261,5 +273,33 @@ export function useNavigation({ itinerary, day, mode, simulator }: Options): Nav
 
   const swapLeg = useCallback((next: NavLeg) => applyLeg(next), [applyLeg]);
 
-  return { active, starting, leg, position, progress, arrival, offRoute: isOff, finished, error, swapLeg, start, end };
+  // Switching Live / Simulation changes where positions come from: navigation stops (nothing carries over).
+  const modeAtStart = useRef(mode);
+  useEffect(() => {
+    if (active && modeAtStart.current !== mode) end();
+    modeAtStart.current = mode;
+  }, [mode, active, end]);
+
+  const routeFromHere = useCallback(async () => {
+    const here = lastFix.current;
+    const stop = legRef.current ? ctx.current.day?.visits.find((v) => v.poi_id === legRef.current?.to_poi_id) ?? nextStop() : nextStop();
+    if (!here || !stop) return null;
+    return legTo(stop, here, true);
+  }, [legTo, nextStop]);
+
+  const rerouteNext = useCallback(() => {
+    forceRef.current = true;
+  }, []);
+
+  // A change to today's plan (an accepted proposal) that drops the stop being driven to: route to the new next one.
+  useEffect(() => {
+    const target = legRef.current?.to_poi_id;
+    if (!active || !target || !day) return;
+    if (!day.visits.some((v) => v.poi_id === target && isPlanned(v))) {
+      applyLeg(null);
+      forceRef.current = true;
+    }
+  }, [active, day, applyLeg]);
+
+  return { active, starting, leg, position, progress, arrival, offRoute: isOff, finished, error, swapLeg, routeFromHere, rerouteNext, legKey, start, end };
 }

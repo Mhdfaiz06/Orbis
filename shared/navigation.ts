@@ -259,3 +259,13 @@ export function alongLine(line: LonLat[], f: number): { point: LonLat; heading: 
   const prev = line[Math.max(0, line.length - 2)];
   return { point: p, heading: p[0] === q[0] && p[1] === q[1] ? bearing(prev, p) : bearing(p, q) };
 }
+
+/** Reroute card wording for a time difference in seconds (negative = faster): "Saves 6 min", "Adds 4 min". */
+export function deltaText(seconds: number): string {
+  const min = Math.round(seconds / 60);
+  if (Math.abs(min) < 1) return "About the same time";
+  return min < 0 ? `Saves ${-min} min` : `Adds ${min} min`;
+}
+
+/** The reroute card waits this long, then keeps the current route (a proposal is declined and logged). */
+export const REROUTE_TIMEOUT_MS = 20_000;

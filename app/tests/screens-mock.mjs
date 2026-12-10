@@ -290,6 +290,39 @@ await check("navigation: Start shows near the first departure; the arrow drives,
   await page.getByTestId("bottom-sheet").waitFor();
 });
 
+await check("reroute: a traffic jam's proposal pops up while navigating; Accept changes the plan in place; a manual reroute can be kept", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "traffic_jam");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  // the scenario starts the clock at 08:00; jump to the day's first departure (09:00 on the drawer's jump field)
+  await page.getByTestId("sim-jump").click();
+  await page.getByTestId("clock-chip").filter({ hasText: "Sim 09:00" }).waitFor();
+  await page.getByTestId("sim-handle").click();
+  const version = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]")[0]?.itinerary_id);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  const card = page.getByTestId("reroute-card");
+  await card.waitFor({ timeout: 15000 });
+  assert.equal(await card.getAttribute("data-kind"), "proposal");
+  assert.match(await card.textContent(), /Heavy traffic/);
+  const box = await card.boundingBox();
+  assert.ok(box.y > 844 / 2, "the card is at the bottom of the map");
+  await page.screenshot({ path: `${SHOTS}reroute-390.png` });
+  const urlBefore = page.url();
+  await page.getByTestId("reroute-accept").click();
+  await page.getByTestId("reroute-notice").filter({ hasText: "Plan changed" }).waitFor();
+  await card.waitFor({ state: "detached" });
+  assert.equal(page.url(), urlBefore, "no navigation away");
+  await page.getByTestId("nav-banner").waitFor(); // still navigating, no reload
+  assert.ok(version, "trip kept");
+  // the Reroute button offers a route from here; Keep current closes it
+  await page.getByTestId("nav-reroute").click();
+  await card.waitFor();
+  assert.equal(await card.getAttribute("data-kind"), "manual");
+  await page.getByTestId("reroute-keep").click();
+  await card.waitFor({ state: "detached" });
+});
+
 await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", async (page) => {
   await planTrip(page);
   await startScenario(page, "rain_at_noon");

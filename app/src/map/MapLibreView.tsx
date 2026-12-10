@@ -156,6 +156,21 @@ export default function MapLibreView(props: MapViewProps) {
 
   // route, stops, colours
   useEffect(draw, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour]);
+  // a swapped route fades in (camera and arrow stay as they are)
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready.current || !m.getLayer("route-line") || !props.routeKey) return;
+    const ms = props.reducedMotion ? 0 : 450;
+    m.setPaintProperty("route-line", "line-opacity-transition", { duration: 0, delay: 0 });
+    m.setPaintProperty("route-line", "line-opacity", 0.15);
+    const t = window.setTimeout(() => {
+      m.setPaintProperty("route-line", "line-opacity-transition", { duration: ms, delay: 0 });
+      m.setPaintProperty("route-line", "line-opacity", 1);
+    }, 30);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.routeKey]);
+
   // overview camera
   useEffect(() => {
     if (props.mode === "overview") {

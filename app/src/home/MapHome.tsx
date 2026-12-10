@@ -13,6 +13,8 @@ import { useAppNow, useModeContext } from "../state/ModeContext";
 import { startState } from "@shared/navigation";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
+import RerouteCard from "../nav/RerouteCard";
+import { useRerouteOffers } from "../nav/useRerouteOffers";
 import { useVoice, voiceSupported } from "../nav/useVoice";
 import { useWakeLock } from "../pwa/wakeLock";
 import { useTrip } from "../state/TripContext";
@@ -76,6 +78,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const [panned, setPanned] = useState(false);
   const [recenterKey, setRecenterKey] = useState(0);
   const [voice, toggleVoice] = useVoice(nav);
+  const reroute = useRerouteOffers(nav, today?.day ?? null);
   useWakeLock(nav.active); // keep the screen on while navigating (the app must stay in front)
   const start = features.navigation && itinerary && !nav.active ? startState(itinerary, datePart(now), timePart(now)) : null;
   const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
@@ -105,6 +108,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           position={nav.active ? nav.position : null}
           followMs={1000}
           recenterKey={recenterKey}
+          routeKey={nav.legKey}
           onUserPan={() => setPanned(true)}
           padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
           fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}`}
@@ -177,7 +181,16 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           voice={voice}
           onVoice={toggleVoice}
           voiceSupported={voiceSupported()}
+          onReroute={reroute.offer ? undefined : reroute.manual}
         />
+      )}
+      {nav.active && reroute.offer && (
+        <RerouteCard offer={reroute.offer} busy={reroute.busy} onAccept={() => void reroute.accept()} onKeep={(auto) => void reroute.keep(auto)} />
+      )}
+      {nav.active && reroute.notice && (
+        <div className="nav-toast nav-notice" role="status" data-testid="reroute-notice">
+          {reroute.notice}
+        </div>
       )}
 
       {!nav.active && <BottomSheet
