@@ -37,7 +37,7 @@ export function makeRunner(browser, { only = "", shots = null, contextOptions = 
     await returningUser(context);
     const page = await context.newPage();
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text() + (m.location()?.url ? ` (${m.location().url})` : "")));
     page.on("pageerror", (e) => errors.push(String(e)));
     try {
       if (setup) await setup(page, context);

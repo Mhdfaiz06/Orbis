@@ -59,6 +59,14 @@ Tests: **317 passed** (`pytest -q`, offline, ~8 s).
 
 ---
 
+## Navigation in the app: limits
+
+The app is a web app (PWA). Navigation works while Orbis is open and in front: it keeps the screen on (Wake Lock), but
+a browser cannot keep following you with the screen locked or the app in the background. That needs a native app
+(React Native + Expo, planned). There is no Google live traffic: arrival times use OSRM road times with Orbis's
+learned or simulated traffic (or TomTom when `TOMTOM_API_KEY` is set). Spoken directions use the device's own speech
+engine, so their quality varies. The same three points are shown in the app under More > Navigation.
+
 ## Setup
 
 Python 3.11+ (developed on 3.11.9, Windows).

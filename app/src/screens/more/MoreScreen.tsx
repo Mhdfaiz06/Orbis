@@ -39,6 +39,7 @@ export default function MoreScreen({ capabilities, loading, mock, onOpenTrip }: 
       <MyTrips onOpenTrip={onOpenTrip} />
       <Install />
       <Permissions push={features.push} />
+      {features.navigation && <NavigationLimits />}
       {features.mode && <ModeCard />}
       <section className="card how-card" data-testid="how-card">
         <h2 className="card-title">How Orbis works</h2>
@@ -450,6 +451,20 @@ function ServerInfo({ capabilities, loading, mock }: { capabilities: ResolvedCap
           Open monitoring console
         </a>
       )}
+    </section>
+  );
+}
+
+/** Spec 5 "Limits to state in the UI": what navigation in a web app cannot do. */
+function NavigationLimits() {
+  return (
+    <section className="card" data-testid="navigation-limits">
+      <h2 className="card-title">Navigation</h2>
+      <ul className="small limits">
+        <li>Keep Orbis open and in front. A web app stops following you when the screen locks or the browser goes to the background; while it is in front, Orbis keeps the screen on. Navigating with the phone locked needs the native app (planned).</li>
+        <li>No live Google traffic: arrival times use the road network (OSRM) and Orbis's learned or simulated traffic, or TomTom when the server has a key.</li>
+        <li>Spoken directions use your phone's speech voice, so how they sound depends on the device.</li>
+      </ul>
     </section>
   );
 }
