@@ -326,7 +326,11 @@ export interface DrivePlan {
 /** The vehicle's route for the rest of the day: drive to each planned stop and wait there for its visit. The first
  * leg is `first` (a route from the vehicle); later legs use the plan's road geometry and steps (a straight line when
  * the plan has none). Each drive ends at the place itself, so a place off the road is reached. */
-export function drivePlan(day: Day, first: NavLeg, from: { lat: number; lon: number }, done: Set<string> = new Set()): DrivePlan {
+/** "At each stop" (Simulation): ask = wait for Next; plan = leave at the planned time; quick = leave after 5 min. */
+export type StopMode = "ask" | "plan" | "quick";
+export const QUICK_STOP_MIN = 5;
+
+export function drivePlan(day: Day, first: NavLeg, from: { lat: number; lon: number }, done: Set<string> = new Set(), stopMode: StopMode = "plan"): DrivePlan {
   const todo = day.visits.filter((v) => isPlanned(v) && !done.has(v.poi_id));
   const segments: SimSegment[] = [];
   const legs: Record<string, NavLeg> = {};
@@ -338,7 +342,8 @@ export function drivePlan(day: Day, first: NavLeg, from: { lat: number; lon: num
     const line: LonLat[] = [prev, ...base.line, here].filter((p, i, a) => i === 0 || metres(a[i - 1], p) > 0.5);
     legs[v.poi_id] = { ...base, line, to_poi_id: v.poi_id, name: v.name };
     segments.push({ kind: "drive", path: line, to_poi_id: v.poi_id, name: v.name });
-    segments.push({ kind: "dwell", dwell_minutes: v.stay_minutes, poi_id: v.poi_id, name: v.name });
+    const dwell = stopMode === "quick" ? Math.min(QUICK_STOP_MIN, v.stay_minutes) : v.stay_minutes;
+    segments.push({ kind: "dwell", dwell_minutes: dwell, poi_id: v.poi_id, name: v.name, ...(stopMode === "ask" ? { wait: true } : {}) });
     prev = here;
   }
   return { segments, legs };

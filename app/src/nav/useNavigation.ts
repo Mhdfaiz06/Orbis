@@ -17,6 +17,7 @@ import {
   type LonLat,
   type NavLeg,
   type Progress,
+  type StopMode,
 } from "@shared/navigation";
 import type { SimPosition, SimulatorApi } from "@shared/simulatorApi";
 import { ApiError } from "@shared/runtimeApi";
@@ -41,6 +42,18 @@ export interface Arrival {
   at: number;
   /** Simulation: the simulated time of arrival "HH:MM". */
   simAt?: string;
+  /** Planned visit length (minutes). */
+  stayMin?: number;
+  /** The car waits for Next ("At each stop: Ask me", or Live). */
+  waits?: boolean;
+  /** The stop after this one, or null at the last stop. */
+  next?: { poiId: string; name: string; km: number | null; min: number | null } | null;
+}
+
+export interface TripSummary {
+  km: number;
+  minutes: number;
+  stops: number;
 }
 
 export interface Navigation {
@@ -66,6 +79,16 @@ export interface Navigation {
   fixMs: number;
   /** A short message for the person (e.g. "No start was chosen..."). */
   notice: string | null;
+  /** At a stop: the next leg, shown faintly on the map. */
+  preview: NavLeg | null;
+  /** At a stop: leave now for the next stop. */
+  next: () => Promise<void>;
+  /** At a stop: stay `minutes` longer. */
+  stay: (minutes: number) => Promise<void>;
+  /** After the last stop. */
+  summary: TripSummary | null;
+  /** Simulation: send the rest of the day again (after "At each stop" changed); from the next stop on. */
+  resend: () => Promise<void>;
   start: () => Promise<void>;
   end: () => void;
 }
@@ -77,6 +100,8 @@ interface Options {
   simulator: SimulatorApi | null;
   /** The simulated clock's speed (1, 10, 60, ...); 1 in Live. */
   clockSpeed?: number;
+  /** Simulation: "At each stop" (default ask). */
+  stopMode?: StopMode;
 }
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -101,7 +126,7 @@ export function travellerStops(itinerary: Itinerary, day: Day) {
   ];
 }
 
-export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 }: Options): Navigation {
+export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1, stopMode = "ask" }: Options): Navigation {
   const [active, setActive] = useState(false);
   const [starting, setStarting] = useState(false);
   const [leg, setLeg] = useState<NavLeg | null>(null);
@@ -127,6 +152,13 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
   const drive = mode === "sim" && !!simulator;
   const speedRef = useRef(clockSpeed);
   speedRef.current = clockSpeed;
+  const stopModeRef = useRef(stopMode);
+  stopModeRef.current = stopMode;
+  // at a stop: the arrival lasts until the car leaves (Simulation) or Next is tapped (Live)
+  const arrivalRef = useRef<Arrival | null>(null);
+  const [preview, setPreview] = useState<NavLeg | null>(null);
+  const [summary, setSummary] = useState<TripSummary | null>(null);
+  const startedAt = useRef<{ ms: number; along: number } | null>(null);
   const ctx = useRef({ itinerary, day });
   ctx.current = { itinerary, day };
 
@@ -159,7 +191,7 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
     async (first: NavLeg, here: LonLat, how: "drive" | "reroute") => {
       const { itinerary: it, day: d } = ctx.current;
       if (!simulator || !it || !d) return;
-      const plan = drivePlan(d, first, { lat: here[1], lon: here[0] }, doneRef.current);
+      const plan = drivePlan(d, first, { lat: here[1], lon: here[0] }, doneRef.current, stopModeRef.current);
       if (how === "drive") await simulator.drive({ itinerary_id: it.itinerary_id, segments: plan.segments });
       else await simulator.rerouteVehicle({ segments: plan.segments });
       driveLegs.current = plan.legs;
@@ -175,6 +207,24 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
       const h = heading ?? headingFrom(lastFix.current, here);
       lastFix.current = here;
       const vehicle = !!sim?.vehicle;
+      // At a stop (spec 9): the banner shows the visit, never the next leg's turns, until the car leaves.
+      const at = arrivalRef.current;
+      if (at) {
+        const stillThere = vehicle ? sim?.state === "dwelling" || sim?.state === "parked" || sim?.state === "finished" : true;
+        if (stillThere) {
+          setPosition({ lat, lon, heading: null });
+          setProgress(null);
+          if (vehicle && sim?.state === "dwelling") {
+            const upd = { ...at, leaveAt: sim.leaves_at ? sim.leaves_at.slice(11, 16) : at.leaveAt, waits: !!sim.waits_for_next };
+            arrivalRef.current = upd;
+            setArrival((a) => (a && a.poiId === upd.poiId ? { ...upd, at: a.at } : a));
+          }
+          return;
+        }
+        arrivalRef.current = null; // the car left (Next, or the plan's leave time): on to the next leg
+        setArrival(null);
+        setPreview(null);
+      }
       let current = legRef.current;
       const fresh = forceRef.current;
       if (fresh) current = null;
@@ -224,12 +274,38 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
         const stop = ctx.current.day?.visits.find((v) => v.poi_id === current?.to_poi_id);
         doneRef.current.add(current.to_poi_id);
         const leaveAt = sim?.leave_at ? sim.leave_at.slice(11, 16) : stop?.departure ?? "";
-        setArrival({ poiId: current.to_poi_id, name: current.name, leaveAt, at: Date.now(), simAt: sim?.at?.slice(11, 16) });
+        const after = nextStop();
+        const nextLeg = after ? driveLegs.current[after.poi_id] ?? plannedLeg(ctx.current.day as Day, after.poi_id, after.name) : null;
+        const a: Arrival = {
+          poiId: current.to_poi_id,
+          name: current.name,
+          leaveAt,
+          at: Date.now(),
+          simAt: sim?.at?.slice(11, 16),
+          stayMin: stop?.stay_minutes,
+          waits: vehicle ? stopModeRef.current === "ask" : true,
+          next: after ? { poiId: after.poi_id, name: after.name, km: nextLeg ? Math.round(nextLeg.distance_m / 100) / 10 : null, min: nextLeg ? Math.max(1, Math.round(nextLeg.duration_s / 60)) : null } : null,
+        };
         setIsOff(false);
-        applyLeg(null); // the next fix takes the next stop's leg (auto-advance)
-        if (!nextStop()) setFinished(true);
+        applyLeg(null);
+        setPreview(nextLeg);
+        if (!after) {
+          setFinished(true);
+          const s0 = startedAt.current;
+          const nowMs = sim?.at ? Date.parse(`${sim.at}Z`) : Date.now();
+          setSummary({
+            km: Math.round(((sim?.distance_m_along ?? 0) - (s0?.along ?? 0)) / 100) / 10,
+            minutes: s0 ? Math.round((nowMs - s0.ms) / 60000) : 0,
+            stops: doneRef.current.size,
+          });
+        } else if (vehicle && passed && sim?.state === "driving") {
+          return; // the car already left (plan / quick mode passed the stop between two fixes): no card
+        }
+        arrivalRef.current = a;
+        setArrival(a);
         return;
       }
+      if (!startedAt.current) startedAt.current = { ms: sim?.at ? Date.parse(`${sim.at}Z`) : Date.now(), along: sim?.distance_m_along ?? 0 };
       setIsOff(off.off);
     },
     [legTo, nextStop, applyLeg, sendDrive],
@@ -282,12 +358,14 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
     };
   }, [active, itinerary, mode, simulator, onFix]);
 
-  // the arrival toast lasts a few seconds; the dwell timer stays in the banner while at the stop
+  // the arrival toast lasts a few seconds; the arrival card and dwell banner stay while at the stop
   useEffect(() => {
-    if (!arrival) return;
-    const t = window.setTimeout(() => setArrival((a) => (a && a.at === arrival.at ? { ...a, at: 0 } : a)), 4000);
+    if (!arrival || arrival.at === 0) return;
+    const at = arrival.at;
+    const t = window.setTimeout(() => setArrival((a) => (a && a.at === at ? { ...a, at: 0 } : a)), 4000);
     return () => window.clearTimeout(t);
-  }, [arrival]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrival?.at]);
 
   const start = useCallback(async () => {
     if (!itinerary || !day) return;
@@ -298,6 +376,10 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
     applyLeg(null);
     setProgress(null);
     setArrival(null);
+    arrivalRef.current = null;
+    setPreview(null);
+    setSummary(null);
+    startedAt.current = null;
     try {
       if (mode === "sim" && simulator) {
         // Simulation (spec 8): the vehicle drives from where it is parked (the start chosen in the simulator).
@@ -331,6 +413,9 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
     if (drive && simulator) void simulator.park().catch(() => undefined); // the car stays where it is
     setActive(false);
     setNotice(null);
+    arrivalRef.current = null;
+    setPreview(null);
+    setSummary(null);
     applyLeg(null);
     setPosition(null);
     setProgress(null);
@@ -383,6 +468,54 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1 
     return () => window.clearTimeout(t);
   }, [notice]);
 
+  const next = useCallback(async () => {
+    const a = arrivalRef.current;
+    if (!a) return;
+    if (drive && simulator) {
+      try {
+        await simulator.leave(); // the next fix sees the car driving and takes the next leg
+      } catch (e) {
+        setError(message(e, "The car could not leave the stop."));
+      }
+      return;
+    }
+    arrivalRef.current = null; // Live: route to the next stop with the next position
+    setArrival(null);
+    setPreview(null);
+  }, [drive, simulator]);
+
+  const stay = useCallback(
+    async (minutes: number) => {
+      const a = arrivalRef.current;
+      if (!a) return;
+      if (drive && simulator) {
+        try {
+          await simulator.extendDwell(minutes);
+        } catch (e) {
+          setError(message(e, "The visit could not be extended."));
+        }
+        return;
+      }
+      const [h, m] = (a.leaveAt || "00:00").split(":").map(Number);
+      const t = h * 60 + m + minutes;
+      const upd = { ...a, leaveAt: `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}` };
+      arrivalRef.current = upd;
+      setArrival(upd);
+    },
+    [drive, simulator],
+  );
+
+  const resend = useCallback(async () => {
+    if (!drive || !active) return;
+    try {
+      const leg = await routeFromHere();
+      if (leg && lastFix.current) await sendDrive(leg, lastFix.current, "reroute");
+      if (arrivalRef.current) applyLeg(null); // still at the stop: keep the visit on screen
+    } catch (e) {
+      setError(message(e, "The new stop setting could not be sent to the simulator."));
+    }
+  }, [drive, active, routeFromHere, sendDrive, applyLeg]);
+
   const fixMs = drive ? pollMs(clockSpeed) : 1000;
-  return { active, starting, leg, position, progress, arrival, offRoute: isOff, finished, error, swapLeg, routeFromHere, rerouteNext, legKey, fixMs, notice, start, end };
+  return { active, starting, leg, position, progress, arrival, offRoute: isOff, finished, error, swapLeg, routeFromHere, rerouteNext, legKey, fixMs, notice, preview, next, stay, summary, resend, start, end };
 }

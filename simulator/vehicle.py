@@ -53,6 +53,7 @@ class Segment:
     dwell_minutes: float = 0.0
     poi_id: Optional[str] = None  # drive: the stop it ends at; dwell: the stop
     name: str = ""
+    wait: bool = False  # dwell: stay until leave() ("At each stop: Ask me"); dwell_minutes is then the planned visit
 
     def __post_init__(self) -> None:
         if self.kind not in ("drive", "dwell"):
@@ -68,13 +69,14 @@ class Segment:
         if kind == "drive" and len(path) < 1:
             raise ValueError("a drive segment needs a path")
         return cls(kind=kind, path=path, dwell_minutes=float(d.get("dwell_minutes") or 0.0),
-                   poi_id=d.get("to_poi_id") or d.get("poi_id"), name=str(d.get("name") or ""))
+                   poi_id=d.get("to_poi_id") or d.get("poi_id"), name=str(d.get("name") or ""), wait=bool(d.get("wait")))
 
     def to_dict(self) -> dict:
         if self.kind == "drive":
             return {"kind": "drive", "to_poi_id": self.poi_id, "name": self.name, "length_m": round(self.length, 1),
                     "path": [[round(x, 6), round(y, 6)] for x, y in self.path]}
-        return {"kind": "dwell", "poi_id": self.poi_id, "name": self.name, "dwell_minutes": self.dwell_minutes}
+        return {"kind": "dwell", "poi_id": self.poi_id, "name": self.name, "dwell_minutes": self.dwell_minutes,
+                "wait": self.wait}
 
     @property
     def cumulative(self) -> list[float]:
@@ -175,7 +177,8 @@ class Vehicle:
             if cur.kind == "drive":
                 remaining.append(cur.after(p["_d"]))
             else:
-                remaining.append(Segment("dwell", dwell_minutes=max(0.0, p["_dwell_left_min"]), poi_id=cur.poi_id, name=cur.name))
+                remaining.append(Segment("dwell", dwell_minutes=max(0.0, p["_dwell_left_min"]), poi_id=cur.poi_id,
+                                         name=cur.name, wait=cur.wait))
             remaining += self.segments[i + 1:]
         self.legs_before = p["leg_index"] if i is not None else self.legs_before
         self.metres_before = p["distance_m_along"]
@@ -206,6 +209,25 @@ class Vehicle:
         if p["status"] == "at_stop" and self.segments and self.segments[0].kind == "dwell":
             keep = [self.segments[0]]  # finish the visit, then the new route
         self.segments, self.t0, self.parked = _from(self.origin, keep + segments), now, False
+
+    def leave(self, now: datetime, windows: list[Window]) -> None:
+        """End the visit now and drive on from here (no jump)."""
+        p = self.position(now, windows)
+        if p["state"] != "dwelling":
+            raise ValueError("the vehicle is not at a stop")
+        self._rebase(now, windows)
+        self.segments = [s for i, s in enumerate(self.segments) if not (i == 0 and s.kind == "dwell")]
+        if not self.segments:
+            self.parked = True
+
+    def extend(self, extra_minutes: float, now: datetime, windows: list[Window]) -> None:
+        """Stay longer at the current stop."""
+        if not 0 < float(extra_minutes) <= 24 * 60:
+            raise ValueError("extra_minutes must be between 0 and 1440")
+        if self.position(now, windows)["state"] != "dwelling":
+            raise ValueError("the vehicle is not at a stop")
+        self._rebase(now, windows)
+        self.segments[0].dwell_minutes += float(extra_minutes)
 
     def park(self, now: datetime, windows: list[Window]) -> None:
         p = self.position(now, windows)
@@ -245,7 +267,8 @@ class Vehicle:
                     x, y, heading = seg.at(d)
                     return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": round(heading, 1),
                             "speed_kmh": round(self.speed_kmh / _factor(now, windows), 1), "state": "driving",
-                            "status": "travelling", "poi_id": None, "next_poi_id": seg.poi_id, "leg_index": legs,
+                            "status": "travelling", "poi_id": None, "next_poi_id": seg.poi_id,
+                            "next_name": seg.name or seg.poi_id, "leg_index": legs,
                             "progress": round(d / seg.length, 4) if seg.length else 1.0,
                             "distance_m_along": round(along + d, 1), "distance_m_leg": round(d, 1),
                             "remaining_m_leg": round(seg.length - d, 1),
@@ -255,14 +278,17 @@ class Vehicle:
                 last_poi = seg.poi_id
             else:
                 end = t + timedelta(minutes=seg.dwell_minutes)
-                if now < end:
+                if now < end or seg.wait:  # a waiting dwell lasts until leave()
                     x, y = prev_point
+                    left = (end - now).total_seconds() / 60
                     return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": None, "speed_kmh": 0.0,
                             "state": "dwelling", "status": "at_stop", "poi_id": seg.poi_id or last_poi,
-                            "next_poi_id": self._next_poi(i + 1), "leg_index": legs, "progress": 1.0,
+                            "next_poi_id": self._next_poi(i + 1), "next_name": self._next_name(i + 1),
+                            "leg_index": legs, "progress": 1.0,
                             "distance_m_along": round(along, 1), "eta_next": None,
-                            "leave_at": end.isoformat(timespec="seconds"), "_segment": i, "_d": 0.0,
-                            "_dwell_left_min": (end - now).total_seconds() / 60}
+                            "leave_at": end.isoformat(timespec="seconds"), "leaves_at": end.isoformat(timespec="seconds"),
+                            "dwell_left_min": round(max(0.0, left), 2), "waits_for_next": seg.wait,
+                            "_segment": i, "_d": 0.0, "_dwell_left_min": max(0.0, left)}
                 t = end
         x, y = prev_point
         return {**base, "lat": round(y, 6), "lon": round(x, 6), "heading": None, "speed_kmh": 0.0,
@@ -272,6 +298,9 @@ class Vehicle:
 
     def _next_poi(self, start: int) -> Optional[str]:
         return next((s.poi_id for s in self.segments[start:] if s.kind == "drive"), None)
+
+    def _next_name(self, start: int) -> Optional[str]:
+        return next((s.name or s.poi_id for s in self.segments[start:] if s.kind == "drive"), None)
 
     def to_dict(self, now: datetime, windows: Optional[list[Window]] = None) -> dict:
         p = public(self.position(now, windows))

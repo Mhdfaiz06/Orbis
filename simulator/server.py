@@ -138,6 +138,7 @@ class SegmentIn(_Body):
     to_poi_id: Optional[str] = None
     poi_id: Optional[str] = None
     name: str = ""
+    wait: bool = False
 
 
 class DriveIn(_Body):
@@ -147,6 +148,10 @@ class DriveIn(_Body):
 
 class RerouteIn(_Body):
     segments: list[SegmentIn] = Field(min_length=1, max_length=100)
+
+
+class DwellIn(_Body):
+    extra_minutes: float = Field(gt=0, le=24 * 60)
 
 
 class SpeedIn(_Body):
@@ -246,6 +251,16 @@ def control_vehicle_drive(body: DriveIn):
 @app.post("/sim/control/vehicle/reroute")
 def control_vehicle_reroute(body: RerouteIn):
     return world.vehicle_reroute([x.model_dump() for x in body.segments])
+
+
+@app.post("/sim/control/vehicle/leave")
+def control_vehicle_leave():
+    return world.vehicle_leave()
+
+
+@app.post("/sim/control/vehicle/dwell")
+def control_vehicle_dwell(body: DwellIn):
+    return world.vehicle_dwell(body.extra_minutes)
 
 
 @app.post("/sim/control/vehicle/park")

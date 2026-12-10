@@ -109,6 +109,7 @@
       </div>
       <div class="row">
         <button class="primary" id="v-set">Set start here</button>
+        <button id="v-leave">Leave now</button>
         <button id="v-park">Park</button>
         <label>Speed km/h<input id="v-speed" type="number" min="20" max="120" step="5" value="50" style="width:70px"></label>
         <button id="v-speedset">Set speed</button>
@@ -415,7 +416,7 @@ function drawPois() {
 function drawVehicle() {
   const v = vehicle;
   $("v-status").textContent = v
-    ? `${v.state} · ${v.speed_kmh} km/h cruise` + (v.position.speed_kmh ? ` · ${v.position.speed_kmh} km/h now` : "") + (v.itinerary_id ? ` · trip ${v.itinerary_id}` : "") + (v.position.next_poi_id ? ` · next ${v.position.next_poi_id}` : "") + ` · ${Number(v.position.lat).toFixed(5)}, ${Number(v.position.lon).toFixed(5)}`
+    ? `${v.state} · ${v.speed_kmh} km/h cruise` + (v.position.speed_kmh ? ` · ${v.position.speed_kmh} km/h now` : "") + (v.itinerary_id ? ` · trip ${v.itinerary_id}` : "") + (v.state === "dwelling" && v.position.leaves_at ? ` · at the stop until ${v.position.leaves_at.slice(11, 16)}${v.position.waits_for_next ? " (waits for Next)" : ""}` : "") + (v.position.next_poi_id ? ` · next ${v.position.next_name || v.position.next_poi_id}` : "") + ` · ${Number(v.position.lat).toFixed(5)}, ${Number(v.position.lon).toFixed(5)}`
     : "no vehicle yet";
   if (!vmap || !vReady) return;
   if (!v) { if (carMarker) { carMarker.remove(); carMarker = null; } vmap.getSource("vroute").setData(emptyLine()); return; }
@@ -446,6 +447,7 @@ $("v-set").onclick = async () => {
   await control("/sim/control/vehicle", { lat, lon, speed_kmh: Number($("v-speed").value) || 50 }, "Start set: the car is parked there");
   pollVehicle();
 };
+$("v-leave").onclick = async () => { await control("/sim/control/vehicle/leave", {}, "Left the stop: driving to the next one"); pollVehicle(); };
 $("v-park").onclick = async () => { await control("/sim/control/vehicle/park", {}, "Vehicle parked"); pollVehicle(); };
 $("v-speedset").onclick = async () => {
   const v = Number($("v-speed").value);

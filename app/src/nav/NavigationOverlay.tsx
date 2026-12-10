@@ -119,7 +119,7 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
         )}
       </div>
 
-      <div className="nav-bottom" data-testid="nav-bottom">
+      {!dwelling && <div className="nav-bottom" data-testid="nav-bottom">
         <div className="nav-bottom-text">
           {leg && progress ? (
             <>
@@ -140,7 +140,7 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
         <button type="button" className="button nav-end" onClick={nav.end} data-testid="nav-end">
           End
         </button>
-      </div>
+      </div>}
     </>
   );
 }

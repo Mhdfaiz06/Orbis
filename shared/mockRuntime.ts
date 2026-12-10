@@ -349,6 +349,17 @@ export class MockRuntime implements RuntimeApi {
         self.record("vehicle", "vehicle parked");
         return self.vehicleDict();
       },
+      async leave() {
+        await self.wait();
+        self.carCall(() => self.needCar().leave(self.simMs(), self.windowsMs()));
+        self.record("vehicle", "vehicle left the stop");
+        return self.vehicleDict();
+      },
+      async extendDwell(extra) {
+        await self.wait();
+        self.carCall(() => self.needCar().extend(extra, self.simMs(), self.windowsMs()));
+        return self.vehicleDict();
+      },
       async vehicleSpeed(speed) {
         await self.wait();
         self.carCall(() => self.needCar().setSpeed(speed, self.simMs(), self.windowsMs()));

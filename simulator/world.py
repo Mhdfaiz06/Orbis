@@ -245,6 +245,20 @@ class World:
             self._record("vehicle", f"vehicle rerouted ({len(parsed)} segment(s))")
             return self.vehicle_dict()
 
+    def vehicle_leave(self) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.leave(self.clock.now(), self.traffic)
+            self._record("vehicle", "vehicle left the stop")
+            return self.vehicle_dict()
+
+    def vehicle_dwell(self, extra_minutes: float) -> dict:
+        with self.lock:
+            v = self._need_vehicle()
+            v.extend(extra_minutes, self.clock.now(), self.traffic)
+            self._record("vehicle", f"vehicle stays {float(extra_minutes):g} min longer")
+            return self.vehicle_dict()
+
     def vehicle_park(self) -> dict:
         with self.lock:
             v = self._need_vehicle()

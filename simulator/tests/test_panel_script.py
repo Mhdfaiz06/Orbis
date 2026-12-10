@@ -31,7 +31,7 @@ def test_panel_has_the_vehicle_map_with_a_fallback():
     html = PANEL.read_text(encoding="utf-8")
     assert 'src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"' in html
     for needle in ("function initMap", "function vehicleFallback", 'id="v-fallback"', 'id="v-set"', 'id="v-poi"',
-                   'id="v-speed"', 'id="v-park"', "/sim/control/vehicle", "setInterval(pollVehicle, 1000)"):
+                   'id="v-speed"', 'id="v-park"', 'id="v-leave"', "/sim/control/vehicle/leave", "/sim/control/vehicle", "setInterval(pollVehicle, 1000)"):
         assert needle in html, needle
     # the map is optional: without the library the panel says so instead of throwing
     assert 'if (!window.maplibregl) return vehicleFallback(' in html

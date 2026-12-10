@@ -12,6 +12,8 @@ import type { TabDef, TabId } from "../shell/routes";
 import { useAppNow, useModeContext } from "../state/ModeContext";
 import { VOICE_MAX_SPEED, startState } from "@shared/navigation";
 import { useSimVehicle } from "../nav/useSimVehicle";
+import ArrivalCard from "../nav/ArrivalCard";
+import { useStopMode } from "../nav/stopMode";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
 import RerouteCard from "../nav/RerouteCard";
@@ -76,7 +78,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const { mode, simulator, simClock, setSimClock } = useModeContext();
   const clockSpeed = mode === "sim" && simClock ? simClock.clock.speed : 1;
   const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
-  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed });
+  const [stopMode, setStopMode] = useStopMode();
+  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed, stopMode });
   // Simulation: the parked or driving vehicle is "you are here" on the map (spec 8)
   const simCar = useSimVehicle(mode === "sim" && !nav.active ? simulator : null);
   const [homeNote, setHomeNote] = useState<string | null>(null);
@@ -109,7 +112,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
       <div className="home-map">
         <MapView
           route={nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
-          passed={nav.active ? nav.progress?.passed ?? null : null}
+          passed={nav.active ? (nav.preview && !nav.leg ? nav.preview.line : nav.progress?.passed ?? null) : null}
           stops={navStops}
           start={itinerary?.start ?? null}
           colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
@@ -209,6 +212,26 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           voiceNote={mode === "sim" && clockSpeed > VOICE_MAX_SPEED ? `Voice is off above ${VOICE_MAX_SPEED}x.` : null}
           sim={mode === "sim" && simulator ? { speed: clockSpeed, paused: !!simClock?.clock.paused, setSpeed: (x) => void simulator.setClock({ speed: x, paused: false }).then((st) => setSimClock(st.clock)) } : null}
           onReroute={reroute.offer ? undefined : reroute.manual}
+        />
+      )}
+      {nav.active && nav.arrival && !nav.leg && (
+        <ArrivalCard
+          arrival={nav.arrival}
+          now={timePart(now)}
+          summary={nav.summary}
+          simulated={mode === "sim"}
+          stopMode={stopMode}
+          onStopMode={
+            mode === "sim"
+              ? (m) => {
+                  setStopMode(m);
+                  window.setTimeout(() => void nav.resend(), 0);
+                }
+              : null
+          }
+          onNext={() => void nav.next()}
+          onStay={() => void nav.stay(15)}
+          onEnd={nav.end}
         />
       )}
       {nav.active && reroute.offer && (
