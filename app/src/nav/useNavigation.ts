@@ -401,6 +401,7 @@ export function useNavigation({ itinerary, day, mode, simulator, clockSpeed = 1,
         await sendDrive(first, here, "drive");
         if (state.clock.paused) await simulator.setClock({ paused: false });
       }
+      void runtime.watchTrip(itinerary.itinerary_id).catch(() => undefined); // the monitor checks this trip first
       setActive(true);
     } catch (e) {
       setError(message(e, "Navigation could not start."));

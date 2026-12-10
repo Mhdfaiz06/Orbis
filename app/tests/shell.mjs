@@ -91,7 +91,7 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 17, "all 17 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1)");
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 18, "all 18 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1; alerts in sim-fixes-v1)");
 
     // Layout (spec 5, U3): the map fills the screen; the sheet is at the bottom on phones, a left panel on wide screens.
     const map = await page.getByTestId("trip-map").boundingBox();

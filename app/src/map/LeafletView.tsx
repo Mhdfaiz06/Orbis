@@ -53,6 +53,9 @@ export default function LeafletView(props: MapViewProps) {
     if (!m || !group) return;
     group.clearLayers();
     const { line, estimated } = lineOf(props);
+    for (const c of props.circles ?? []) {
+      L.circle([c.lat, c.lon], { radius: c.radius_m, color: c.colour, weight: 2, fillOpacity: 0.18 }).bindTooltip(c.label).addTo(group);
+    }
     if (props.passed && props.passed.length > 1) {
       L.polyline(props.passed.map(([lon, lat]) => [lat, lon] as [number, number]), { color: "#9a9a9a", weight: 6, opacity: 0.9 }).addTo(group);
     }
@@ -71,7 +74,7 @@ export default function LeafletView(props: MapViewProps) {
       }).addTo(group);
       marker.on("click", () => latest.current.onStopClick?.(s.id));
     }
-  }, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour]);
+  }, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour, props.circles]);
 
   useEffect(() => {
     const m = map.current;

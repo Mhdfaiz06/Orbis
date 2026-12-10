@@ -375,6 +375,23 @@ await check("arrival: the card waits (Ask me), no turn is shown while dwelling, 
   await page.getByTestId("bottom-sheet").waitFor();
 });
 
+await check("alerts: the demo's scripted rain shows in the alert bar while driving; details offer honest actions", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  const alert = page.getByTestId("alert").first();
+  await alert.waitFor({ timeout: 15000 });
+  assert.match(await alert.textContent(), /^Heavy rain at .+ · now$/);
+  await page.screenshot({ path: `${SHOTS}alert-bar-390.png` });
+  await alert.click();
+  await page.getByTestId("alert-sheet").waitFor();
+  await page.getByTestId("alert-action-continue").waitFor();
+  await page.getByTestId("alert-action-replan").waitFor();
+  await page.getByTestId("alert-dismiss").click();
+  await page.getByTestId("alert-bar").waitFor({ state: "detached" });
+  await noOverflow(page);
+});
+
 await check("sim drive: Start without a chosen start says where the car starts", async (page) => {
   await planTrip(page);
   await page.getByTestId("start-trip").click();

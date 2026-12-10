@@ -796,3 +796,93 @@
     animation: none;
   }
 }
+
+/* alerts (spec 9): at the top of the map, under the top bar or the navigation banner */
+.alert-bar {
+  position: absolute;
+  left: calc(var(--space-3) + env(safe-area-inset-left));
+  right: calc(var(--space-3) + env(safe-area-inset-right));
+  top: calc(118px + env(safe-area-inset-top));
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  pointer-events: none;
+}
+
+.alert-bar.is-navigating {
+  top: calc(176px + env(safe-area-inset-top)); /* under the banner and the Sim speed chips */
+}
+
+.alert-bar > * {
+  pointer-events: auto;
+}
+
+.alert-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-left: 5px solid var(--color-warn);
+  border-radius: var(--radius-control);
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+.alert-chip.sev-1 {
+  border-left-color: var(--color-sage-deep);
+}
+
+.alert-chip.sev-3 {
+  border-left-color: var(--color-danger);
+}
+
+.alert-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-more {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+
+@media (min-width: 720px) {
+  .alert-bar {
+    left: auto;
+    width: 400px;
+    top: calc(72px + env(safe-area-inset-top));
+  }
+  .alert-bar.is-navigating {
+    top: calc(var(--space-3) + 60px + env(safe-area-inset-top));
+  }
+}
+
+@media (min-width: 1024px) {
+  .alert-bar {
+    left: calc(440px + var(--space-6));
+    right: auto;
+  }
+  .alert-bar.is-navigating {
+    left: auto;
+    right: var(--space-3);
+    top: calc(110px + env(safe-area-inset-top));
+  }
+}
