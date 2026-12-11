@@ -657,12 +657,12 @@ body.sheet-open .dock {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 72px;
+  min-height: 80px;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-card);
-  background: var(--color-sage-deep);
+  background: var(--color-navy);
   color: var(--color-on-navy);
-  box-shadow: var(--shadow-raised);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
 }
 
 .nav-banner .maneuver {
@@ -675,19 +675,24 @@ body.sheet-open .dock {
   min-width: 0;
 }
 
+/* app/design.md 5: the distance in hero size, the street below */
 .nav-banner-text strong {
-  font-size: var(--text-xl, 22px);
-  line-height: 1.15;
+  font-size: var(--text-hero);
+  font-weight: var(--weight-heavy);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-head);
+  line-height: 1.05;
 }
 
 .nav-banner-text span {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--text-md, 16px);
+  color: var(--color-on-navy);
+  font-size: var(--text-md);
 }
 
 .nav-then {
-  opacity: 0.85;
+  color: var(--color-muted-on-navy);
   font-size: var(--text-sm);
 }
 
@@ -702,9 +707,9 @@ body.sheet-open .dock {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
   border-radius: var(--radius-card);
-  background: var(--color-card);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-raised);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
 }
 
 .nav-bottom-text {
@@ -717,8 +722,9 @@ body.sheet-open .dock {
 }
 
 .nav-bottom-text strong {
-  font-size: var(--text-xl, 22px);
-  color: var(--color-ok);
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-teal);
 }
 
 .nav-next {
@@ -726,16 +732,22 @@ body.sheet-open .dock {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-muted);
+  color: var(--color-muted-on-navy);
   font-size: var(--text-sm);
 }
 
+/* End: a separate action in danger text (app/design.md 5), never a fill next to the trip */
 .nav-bottom .nav-end {
   flex: none;
   min-width: 72px;
-  background: var(--color-danger);
-  color: var(--color-on-navy);
-  border-color: var(--color-danger);
+  border-color: var(--color-danger-on-navy);
+  background: transparent;
+  color: var(--color-danger-on-navy);
+  box-shadow: none;
+}
+
+.nav-bottom .nav-end:hover:not(:disabled) {
+  background: var(--color-navy-soft);
 }
 
 .nav-side {
@@ -755,13 +767,13 @@ body.sheet-open .dock {
   z-index: 21;
   transform: translateX(-50%);
   padding: var(--space-2) var(--space-4);
-  border-radius: 999px;
-  background: var(--color-ink);
-  color: var(--color-card);
+  border-radius: var(--radius-chip);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-  box-shadow: var(--shadow-raised);
+  box-shadow: var(--shadow-float);
   animation: rise-in var(--motion-base) var(--motion-ease);
 }
 
@@ -787,12 +799,11 @@ body.sheet-open .dock {
   bottom: calc(100px + env(safe-area-inset-bottom));
   z-index: 22;
   overflow: hidden;
-  padding: var(--space-4) var(--space-4) var(--space-4);
+  padding: var(--space-5);
   border-radius: var(--radius-card);
-  background: var(--color-card);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-raised);
-  border-top: 4px solid var(--color-orange);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
   animation: rise-in var(--motion-base) var(--motion-ease);
 }
 
@@ -801,7 +812,10 @@ body.sheet-open .dock {
 }
 
 .reroute-reason {
-  font-weight: var(--weight-medium);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-head);
 }
 
 .reroute-actions {
@@ -819,7 +833,7 @@ body.sheet-open .dock {
   right: 0;
   bottom: 0;
   height: 3px;
-  background: var(--color-orange-deep);
+  background: var(--color-teal);
   transform-origin: left;
   transition: transform 250ms linear;
 }
@@ -910,12 +924,11 @@ body.sheet-open .dock {
   right: calc(var(--space-3) + env(safe-area-inset-right));
   bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
   z-index: 21;
-  padding: var(--space-4);
+  padding: var(--space-5);
   border-radius: var(--radius-card);
-  background: var(--color-card);
+  background: var(--color-page);
   color: var(--color-ink);
-  box-shadow: var(--shadow-raised);
-  border-top: 4px solid var(--color-sage);
+  box-shadow: var(--shadow-float);
   animation: rise-in var(--motion-base) var(--motion-ease);
 }
 
@@ -925,7 +938,8 @@ body.sheet-open .dock {
 
 .arrival-title {
   font-weight: var(--weight-bold);
-  font-size: var(--text-lg, 18px);
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-head);
 }
 
 .arrival-actions {
@@ -949,7 +963,6 @@ body.sheet-open .dock {
 }
 
 .arrival-card.is-due {
-  border-top-color: var(--color-orange);
   animation: arrival-pulse 1.6s ease-in-out infinite;
 }
 
@@ -998,10 +1011,9 @@ body.sheet-open .dock {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 40px;
+  min-height: 44px;
   padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-left: 5px solid var(--color-warn);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-card);
   color: var(--color-ink);
@@ -1012,12 +1024,22 @@ body.sheet-open .dock {
   cursor: pointer;
 }
 
-.alert-chip.sev-1 {
-  border-left-color: var(--color-sage-deep);
+/* severity as a small square beside the words (never colour alone): info teal, warning warn, danger red */
+.alert-chip::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--color-warn);
 }
 
-.alert-chip.sev-3 {
-  border-left-color: var(--color-danger);
+.alert-chip.sev-1::before {
+  background: var(--color-teal-deep);
+}
+
+.alert-chip.sev-3::before {
+  background: var(--color-danger);
 }
 
 .alert-text {
@@ -1069,4 +1091,32 @@ body.sheet-open .dock {
   white-space: normal;
   max-width: calc(100% - 32px);
   text-align: center;
+}
+
+/* buttons on the navy navigation surfaces (app/design.md 5): orange primary stays, the rest is a teal outline, text
+   buttons are teal, focus rings 3 px teal */
+.nav-banner .button:not(.button-primary),
+.nav-bottom .button:not(.button-primary):not(.nav-end),
+.reroute-card .button:not(.button-primary) {
+  border-color: var(--color-teal);
+  background: transparent;
+  color: var(--color-on-navy);
+  box-shadow: none;
+}
+
+.nav-banner .button:not(.button-primary):hover:not(:disabled),
+.nav-bottom .button:not(.button-primary):not(.nav-end):hover:not(:disabled),
+.reroute-card .button:not(.button-primary):hover:not(:disabled) {
+  background: var(--color-navy-soft);
+}
+
+.reroute-card .button-text {
+  border-color: transparent;
+  color: var(--color-teal);
+}
+
+.nav-banner :focus-visible,
+.nav-bottom :focus-visible,
+.reroute-card :focus-visible {
+  outline: 3px solid var(--color-focus-on-navy);
 }

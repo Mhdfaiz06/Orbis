@@ -1,6 +1,7 @@
 // 5.3 Trip: next stop with Navigate, live position (when the server tracks it), conditions, suggested changes
 // (Apply / Decline), "I'm running late", check-up, notifications and the simulator drawer. Every part is gated by
 // capabilities, so an old backend shows only the v1 parts (next stop by the clock, conditions, proposals, delay).
+import { Facts } from "../../ui/Facts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PlannerError } from "@shared/api";
 import { changeLine } from "@shared/editor/diff";
@@ -208,15 +209,14 @@ function NextStopCard({ itinerary, live, clock, liveError }: { itinerary: Itiner
             {atStop ? "You are at " : ""}
             {target.visit.name}
           </p>
-          <p className="small">
-            Day {target.day} · planned <span className="mono">{target.visit.arrival}</span>
-            {live?.eta_next && !atStop && (
-              <>
-                {" "}
-                · arriving about <span className="mono" data-testid="eta-next">{live.eta_next}</span>
-              </>
-            )}
-          </p>
+          <Facts
+            className="small"
+            items={[
+              `Day ${target.day}`,
+              <>Planned <span className="mono">{target.visit.arrival}</span></>,
+              live?.eta_next && !atStop && <>Arriving about <span className="mono" data-testid="eta-next">{live.eta_next}</span></>,
+            ]}
+          />
           <a className="button button-sage button-block navigate" href={navigateUrl(target.visit.lat, target.visit.lon)} target="_blank" rel="noopener noreferrer" data-testid="navigate">
             Navigate in Google Maps
           </a>

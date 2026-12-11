@@ -509,3 +509,26 @@ body.sheet-open {
   margin-bottom: var(--space-3);
   border-radius: var(--radius-card);
 }
+
+/* a row of short facts: space and a hairline between them, never middle dots (Facts.tsx) */
+.facts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts-row > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.facts-row > li + li {
+  margin-left: var(--space-2);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--color-line);
+}

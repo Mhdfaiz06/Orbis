@@ -9,7 +9,7 @@ export function stopsOf(day: Day, activeId: string | null = null): MapStop[] {
     lat: v.lat,
     lon: v.lon,
     label: String(i + 1),
-    title: `${i + 1}. ${v.name}, ${v.arrival}–${v.departure}`,
+    title: `${i + 1}. ${v.name}, ${v.arrival} to ${v.departure}`,
     done: (v.status ?? "planned") !== "planned",
     active: v.poi_id === activeId,
   }));
@@ -22,13 +22,13 @@ export interface Summary {
   next: string | null;
 }
 
-/** Peek line: "Day 1 · Thu 19 Dec", "5 stops · 09:00–17:10 · 2 h 10 min driving", next stop by the app clock. */
+/** Peek line: "Day 1 · Thu 19 Dec", "5 stops from 09:00 to 17:10, 2 h 10 min driving", next stop by the app clock. */
 export function summaryOf(itinerary: Itinerary, day: Day, nowDate: string, nowTime: string): Summary {
   const first = day.visits[0];
   const last = day.visits[day.visits.length - 1];
-  const span = first && last ? ` · ${first.arrival}–${last.departure}` : "";
+  const span = first && last ? ` from ${first.arrival} to ${last.departure}` : "";
   const stops = `${day.visits.length} ${day.visits.length === 1 ? "stop" : "stops"}`;
-  const driving = day.totals.travel_minutes > 0 ? ` · ${duration(day.totals.travel_minutes)} driving` : "";
+  const driving = day.totals.travel_minutes > 0 ? `, ${duration(day.totals.travel_minutes)} driving` : "";
   let next: string | null = null;
   if (day.date === nowDate) {
     const upcoming = day.visits.find((v) => (v.status ?? "planned") === "planned" && toMinutes(v.arrival) >= toMinutes(nowTime));

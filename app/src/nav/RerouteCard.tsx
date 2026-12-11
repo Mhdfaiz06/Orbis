@@ -30,9 +30,9 @@ export default function RerouteCard({ offer, busy, onAccept, onKeep }: Props) {
 
   return (
     <section className="reroute-card" role="alertdialog" aria-labelledby="reroute-reason" data-testid="reroute-card" data-kind={offer.kind}>
-      <p className="reroute-reason" id="reroute-reason">
+      <h2 className="reroute-reason" id="reroute-reason">
         {offer.reason}
-      </p>
+      </h2>
       {(offer.delta || offer.detail) && (
         <p className="small reroute-meta">
           {offer.delta && <strong data-testid="reroute-delta">{offer.delta}</strong>}

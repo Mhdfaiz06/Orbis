@@ -19,6 +19,7 @@ import type { Editor } from "@shared/editor/useEditor";
 import { categoryLabel, duration, longDate, rupees } from "@shared/format";
 import type { Day, FeatureName, HourWeather, Itinerary, Visit } from "@shared/types";
 import { SKY_ICON, hourAt, isWet, skyOfHour, skyText } from "@shared/weatherView";
+import { Facts } from "../../ui/Facts";
 import { Icon } from "../../shell/icons";
 import { hrefFor } from "../../shell/routes";
 import EmptyState from "../../shell/EmptyState";
@@ -128,9 +129,16 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
       <div className="itinerary-head">
         <div>
           <h1 className="screen-title">{title ?? "Itinerary"}</h1>
-          <p className="muted small trip-totals" data-testid="trip-totals">
-            {stops} stops · {itinerary.days.length} {itinerary.days.length === 1 ? "day" : "days"} · {duration(itinerary.totals.travel_minutes)} driving · {rupees(itinerary.totals.cost)} entry
-          </p>
+          <Facts
+            className="muted small trip-totals"
+            testId="trip-totals"
+            items={[
+              `${stops} stops`,
+              `${itinerary.days.length} ${itinerary.days.length === 1 ? "day" : "days"}`,
+              `${duration(itinerary.totals.travel_minutes)} driving`,
+              `${rupees(itinerary.totals.cost)} entry`,
+            ]}
+          />
         </div>
         <button type="button" className="button button-small" onClick={() => setHistory(true)} data-testid="open-history">
           History
@@ -259,10 +267,12 @@ function DayList({ day, editor, readOnly, onActions, hours }: { day: Day; editor
 
   return (
     <section className="day-list" aria-label={`Day ${day.day}`} data-testid={`day-list-${day.day}`}>
-      <p className="day-summary small muted" data-testid="day-totals">
-        Day {day.day}: {day.visits.length} stops · {duration(day.totals.travel_minutes)} driving · {rupees(day.totals.cost)} entry
-        {last ? ` · ends ${last.departure}` : ""}
-      </p>
+      {/* the sheet's header already says the day's stops, hours and driving: this line adds only what it does not */}
+      <Facts
+        className="day-summary small muted"
+        testId="day-totals"
+        items={[`${rupees(day.totals.cost)} entry on day ${day.day}`, last && <>Ends at <span className="mono">{last.departure}</span></>]}
+      />
       {day.visits.length === 0 && <p className="card muted">No stops on this day.</p>}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
@@ -318,17 +328,21 @@ function StopCard({ visit, index, day, count, editor, readOnly, hour, onActions 
           <p className="stop-name" data-testid="stop-name">
             {visit.name}
           </p>
-          <p className="stop-meta small">
-            <span className="mono">
-              {visit.arrival}–{visit.departure}
-            </span>{" "}
-            · {categoryLabel(visit.category)} · {duration(visit.stay_minutes)}
-            {hour && <StopWeather hour={hour} />}
-          </p>
-          <p className="stop-meta small muted">
-            {visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known"}
-            {visit.locked ? " · Locked" : ""}
-          </p>
+          <Facts
+            className="stop-meta small"
+            items={[
+              <span className="mono">
+                {visit.arrival} to {visit.departure}
+              </span>,
+              categoryLabel(visit.category),
+              duration(visit.stay_minutes),
+              hour && <StopWeather hour={hour} />,
+            ]}
+          />
+          <Facts
+            className="stop-meta small muted"
+            items={[visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known", visit.locked && "Locked"]}
+          />
         </div>
         {!readOnly && (
           <div className="stop-tools">
@@ -387,7 +401,6 @@ function StopWeather({ hour }: { hour: HourWeather }) {
   const text = skyText(sky, hour.temp_c);
   return (
     <span className={`stop-weather${isWet(sky) ? " weather-wet" : ""}`} data-testid="stop-weather" data-sky={sky} title={`${text} when you arrive`}>
-      {" · "}
       <Icon name={SKY_ICON[sky]} size={14} />
       {text}
     </span>

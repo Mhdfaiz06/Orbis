@@ -1,4 +1,5 @@
 // Sheets of the Itinerary screen: what to do with a stop, replacement suggestions after a removal, and history.
+import { Facts } from "../../ui/Facts";
 import { useEffect, useState } from "react";
 import { PlannerError } from "@shared/api";
 import { changeLine, diffItineraries } from "@shared/editor/diff";
@@ -40,9 +41,10 @@ export function StopSheet({ editor, itinerary, visit, day, onClose, showPlace = 
     <Sheet title={visit.name} onClose={onClose} testId="stop-sheet">
       {view === "menu" && (
         <div className="sheet-menu">
-          <p className="muted small sheet-sub">
-            Day {day} · {visit.arrival}–{visit.departure} · {categoryLabel(visit.category)}
-          </p>
+          <Facts
+            className="muted small sheet-sub"
+            items={[`Day ${day}`, <span className="mono">{visit.arrival} to {visit.departure}</span>, categoryLabel(visit.category)]}
+          />
           {showPlace && <PlaceDetails poiId={visit.poi_id} date={itinerary.days.find((d) => d.day === day)?.date ?? itinerary.days[0].date} />}
           {visit.locked && <p className="small">This stop is locked, so it cannot be moved or removed.</p>}
           <button type="button" className="menu-item" onClick={() => remove(true)} disabled={visit.locked} data-testid="action-replace">
