@@ -174,3 +174,87 @@ throwaway ledger path before anything imports the backend (`load_dotenv` never o
 test directory; the app's e2e backends (`app/tests/helpers.mjs`, `app/tests/pwa.mjs`) get the same variables. After
 the fix the evaluation tests and the full suite ran with the real ledger file byte-identical before and after.
 These 27 calls are real usage and stay in this month's ledger.
+
+## Real check with Faiz's key (after the tests; limit 5 calls)
+
+Backend on this branch (`scripts/start-real.sh`, memory store, ledger in `.state/places_ledger.sqlite3`), one place,
+KDHP Tea Museum (`munnar_063`). Google HTTP calls counted from the backend log; ledger rows below.
+
+| Step | Google HTTP calls | Result |
+|---|---|---|
+| Open the stop sheet | 2: `places:searchText` (IDs Only, free) + `places/{id}` G1-G4 (Enterprise) | answered within 3 s from our data ("pending"); the lookup finished in the background |
+| Open it again | 0 | `cache: hit` |
+| Refresh details | 1: `places/{id}` G1-G4 (Enterprise) | `refused: null` |
+| Refresh details again | 0 | `refused: rate_limited`, button state rate_limited, again in 60 min |
+| `GET /api/places/munnar_063/facts` | 0 | hours, status, Maps link, address (expire 2026-12-18) and rating, count, phone, website (expire 2027-01-10) from Google; entry fee from our data file; attribution "Google Maps" |
+
+**3 calls in total.** Ledger, high tier: 27 before (the incident above), **29 after**, cap 700; mid and low 0.
+Ledger rows: `12:08:25 G0 ids_only sheet_open ok 1422 ms`, `12:08:26 G1,G2,G3,G4 enterprise sheet_open ok 1296 ms`,
+`12:08:32 G1,G2,G3,G4 enterprise refresh ok 1437 ms`.
+
+Before/after for one sheet open of a new place: 2 calls before (Text Search **Pro** + Place Details **Enterprise +
+Atmosphere**), 2 calls after (Text Search **IDs Only, free** + Place Details **Enterprise**); reopening within 7 days:
+0 before and after; a 3-day plan: 0 Google calls before (facts never reached the plan), one details call per stop
+after (plan commit, G1-G3, background), 0 for unplanned candidates.
+
+## Tests run (all on this branch)
+
+| Suite | Result |
+|---|---|
+| Backend `pytest` (whole repo, includes `evaluation/`) | **1036 passed**; the real ledger file was byte-identical before and after |
+| New: `tests/backend/test_places_budget.py` | 8 passed (masks, tiers, monthly cap, Kerala month roll-over, daily cap, tight budget, ledger survives restart, budget route after restart) |
+| New: `tests/backend/test_places_policy.py` | 19 passed (missing groups only, plan commit groups, 20 concurrent -> 1 call, 10 cached sheets -> 0 calls, no-match 30 days, stale shown and ranked low, purge after 30 days, no review text, TTL clamp, no key, refresh rate limit, location mismatch, fetch engine has no details calls, hours/margin/stricter window, closed excluded, rating smoothing, plan calls only for its stops, closed place left out and handed to the monitor, Google hours in the next plan and in the replan's change lines) |
+| Shared unit (`dashboard: npm run test:unit`) | 63 passed on the committed tree (2 new place-facts tests) |
+| App: screens (mock) | 32 passed on the committed tree (2 new: badges/stale/unverified/Refresh/budget line; paused budget) |
+| App: shell 13, mock journey 1, backend journeys 2, simulation flow 2, PWA 8, panel 4 | all passed |
+
+Flaky once (passed on rerun): screens "reroute" (an off-route card came first; seen in phase E too).
+The PWA "push message" test that failed once before this phase passed in this run.
+
+## Acceptance G1-G14
+
+| # | Result | Evidence |
+|---|---|---|
+| G1 one details call per planned stop, none for unplanned | PASS (fake) | test_plan_uses_stored_facts...: calls == distinct stops, all G1-G3 |
+| G2 reopening the same stops the same day: zero calls | PASS | fake test (10 sheets) and the real check (reopen: 0) |
+| G3 never reviews, photos, atmosphere | PASS | mask builder raises on them; every fake call asserts it; `reservable` removed |
+| G4 monthly caps per tier enforced and persisted | PASS | budget tests incl. restart; real ledger survived backend restarts (27 -> 29) |
+| G5 budget exhausted or no key: plans and saved/free data with a message | PASS | no-key tests; paused budget screen test; planning reads stored facts only |
+| G6 every fact shows source and age; Google attribution | PASS (mock UI) | screens test; real facts carry source/fetched_at/expires_at; attribution "Google Maps" |
+| G7 Refresh works, rate limited, explains when disabled | PASS | real check (ok, then rate_limited); screens tests (ready, rate_limited, paused) |
+| G8 permanently closed: excluded and proposed for removal | PASS (fake) | closed place left out of the next plan; a `google_places` closure is added for the monitor |
+| G9 Google hours drive the window; unverified hours add the margin | PASS (fake) | unit tests; next plan keeps visits inside Google's 10:00-16:00 |
+| G10 rating through the smoothed score; no rating neutral | PASS | smoothing tests; documented above |
+| G11 plans store the facts snapshot; replans reuse it; changes reported | PASS (fake) | `place_data` on visits; replan warning "opening hours are now 10:00-16:00" |
+| G12 TTLs within terms; place ids kept; no review text | PASS | TTL clamp test, purge test, review-text test |
+| G13 fetch engine: no details calls; data files not overwritten | PASS | source check test; fetch engine not run; `data/*_pois.json` untouched |
+| G14 authorship, no trailers, no secrets; earlier suites pass | PASS | commits by mhdfaiz only, no trailers; suites above |
+
+## Defaults picked
+
+- Caps under the **global** free quotas (700 / 3,500 / 8,000); the India price list would allow about 7x more.
+- Every Google field is kept at most 30 days (only coordinates have an explicit 30-day rule in what could be read);
+  the place id is kept permanently.
+- Stale Google data ranks below OpenStreetMap and Wikidata but above our data file.
+- The 30-minute margin applies only to places that have a facts record; places never looked up plan as before.
+- Temporarily closed places are left out of new plans (Google gives no reopening date).
+- "Refresh details" no longer needs the monitor token (it is the traveller's button); it is rate limited per place
+  and per client, and budgeted.
+- Sheet open asks for all four groups (they share the Enterprise tier, so contact costs nothing extra).
+- The demo (`scripts/start-all.sh --demo`) does not blank the key: with a key in `.env` it looks up planned stops
+  within the caps. Use a separate `.env` or unset the key for a fully offline demo.
+
+## Cut (spec cut order)
+
+- Price-level budget filter. Not built.
+
+## Not verified / not run
+
+- The Service Specific Terms text itself (the page could not be read); the Policies page was used.
+- Which price list (global or India) applies to Faiz's billing account.
+- The monitor turning a Google `CLOSED_PERMANENTLY` into a removal proposal end to end with the real monitor loop
+  (the closure hand-off is tested; the proposal path is the existing, tested closure path).
+- Postgres ledger (`PostgresLedger`) against a real database; the SQLite and in-memory ledgers are tested.
+- Live navigation's day-of-travel lookup on a phone (tested only through the route with fakes).
+- The dashboard's e2e scripts (they need a backend started by hand).
+- The weather chip work from the previous session is still uncommitted in this worktree and is not part of this PR.
