@@ -13,12 +13,14 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Suspense, lazy, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { changeSummary, diffItineraries } from "@shared/editor/diff";
 import type { Editor } from "@shared/editor/useEditor";
 import { categoryLabel, duration, longDate, rupees } from "@shared/format";
 import type { Day, FeatureName, HourWeather, Itinerary, Visit } from "@shared/types";
 import { SKY_ICON, hourAt, isWet, skyOfHour, skyText } from "@shared/weatherView";
 import { Facts } from "../../ui/Facts";
+import { CategoryIcon } from "../../ui/CategoryIcon";
 import { Icon } from "../../shell/icons";
 import { hrefFor } from "../../shell/routes";
 import EmptyState from "../../shell/EmptyState";
@@ -98,8 +100,25 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
     home?.setDay(d);
   };
   const [mapSize, setMapSize] = useState<MapSize>("half");
-  const [sheet, setSheet] = useState<{ visit: Visit; day: number; index: number } | null>(null);
+  const [sheet, setSheetState] = useState<{ visit: Visit; day: number; index: number } | null>(null);
   const [history, setHistory] = useState(false);
+
+  // app/design.md 7, "expand the same element": opening a stop, its card becomes the sheet in one shared-element
+  // transition (View Transitions API); without it, or with reduced motion, the sheet simply opens. Closing is plain.
+  const setSheet = (next: { visit: Visit; day: number; index: number } | null) => {
+    if (!next) return setSheetState(null);
+    const { visit } = next;
+    const open = () => flushSync(() => setSheetState(next));
+    const doc = document as Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
+    const card = document.querySelector<HTMLElement>(`[data-testid="stop-${visit.poi_id}"] .stop-card`);
+    if (!card || !doc.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return open();
+    card.style.setProperty("view-transition-name", "stop-focus");
+    const t = doc.startViewTransition(() => {
+      card.style.removeProperty("view-transition-name");
+      open();
+    });
+    void t.finished.finally(() => card.style.removeProperty("view-transition-name"));
+  };
   const readOnly = isPastTrip(itinerary, today);
   const day = itinerary.days.find((d) => d.day === dayNumber) ?? itinerary.days[0];
   const stops = itinerary.days.reduce((n, d) => n + d.visits.length, 0);
@@ -348,7 +367,10 @@ function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, on
               <span className="mono">
                 {visit.arrival} to {visit.departure}
               </span>,
-              categoryLabel(visit.category),
+              <>
+                <CategoryIcon category={visit.category} />
+                {categoryLabel(visit.category)}
+              </>,
               duration(visit.stay_minutes),
               hour && <StopWeather hour={hour} />,
             ]}

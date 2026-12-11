@@ -70,7 +70,7 @@ export default function LeafletView(props: MapViewProps) {
     for (const s of props.stops) {
       const style = ""; // navy disc, cream number, sage ring (app/design.md 6, styled in CSS)
       const marker = L.marker([s.lat, s.lon], {
-        icon: L.divIcon({ className: `map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}`, html: `<span style="${style}" data-testid="map-stop">${escapeHtml(s.label)}</span>`, iconSize: [28, 28] }),
+        icon: L.divIcon({ className: `map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}${s.changed ? " is-changed" : ""}`, html: `<span style="${style}" data-testid="map-stop">${escapeHtml(s.label)}</span>`, iconSize: [28, 28] }),
         title: s.title,
         keyboard: true,
       }).addTo(group);

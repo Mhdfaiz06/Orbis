@@ -1,13 +1,17 @@
-// Map styles. Vector: OpenFreeMap "liberty" (free, no key, OpenStreetMap data; attribution shown), or any style URL in
+// Map styles. Vector: OpenFreeMap "positron" (light) or "fiord" (dark) (free, no key, OpenStreetMap data; attribution shown), or any style URL in
 // VITE_MAP_STYLE_URL (e.g. a MapTiler style with its key: the key lives in .env, never in the code). If the vector
 // style does not load, MapLibre falls back to plain OpenStreetMap raster tiles.
 import type { StyleSpecification } from "maplibre-gl";
 
-export const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+// app/design.md 6: a muted, desaturated base so the teal route and the markers are the loudest things: OpenFreeMap
+// "positron" in light, "fiord" (navy) in dark. VITE_MAP_STYLE_URL / VITE_MAP_STYLE_URL_DARK override them.
+export const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
+export const OPENFREEMAP_STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord";
 
-export function vectorStyleUrl(): string {
-  const configured = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined)?.trim();
-  return configured || OPENFREEMAP_STYLE;
+export function vectorStyleUrl(theme: "light" | "dark" = "light"): string {
+  const env = import.meta.env as Record<string, string | undefined>;
+  const configured = (theme === "dark" ? env.VITE_MAP_STYLE_URL_DARK : env.VITE_MAP_STYLE_URL)?.trim();
+  return configured || (theme === "dark" ? OPENFREEMAP_STYLE_DARK : OPENFREEMAP_STYLE);
 }
 
 export const RASTER_STYLE: StyleSpecification = {

@@ -521,6 +521,18 @@ export class MockBackend implements EditBackend {
         summary = `Replanned the rest of day ${day.day} from here`;
         break;
       }
+      case "reorder_day": {
+        // the route overview's Reroute: the day's stops in the given order (all of them, as the real backend asks)
+        const day = it.days.find((d) => d.day === req.day);
+        const order = req.order ?? [];
+        if (!day || order.length !== day.visits.length || !day.visits.every((v) => order.includes(v.poi_id))) {
+          throw new PlannerError(`The new order must list exactly the stops of day ${req.day}.`, "input");
+        }
+        day.visits.sort((a, b) => order.indexOf(a.poi_id) - order.indexOf(b.poi_id));
+        touched = [day.day];
+        summary = `Reordered day ${day.day}`;
+        break;
+      }
       case "mark_status": {
         const { visit } = findVisit(it, req.poi_id);
         visit.status = req.status ?? "planned";

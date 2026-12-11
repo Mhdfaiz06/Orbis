@@ -21,6 +21,7 @@ import type { Alert, AlertAction } from "@shared/types";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
 import RerouteCard from "../nav/RerouteCard";
+import RouteOverview from "../nav/RouteOverview";
 import { useRerouteOffers } from "../nav/useRerouteOffers";
 import { useVoice, voiceSupported } from "../nav/useVoice";
 import { useWakeLock } from "../pwa/wakeLock";
@@ -76,7 +77,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   }, [itinerary, home?.day, now]);
 
   const padding: MapPadding = { top: window.innerWidth < 720 ? 116 : 64, right: 0, bottom: covered.bottom, left: covered.left };
-  const stops = useMemo(() => (day ? stopsOf(day, home?.focus?.poiId ?? null) : []), [day, home?.focus?.poiId]);
+  const stops = useMemo(() => (day ? stopsOf(day, home?.focus?.poiId ?? null, home?.changed ?? []) : []), [day, home?.focus?.poiId, home?.changed]);
   const route = useMemo(() => (day?.route && day.route.geometry.coordinates.length > 1 ? (day.route.geometry.coordinates as [number, number][]) : null), [day]);
   const summary = itinerary && day ? summaryOf(itinerary, day, datePart(now), timePart(now)) : null;
 
@@ -122,6 +123,17 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   };
   useWakeLock(nav.active); // keep the screen on while navigating (the app must stay in front)
   const start = features.navigation && itinerary && !nav.active ? startState(itinerary, datePart(now), timePart(now)) : null;
+  const [overview, setOverview] = useState(false);
+  const [routeNote, setRouteNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!routeNote) return;
+    const t = window.setTimeout(() => setRouteNote(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [routeNote]);
+  const [overviewStops, setOverviewStops] = useState<{ id: string; lat: number; lon: number }[]>([]);
+  useEffect(() => {
+    if (!nav.active) setOverview(false);
+  }, [nav.active]);
   const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
 
   const choose = (id: TabId) => {
@@ -140,13 +152,13 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
     >
       <div className="home-map">
         <MapView
-          route={nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
+          route={overview ? null : nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
           passed={nav.active ? (nav.preview && !nav.leg ? nav.preview.line : nav.progress?.passed ?? null) : null}
-          stops={navStops}
-          start={itinerary?.start ?? null}
+          stops={overview ? overviewStops.map((s, i) => ({ id: s.id, lat: s.lat, lon: s.lon, label: String(i + 1), title: `${i + 1}` })) : navStops}
+          start={overview && nav.position ? { lat: nav.position.lat, lon: nav.position.lon } : itinerary?.start ?? null}
           colour={ROUTE_COLOUR}
           textColour={tokens.color["on-navy"]}
-          mode={nav.active ? "navigate" : "overview"}
+          mode={nav.active && !overview ? "navigate" : "overview"}
           position={nav.active ? nav.position : simCar}
           followMs={nav.active ? nav.fixMs : 1000}
           recenterKey={recenterKey}
@@ -242,6 +254,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           voiceNote={mode === "sim" && clockSpeed > VOICE_MAX_SPEED ? `Voice is off above ${VOICE_MAX_SPEED}x.` : null}
           sim={mode === "sim" && simulator ? { speed: clockSpeed, paused: !!simClock?.clock.paused, setSpeed: (x) => void simulator.setClock({ speed: x, paused: false }).then((st) => setSimClock(st.clock)) } : null}
           onReroute={reroute.offer ? undefined : reroute.manual}
+          onOverview={today && itinerary ? () => setOverview(true) : undefined}
         />
       )}
       {nav.active && nav.arrival && !nav.leg && (
@@ -264,12 +277,30 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           onEnd={nav.end}
         />
       )}
+      {nav.active && overview && today && itinerary && (
+        <RouteOverview
+          itinerary={itinerary}
+          day={today}
+          nextId={nav.leg?.to_poi_id ?? null}
+          onClose={() => setOverview(false)}
+          onRerouted={() => {
+            void nav.resend();
+            setRouteNote("Route changed. The drive follows the new order.");
+          }}
+          onPreview={setOverviewStops}
+        />
+      )}
       {nav.active && reroute.offer && (
         <RerouteCard offer={reroute.offer} busy={reroute.busy} onAccept={() => void reroute.accept()} onKeep={(auto) => void reroute.keep(auto)} />
       )}
       {nav.active && nav.notice && (
         <div className="nav-toast nav-notice nav-notice-start" role="status" data-testid="nav-notice">
           {nav.notice}
+        </div>
+      )}
+      {nav.active && routeNote && (
+        <div className="nav-toast nav-notice" role="status" data-testid="route-notice">
+          {routeNote}
         </div>
       )}
       {nav.active && reroute.notice && (

@@ -3,7 +3,7 @@ import { duration, longDate, toMinutes } from "@shared/format";
 import type { Day, Itinerary } from "@shared/types";
 import type { MapStop } from "../map/types";
 
-export function stopsOf(day: Day, activeId: string | null = null): MapStop[] {
+export function stopsOf(day: Day, activeId: string | null = null, changed: string[] = []): MapStop[] {
   return day.visits.map((v, i) => ({
     id: v.poi_id,
     lat: v.lat,
@@ -12,6 +12,7 @@ export function stopsOf(day: Day, activeId: string | null = null): MapStop[] {
     title: `${i + 1}. ${v.name}, ${v.arrival} to ${v.departure}`,
     done: (v.status ?? "planned") !== "planned",
     active: v.poi_id === activeId,
+    changed: changed.includes(v.poi_id),
   }));
 }
 

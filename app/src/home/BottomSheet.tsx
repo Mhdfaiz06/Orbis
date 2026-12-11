@@ -66,7 +66,11 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
   const move = (e: React.PointerEvent) => {
     const s = start.current;
     if (!s) return;
-    const h = Math.max(snapHeight("peek", vh) * 0.6, Math.min(snapHeight("full", vh), s.h + (s.y - e.clientY)));
+    // rubber band (app/design.md 7): past either end the sheet follows at 40 % of the overshoot, then springs back
+    const raw = s.h + (s.y - e.clientY);
+    const top = snapHeight("full", vh);
+    const bottom = snapHeight("peek", vh) * 0.6;
+    const h = raw > top ? top + (raw - top) * 0.4 : raw < bottom ? bottom - (bottom - raw) * 0.4 : raw;
     if (Math.abs(e.clientY - s.y) > 4) setDrag(h);
     s.lastY = e.clientY;
     s.lastT = performance.now();

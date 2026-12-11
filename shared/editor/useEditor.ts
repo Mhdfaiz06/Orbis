@@ -92,6 +92,7 @@ export function useEditor(backend: EditBackend | null, initial: Itinerary | null
 
   /** Show a new head; keep the diff baseline if one is open, else start one from `before`. */
   const adopt = useCallback((next: Itinerary, before: Itinerary, showDiff: boolean) => {
+    current.current = next; // at once, so an edit sent right after this one carries the new base_version
     setItinerary(next);
     setRedo([]);
     setDiff((open) => {

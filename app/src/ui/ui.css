@@ -542,3 +542,8 @@ body.sheet-open {
   width: 1px;
   background: var(--color-line);
 }
+
+.category-icon {
+  flex: none;
+  color: var(--color-sage-deep);
+}

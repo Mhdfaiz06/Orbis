@@ -6,6 +6,7 @@ import maplibregl, { type GeoJSONSource, type Map as MlMap, type Marker } from "
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
 import { RASTER_STYLE, STYLE_TIMEOUT_MS, vectorStyleUrl } from "./style";
+import { currentTheme, useTheme } from "../shell/theme";
 import { DEFAULT_CENTRE, lineOf, type LonLat, type MapViewProps } from "./types";
 
 const NAV_ZOOM = 17;
@@ -53,6 +54,8 @@ export default function MapLibreView(props: MapViewProps) {
   const glide = useRef<number | null>(null);
   const shown = useRef<{ lat: number; lon: number; heading: number } | null>(null);
   const userPanned = useRef(false);
+  const theme = useTheme();
+  const shownTheme = useRef(theme);
   const latest = useRef(props);
   latest.current = props;
 
@@ -61,7 +64,7 @@ export default function MapLibreView(props: MapViewProps) {
     if (!host.current) return;
     const m = new maplibregl.Map({
       container: host.current,
-      style: vectorStyleUrl(),
+      style: vectorStyleUrl(currentTheme()),
       center: [DEFAULT_CENTRE.lon, DEFAULT_CENTRE.lat],
       zoom: 11,
       attributionControl: { compact: true },
@@ -140,7 +143,7 @@ export default function MapLibreView(props: MapViewProps) {
     }
     for (const s of p.stops) {
       // navy disc, cream number, sage ring; done = sage; next = orange ring (app/design.md 6, styled in home.css)
-      const el = pin(`map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}`, s.label);
+      const el = pin(`map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}${s.changed ? " is-changed" : ""}`, s.label);
       el.title = s.title;
       el.setAttribute("role", "button");
       el.setAttribute("aria-label", s.title);
@@ -168,6 +171,14 @@ export default function MapLibreView(props: MapViewProps) {
     pts.forEach((c) => b.extend(c));
     m.fitBounds(b, { padding: safePadding(m, p), maxZoom: 14, duration: instant || p.reducedMotion ? 0 : 600 });
   }
+
+  // light or dark base map (app/design.md 6): a new style; "style.load" puts the route, stops and circles back
+  useEffect(() => {
+    const m = map.current;
+    if (!m || shownTheme.current === theme) return;
+    shownTheme.current = theme;
+    if (ready.current) m.setStyle(vectorStyleUrl(theme));
+  }, [theme]);
 
   // route, stops, colours
   useEffect(draw, [props.route, props.passed, props.stops, props.start, props.colour, props.textColour, props.circles]);

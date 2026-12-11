@@ -1125,9 +1125,31 @@
   animation: drop-in var(--motion-slow) var(--motion-spring);
 }
 
-/* stop cards fade up one after another on first show of a day (max 8) */
+/* stop cards reveal with a mask from the bottom edge, one after another (app/design.md 7, 40 ms stagger, max 8);
+   visible without the animation (it only plays from a clip, never hides at rest) */
 .stop-card {
-  animation: fade-up var(--motion-base) var(--motion-ease) both;
+  animation: mask-up var(--motion-slow) var(--motion-ease) backwards;
+}
+
+@keyframes mask-up {
+  from {
+    clip-path: inset(100% 0 0 0 round var(--radius-card));
+    transform: translateY(8px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round var(--radius-card));
+    transform: none;
+  }
+}
+
+/* the stop card and its sheet are one element across the transition */
+[data-testid="stop-sheet"] {
+  view-transition-name: stop-focus;
+}
+
+::view-transition-group(stop-focus) {
+  animation-duration: var(--motion-slow);
+  animation-timing-function: var(--motion-spring);
 }
 .stops > li:nth-child(1) .stop-card {
   animation-delay: 0ms;
@@ -1428,4 +1450,67 @@
 
 .more.stack > .card + .card {
   margin-top: 0;
+}
+
+/* "Changes applied" (app/design.md 5): a teal-soft header, grouped changes, Undo and OK */
+.changes-applied {
+  margin-bottom: var(--space-4);
+  padding: 0;
+  overflow: clip;
+  border-color: var(--color-teal);
+  animation: confirm-pulse var(--motion-base) var(--motion-spring);
+}
+
+.changes-applied-head {
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  background: var(--color-teal-soft);
+}
+
+.changes-applied-head .card-title {
+  margin: 0 0 var(--space-1);
+  color: var(--color-teal-deep);
+}
+
+.changes-head {
+  margin: 0;
+}
+
+.changes-group {
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.changes-group-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+}
+
+.changes-item {
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+}
+
+.changes-item.is-removed {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+
+.changes-actions {
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-5) var(--space-4);
+}
+
+/* pulse to confirm (app/design.md 7): once, 1 to 1.04 to 1 over 240 ms, with a fading teal ring */
+@keyframes confirm-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 var(--color-teal-glow);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 10px transparent;
+  }
 }

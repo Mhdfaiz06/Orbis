@@ -349,6 +349,30 @@ await check("navigation: Start shows near the first departure; the arrow drives,
   await page.getByTestId("bottom-sheet").waitFor();
 });
 
+await check("route overview (app/design.md 5): the rest of today, edit, remove a stop, Reroute keeps driving", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("start-trip").click();
+  await page.getByTestId("nav-banner").waitFor();
+  await page.getByTestId("nav-overview").click();
+  const panel = page.getByTestId("route-overview");
+  await panel.waitFor();
+  const before = await page.getByTestId("route-stop").count();
+  assert.ok(before >= 2, `the rest of today is listed (${before})`);
+  assert.ok(await page.getByTestId("route-reroute").isDisabled(), "nothing changed: Reroute waits, and says why");
+  await page.screenshot({ path: `${SHOTS}route-overview-390.png` });
+  await page.getByTestId("route-edit").click();
+  await page.getByTestId("route-remove").nth(1).click();
+  assert.equal(await page.getByTestId("route-stop").count(), before - 1);
+  await page.getByTestId("route-reroute").click();
+  await panel.waitFor({ state: "detached" });
+  await page.getByTestId("route-notice").filter({ hasText: "Route changed" }).waitFor();
+  await page.getByTestId("nav-banner").waitFor(); // still navigating
+  await page.getByTestId("nav-overview").click();
+  await panel.waitFor();
+  assert.equal(await page.getByTestId("route-stop").count(), before - 1, "the plan lost that stop");
+  await page.getByTestId("route-close").click();
+});
+
 await check("reroute: a traffic jam's proposal pops up while navigating; Accept changes the plan in place; a manual reroute can be kept", async (page) => {
   await planTrip(page);
   await startScenario(page, "traffic_jam");
@@ -469,6 +493,21 @@ await check("trip: rain_at_noon scenario makes a proposal; Apply, then Undo", as
   await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor();
   await page.getByTestId("undo").click();
   await page.getByTestId("snackbar").filter({ hasText: "Applied" }).waitFor({ state: "detached" });
+});
+
+await check("changes applied (app/design.md 5): Apply shows what changed, highlights the stops, OK closes", async (page) => {
+  await planTrip(page);
+  await startScenario(page, "rain_at_noon");
+  await page.getByTestId("proposal").first().waitFor({ timeout: 15000 });
+  await page.getByTestId("proposal-apply").first().click();
+  const panel = page.getByTestId("changes-applied");
+  await panel.waitFor();
+  assert.match(await panel.textContent(), /Changes applied/);
+  assert.ok((await panel.locator(".changes-group").count()) >= 1, "at least one group of changes");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}changes-applied-390.png` });
+  await page.getByTestId("changes-ok").click();
+  await panel.waitFor({ state: "detached" });
 });
 
 await check("trip: simulator drawer: speed, jump, rain and closure tiles, log, key field", async (page) => {

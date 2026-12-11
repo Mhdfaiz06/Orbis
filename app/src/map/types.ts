@@ -15,6 +15,8 @@ export interface MapStop {
   done?: boolean;
   /** The stop being driven to (navigation) or opened in the sheet. */
   active?: boolean;
+  /** Changed by a change just applied: a teal ring with one pulse for 10 s (app/design.md 5). */
+  changed?: boolean;
 }
 
 export interface MapPosition {

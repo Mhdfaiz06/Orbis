@@ -375,9 +375,10 @@ body.sheet-open .dock {
 }
 
 /* floating messages sit above the sheet */
+/* floating messages sit above the sheet and above the Start button's spot beside it */
 .home .snackbar,
 .home .mode-toast-region {
-  bottom: calc(min(var(--sheet-covered), 70vh) + var(--space-3));
+  bottom: calc(min(var(--sheet-covered), 70vh) + 56px + var(--space-6));
 }
 
 .home .notification-toast {
@@ -1120,4 +1121,180 @@ body.sheet-open .dock {
 .nav-bottom :focus-visible,
 .reroute-card :focus-visible {
   outline: 3px solid var(--color-focus-on-navy);
+}
+
+/* Leaflet (no WebGL) has raster tiles only: in dark the tiles are inverted and muted toward navy */
+:root[data-theme="dark"] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) saturate(0.4);
+}
+
+/* a stop a change just added, moved or re-timed: a teal ring and one pulse (10 s, HomeContext) */
+.map-pin.is-changed span {
+  border-color: var(--color-teal);
+  box-shadow: 0 0 0 4px var(--color-teal-glow), var(--shadow-pin);
+  animation: pin-pulse var(--motion-slow) var(--motion-spring) 1;
+}
+
+@keyframes pin-pulse {
+  50% {
+    transform: scale(1.15);
+  }
+}
+
+/* the route overview (app/design.md 5): a navy card at the bottom, the rest of today, editable */
+.route-overview {
+  position: absolute;
+  left: calc(var(--space-3) + env(safe-area-inset-left));
+  right: calc(var(--space-3) + env(safe-area-inset-right));
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+  z-index: 23;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 70dvh;
+  overflow-y: auto;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
+  animation: rise-in var(--motion-base) var(--motion-spring);
+}
+
+.route-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.route-overview-head h2 {
+  margin: 0;
+  text-wrap: balance;
+  font-size: var(--text-lg);
+}
+
+.route-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route-stop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+}
+
+.route-num {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--color-sage);
+  border-radius: 50%;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.route-stop.is-added .route-num {
+  border-color: var(--color-teal);
+  box-shadow: 0 0 0 3px var(--color-teal-glow);
+}
+
+.route-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.route-eta {
+  color: var(--color-muted-on-navy);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+
+.route-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.route-tools .icon-button {
+  color: var(--color-on-navy);
+}
+
+.route-tools .icon-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.route-down .icon {
+  transform: rotate(180deg);
+}
+
+.route-overview .route-remove {
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  color: var(--color-danger-on-navy);
+  text-decoration: none;
+}
+
+.route-overview .field > span {
+  color: var(--color-muted-on-navy);
+}
+
+.route-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.route-overview .route-results .button-small,
+.route-overview .route-overview-head .button-small {
+  border-color: var(--color-teal);
+  color: var(--color-on-navy);
+}
+
+.route-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.route-why,
+.route-empty {
+  margin: 0;
+  color: var(--color-muted-on-navy);
+}
+
+.route-problem {
+  margin: 0;
+  color: var(--color-danger-on-navy);
+}
+
+.route-overview .button-text {
+  color: var(--color-teal);
+}
+
+.route-overview :focus-visible {
+  outline: 3px solid var(--color-focus-on-navy);
+}
+
+@media (min-width: 720px) {
+  .route-overview {
+    right: auto;
+    width: 440px;
+  }
 }

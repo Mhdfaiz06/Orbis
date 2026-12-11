@@ -1,6 +1,7 @@
 // 5.3 Trip: next stop with Navigate, live position (when the server tracks it), conditions, suggested changes
 // (Apply / Decline), "I’m running late", check-up, notifications and the simulator drawer. Every part is gated by
 // capabilities, so an old backend shows only the v1 parts (next stop by the clock, conditions, proposals, delay).
+import { ChangesApplied } from "./ChangesApplied";
 import { Facts } from "../../ui/Facts";
 import { useHome } from "../../home/HomeContext";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -289,6 +290,7 @@ function ProposalsSection({ itinerary, refreshKey }: { itinerary: Itinerary; ref
   const [error, setError] = useState<string | null>(null);
   const [declining, setDeclining] = useState<Proposal | null>(null);
   const [checking, setChecking] = useState(false);
+  const [applied, setApplied] = useState<{ before: Itinerary; title: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -302,10 +304,12 @@ function ProposalsSection({ itinerary, refreshKey }: { itinerary: Itinerary; ref
   usePoll(load, PROPOSAL_POLL_MS, true, `${refreshKey}:${itinerary.version}`);
 
   async function apply(p: Proposal) {
+    const before = itinerary;
     const result = await editor.acceptProposal(p.id);
     if (result.ok) {
       editor.say(`Applied: ${p.reason}.`, "info", true);
       setProposals((list) => list.filter((x) => x.id !== p.id));
+      setApplied({ before, title: p.reason });
     }
     void load();
   }
@@ -325,6 +329,16 @@ function ProposalsSection({ itinerary, refreshKey }: { itinerary: Itinerary; ref
 
   return (
     <section className="proposals" data-testid="proposals">
+      {applied && editor.itinerary && editor.itinerary.version !== applied.before.version && (
+        <ChangesApplied
+          title={applied.title}
+          before={applied.before}
+          after={editor.itinerary}
+          busy={editor.busy}
+          onUndo={() => void editor.undo().then(() => setApplied(null))}
+          onClose={() => setApplied(null)}
+        />
+      )}
       <div className="section-head">
         <h2 className="card-title">Suggested changes</h2>
         <button type="button" className="button button-small" onClick={() => void checkNow()} disabled={checking} data-testid="check-now">

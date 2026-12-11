@@ -18,6 +18,8 @@ interface Props {
   voiceSupported: boolean;
   /** The Reroute button (absent while a reroute card is open). */
   onReroute?: () => void;
+  /** Open the route overview (the rest of today, editable). */
+  onOverview?: () => void;
   /** Simulation: "voice is off above 10x". */
   voiceNote?: string | null;
   /** Simulation: the clock chip with a quick 1x / 10x / 60x switch. */
@@ -31,7 +33,7 @@ function addMinutes(hhmm: string, minutes: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
-export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported, onReroute, voiceNote, sim }: Props) {
+export default function NavigationOverlay({ nav, now, panned, onRecenter, voice, onVoice, voiceSupported, onReroute, onOverview, voiceNote, sim }: Props) {
   const { leg, progress, arrival } = nav;
   const step = leg && progress ? leg.steps[progress.next] : undefined;
   const after = leg && progress ? leg.steps[progress.next + 1] : undefined;
@@ -110,6 +112,11 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
         {onReroute && nav.leg && (
           <button type="button" className="round-button" onClick={onReroute} aria-label="Reroute from here" title="Reroute" data-testid="nav-reroute">
             <Icon name="retry" size={22} />
+          </button>
+        )}
+        {onOverview && (
+          <button type="button" className="round-button" onClick={onOverview} aria-label="Route overview: the rest of today" title="Route overview" data-testid="nav-overview">
+            <Icon name="pin" size={22} />
           </button>
         )}
         {voiceSupported && (
