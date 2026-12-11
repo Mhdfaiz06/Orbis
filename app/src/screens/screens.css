@@ -8,7 +8,7 @@
 }
 
 .nl-box textarea {
-  border-color: var(--color-surface);
+  border-color: var(--color-muted); /* the field's edge at 3:1, like every other field */
   background: var(--color-page);
 }
 
@@ -347,15 +347,16 @@
   list-style: none;
 }
 
+/* the day timeline (app/design.md 5): a navy line at 30 %, sage-deep nodes, dashed legs, the next stop in orange */
 .stops::before {
   content: "";
   position: absolute;
   top: 24px;
   bottom: 24px;
-  left: 25px;
+  left: 27px;
   width: 2px;
   border-radius: 1px;
-  background: var(--color-sage-soft);
+  background: color-mix(in srgb, var(--color-navy) 30%, transparent);
 }
 
 .stop {
@@ -380,8 +381,22 @@
   position: absolute;
   top: 2px;
   bottom: 2px;
-  left: 25px;
-  border-left: 2px dashed var(--color-sage);
+  left: 27px;
+  border-left: 2px dashed var(--color-sage-deep);
+}
+
+/* "now": the leg into the next stop carries an orange marker */
+.stop.is-next .leg::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 23px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-orange);
+  transform: translateY(-50%);
+  box-shadow: 0 0 0 3px var(--color-orange-glow);
 }
 
 .stop-card {
@@ -399,11 +414,33 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
+  background: var(--color-sage-deep);
+  color: var(--color-on-navy);
   font-weight: var(--weight-bold);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.stop.is-next .stop-number {
+  background: var(--color-orange);
+  color: var(--color-on-orange);
+  box-shadow: 0 0 0 3px var(--color-surface), 0 0 0 6px var(--color-orange-glow);
+}
+
+.stop.is-next .stop-card {
+  border-color: var(--color-orange);
+}
+
+.stop.is-visited .stop-number {
+  background: var(--color-sage);
+  color: var(--color-on-sage);
+}
+
+.stop.is-visited .stop-name {
+  color: var(--color-muted);
 }
 
 .stop-main {

@@ -1,5 +1,10 @@
 /* Hallmark · built: the project · redesign: full · scope: app · shape: app screen · system: app/design.md (locked) · theme: custom (by design.md) · paper: cream #F7F2EB · ink: navy #1C2541 · accent: orange #FF5A22 (one action) + teal #5BC0BE (route, live, proposals) · faces: Inter · posture: restrained · surface: absolute (white card locked by design.md) */
 /* Hallmark · waive 7b · --color-card is #FFFFFF, used only for raised surfaces and fields on cream · app/design.md 1.1 locks the existing palette, the white card included */
+/* Hallmark · answered F4 · the danger fill appears only inside a confirmation and the small orange button only where it is that screen’s one primary; navy secondary, orange primary and sage are the three roles app/design.md 5 defines */
+/* Hallmark · answered F4 · navy secondary, orange primary and sage are the three button roles app/design.md 5 defines; each screen shows one orange primary */
+/* Hallmark · dismissed 49 · Forget this group, Leave this group and Replace with another place are full-width menu and footer rows that may wrap, not inline buttons */
+/* Hallmark · dropped open-more, onClick={() => choose("more")} · the round More button is gone because Profile in the navy dock opens the same section (app/design.md 4) */
+/* Hallmark · waive 72 · the form.card is inside the sheet's scrolling body, under the sticky Plan my trip bar · the trip plan form scrolls under its sticky Plan my trip bar inside the sheet, so its foot sits below the visible box */
 /* Hallmark · critique: map first, one orange action per screen, navy for structure; the old look repeated facts and joined them with dots */
 /* Traveller app layout. Values come from theme.css (generated from design/design-tokens.json).
    Phones: top bar, content, bottom tab bar. From 768 px (--breakpoint-wide): a left rail instead of the bottom bar. */
@@ -427,11 +432,13 @@ a {
   border: 1px solid transparent;
   border-radius: var(--radius-card);
   background: var(--color-surface);
+  color: var(--color-ink);
   box-shadow: var(--shadow-card);
 }
 
 .card-raised {
   background: var(--color-card);
+  color: var(--color-ink);
 }
 
 .card + .card {
@@ -973,4 +980,29 @@ a {
   .top-bar .mode-segment {
     padding: 0 var(--space-2);
   }
+}
+
+/* dark theme (app/design.md 1.5 and 5): navy surfaces, so the secondary button is a teal outline and the text button
+   teal; focus rings are 3 px teal */
+:root[data-theme="dark"] .button:not(.button-primary):not(.button-sage):not(.button-danger):not(.button-text) {
+  border-color: var(--color-teal);
+  background: transparent;
+  color: var(--color-ink);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .button:not(.button-primary):not(.button-sage):not(.button-danger):not(.button-text):hover:not(:disabled) {
+  background: var(--color-raised);
+}
+
+:root[data-theme="dark"] .button-text {
+  color: var(--color-teal);
+}
+
+:root[data-theme="dark"] :focus-visible {
+  outline-width: 3px;
+}
+
+:root[data-theme="dark"] .dock {
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--color-navy-soft);
 }

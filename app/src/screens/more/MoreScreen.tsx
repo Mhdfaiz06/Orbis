@@ -12,6 +12,7 @@ import { wakeLockSupported } from "../../pwa/wakeLock";
 import { PERMISSION_TEXT, locationPermission, notificationPermission, requestLocation, requestNotifications, type PermissionView } from "../../pwa/permissions";
 import { runtime } from "../../services";
 import { ModeToggle } from "../../shell/ModeToggle";
+import { applyTheme, savedTheme, type Theme } from "../../shell/theme";
 import { useModeContext } from "../../state/ModeContext";
 import { Skeleton } from "../../ui/Brand";
 import { useTrip } from "../../state/TripContext";
@@ -41,6 +42,7 @@ export default function MoreScreen({ capabilities, loading, mock, onOpenTrip }: 
       <Permissions push={features.push} />
       {features.navigation && <NavigationLimits />}
       {features.mode && <ModeCard />}
+      <Appearance />
       <section className="card how-card" data-testid="how-card">
         <h2 className="card-title">How Orbis works</h2>
         <p className="small">Three short cards: what you tell Orbis, how the plan is made, and how changes are suggested.</p>
@@ -102,7 +104,7 @@ function MyTrips({ onOpenTrip }: { onOpenTrip: () => void }) {
       {removing && (
         <ConfirmDialog
           title="Remove from My trips?"
-          body={`${removing.title} is removed from this device's list only. It stays on the server, and anyone you shared it with keeps it.`}
+          body={`${removing.title} is removed from this device’s list only. It stays on the server, and anyone you shared it with keeps it.`}
           confirmLabel="Remove"
           danger
           testId="remove-trip-dialog"
@@ -145,7 +147,7 @@ function Install() {
           <li>Choose “Add to Home Screen”.</li>
         </ol>
       )}
-      {state === "manual" && <p className="small muted">Open your browser's menu and choose “Install app” or “Add to Home screen”. On a phone this works best over HTTPS.</p>}
+      {state === "manual" && <p className="small muted">Open your browser’s menu and choose “Install app” or “Add to Home screen”. On a phone this works best over HTTPS.</p>}
       {result && <p className="small">{result}</p>}
     </section>
   );
@@ -254,7 +256,29 @@ function Permissions({ push }: { push: boolean }) {
           </p>
         </div>
       </div>
-      {notify === "denied" && <p className="small muted">Blocked permissions can be changed in the browser's site settings.</p>}
+      {notify === "denied" && <p className="small muted">Blocked permissions can be changed in the browser’s site settings.</p>}
+    </section>
+  );
+}
+
+/** app/design.md 1.5: light (cream page, beige cards) or dark (navy-deep page, navy cards, cream text). */
+function Appearance() {
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const choose = (t: Theme) => {
+    applyTheme(t);
+    setTheme(t);
+  };
+  return (
+    <section className="card" data-testid="appearance">
+      <h2 className="card-title">Appearance</h2>
+      <div className="chips" role="group" aria-label="Theme">
+        {(["light", "dark"] as const).map((t) => (
+          <button key={t} type="button" className="chip" aria-pressed={theme === t} onClick={() => choose(t)} data-testid={`theme-${t}`}>
+            {t === "light" ? "Light" : "Dark"}
+          </button>
+        ))}
+      </div>
+      <p className="small muted">Dark keeps the map light for now; the sheet, the dock and the cards turn navy.</p>
     </section>
   );
 }
@@ -272,7 +296,7 @@ function ModeCard() {
       <ModeToggle large />
       <ul className="plain-list small mode-explain">
         <li>
-          <strong>Live:</strong> real time, live weather and your phone's position.
+          <strong>Live:</strong> real time, live weather and your phone’s position.
         </li>
         <li>
           <strong>Simulation:</strong> time, weather, traffic and the traveller come from the simulator, so you can try rain or a closure.
@@ -480,8 +504,8 @@ function NavigationLimits() {
       <h2 className="card-title">Navigation</h2>
       <ul className="small limits">
         <li>Keep Orbis open and in front. A web app stops following you when the screen locks or the browser goes to the background; while it is in front, Orbis keeps the screen on. Navigating with the phone locked needs the native app (planned).</li>
-        <li>No live Google traffic: arrival times use the road network (OSRM) and Orbis's learned or simulated traffic, or TomTom when the server has a key.</li>
-        <li>Spoken directions use your phone's speech voice, so how they sound depends on the device.</li>
+        <li>No live Google traffic: arrival times use the road network (OSRM) and Orbis’s learned or simulated traffic, or TomTom when the server has a key.</li>
+        <li>Spoken directions use your phone’s speech voice, so how they sound depends on the device.</li>
       </ul>
     </section>
   );

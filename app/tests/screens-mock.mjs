@@ -635,6 +635,24 @@ await check("more: mode switch with a toast; Live shows the location toggle and 
   assert.equal(await page.getByTestId("simulator").count(), 0, "no simulator in Live");
 });
 
+await check("appearance (app/design.md 1.5): dark theme from Profile, kept after a reload", async (page) => {
+  await planTrip(page);
+  await tab(page, "more");
+  await page.getByTestId("theme-dark").click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  assert.equal(await page.getByTestId("theme-dark").getAttribute("aria-pressed"), "true");
+  await noOverflow(page);
+  await page.screenshot({ path: `${SHOTS}profile-dark-390.png` });
+  await tab(page, "itinerary");
+  await page.screenshot({ path: `${SHOTS}itinerary-dark-390.png` });
+  await page.reload();
+  await page.getByTestId("map-home").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "remembered on this device");
+  await tab(page, "more");
+  await page.getByTestId("theme-light").click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+});
+
 await check("more: install, permissions, push not set up, insights placeholder, server facts", async (page) => {
   await page.goto(BASE);
   await tab(page, "more");

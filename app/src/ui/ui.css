@@ -296,12 +296,14 @@ body.sheet-open {
   border-color: var(--color-ink);
 }
 
+/* 2 px teal ring; teal-deep, because light teal is under 3:1 on cream and beige (app/design.md 9) */
 .field input:focus-visible,
 .field select:focus-visible,
-.field textarea:focus-visible {
-  outline: 2px solid var(--color-teal);
+.field textarea:focus-visible,
+.nl-box textarea:focus-visible {
+  outline: 2px solid var(--color-focus);
   outline-offset: 1px;
-  border-color: var(--color-teal-deep);
+  border-color: var(--color-focus);
 }
 
 .field input:disabled,
@@ -511,13 +513,16 @@ body.sheet-open {
 }
 
 /* a row of short facts: space and a hairline between them, never middle dots (Facts.tsx) */
+/* every fact carries its hairline on the left; the row is pulled left by that much and clipped, so the first fact of
+   each wrapped line never shows a stray hairline */
 .facts-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1) 0;
-  margin: 0;
+  margin: 0 0 0 calc(-1 * (var(--space-2) * 2 + 1px));
   padding: 0;
+  overflow: clip;
   list-style: none;
 }
 
@@ -525,9 +530,6 @@ body.sheet-open {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-}
-
-.facts-row > li + li {
   margin-left: var(--space-2);
   padding-left: var(--space-2);
   border-left: 1px solid var(--color-line);

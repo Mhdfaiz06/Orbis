@@ -109,7 +109,7 @@ function GroupStart({ invitedCode, onEnter }: { invitedCode: string | null; onEn
       {invitedCode && mode === "join" && <p className="banner small">You were invited to trip {invitedCode}. Add your name and what you enjoy.</p>}
       {!invitedCode && mode === "join" && DEMO_GROUP_CODE && (
         <p className="banner small" data-testid="demo-code">
-          Demo: join Anna's trip with the code <span className="mono">{DEMO_GROUP_CODE}</span>.
+          Demo: join Anna’s trip with the code <span className="mono">{DEMO_GROUP_CODE}</span>.
         </p>
       )}
 

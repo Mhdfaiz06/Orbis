@@ -11,8 +11,9 @@ export const SNAP_RANK: Record<Snap, number> = { peek: 0, half: 1, full: 2 };
 export const DOCK_SPACE_PX = 88;
 /** Peek shows the summary (title, one line, the next stop) above the dock. */
 export const PEEK_PX = 112 + DOCK_SPACE_PX;
-/** Space kept above a full sheet for the floating top bar. */
-export const TOP_GAP_PX = 72;
+/** Space kept above a full sheet for the floating top bar: on phones it has two rows (search and weather, then the
+ * Demo/Sim chips and Live/Simulation), so a full sheet stops below both and nothing covers its title. */
+export const TOP_GAP_PX = 128;
 
 /** Sheet height in px for a snap point in a viewport `vh` px tall. */
 export function snapHeight(snap: Snap, vh: number): number {

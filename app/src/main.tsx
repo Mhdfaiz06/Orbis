@@ -8,10 +8,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import { savedTheme } from "./shell/theme";
 import { captureInstallPrompt } from "./pwa/install";
 import { registerServiceWorker } from "./pwa/register";
 import "./theme.css";
 import "./app.css";
+
+document.documentElement.dataset.theme = savedTheme(); // before the first paint: no flash of the other theme
 import "./ui/ui.css";
 import "./screens/screens.css";
 

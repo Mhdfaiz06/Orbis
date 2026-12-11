@@ -43,7 +43,7 @@ export default function NavigationOverlay({ nav, now, panned, onRecenter, voice,
       <div className="nav-banner" role="status" aria-live="polite" data-testid="nav-banner">
         {nav.finished && !leg ? (
           <div className="nav-banner-text">
-            <strong>All of today's stops are done.</strong>
+            <strong>All of today’s stops are done.</strong>
             <span>Tap End to leave navigation.</span>
           </div>
         ) : dwelling ? (

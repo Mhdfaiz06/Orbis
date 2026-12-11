@@ -13,7 +13,6 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Suspense, lazy, useEffect, useState } from "react";
-import { dayColour, dayTextColour } from "@shared/colours";
 import { changeSummary, diffItineraries } from "@shared/editor/diff";
 import type { Editor } from "@shared/editor/useEditor";
 import { categoryLabel, duration, longDate, rupees } from "@shared/format";
@@ -26,7 +25,7 @@ import EmptyState from "../../shell/EmptyState";
 import { useTrip } from "../../state/TripContext";
 import { Illustration, Skeleton } from "../../ui/Brand";
 import { useAppNow } from "../../state/ModeContext";
-import { datePart } from "@shared/clock";
+import { datePart, timePart } from "@shared/clock";
 import { DiscoverCard } from "./Discover";
 import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
 import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
@@ -88,7 +87,8 @@ export default function ItineraryScreen({ features }: { features?: Partial<Recor
 }
 
 function ItineraryView({ itinerary, editor, title, discover, places }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean; places: boolean }) {
-  const today = datePart(useAppNow(60000)); // the app clock: simulator date in Simulation
+  const nowIso = useAppNow(60000); // the app clock: simulator time in Simulation
+  const today = datePart(nowIso);
   // On the map home the day is shared with the map; on its own the screen keeps it.
   const home = useHome();
   const [localDay, setLocalDay] = useState(() => initialDay(itinerary, today));
@@ -131,7 +131,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
           <h1 className="screen-title">{title ?? "Itinerary"}</h1>
           <Facts
             className="muted small trip-totals"
-            testId="trip-totals"
+            data-testid="trip-totals"
             items={[
               `${stops} stops`,
               `${itinerary.days.length} ${itinerary.days.length === 1 ? "day" : "days"}`,
@@ -203,6 +203,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
 
       <DayList
         hours={weather[day.day] ?? null}
+        nextId={day.date === today ? nextStopId(day, timePart(nowIso)) : null}
         day={day}
         editor={editor}
         readOnly={readOnly}
@@ -247,7 +248,12 @@ function DiffBar({ editor, itinerary }: { editor: Editor; itinerary: Itinerary }
   );
 }
 
-function DayList({ day, editor, readOnly, onActions, hours }: { day: Day; editor: Editor; readOnly: boolean; onActions: (visit: Visit, index: number) => void; hours: HourWeather[] | null }) {
+/** The stop the day timeline marks "now" (app/design.md 5): the first planned stop not yet started by the app clock. */
+function nextStopId(day: Day, time: string): string | null {
+  return day.visits.find((v) => (v.status ?? "planned") === "planned" && v.departure > time)?.poi_id ?? null;
+}
+
+function DayList({ day, editor, readOnly, onActions, hours, nextId }: { day: Day; editor: Editor; readOnly: boolean; onActions: (visit: Visit, index: number) => void; hours: HourWeather[] | null; nextId: string | null }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -270,7 +276,7 @@ function DayList({ day, editor, readOnly, onActions, hours }: { day: Day; editor
       {/* the sheet's header already says the day's stops, hours and driving: this line adds only what it does not */}
       <Facts
         className="day-summary small muted"
-        testId="day-totals"
+        data-testid="day-totals"
         items={[`${rupees(day.totals.cost)} entry on day ${day.day}`, last && <>Ends at <span className="mono">{last.departure}</span></>]}
       />
       {day.visits.length === 0 && <p className="card muted">No stops on this day.</p>}
@@ -287,6 +293,7 @@ function DayList({ day, editor, readOnly, onActions, hours }: { day: Day; editor
                 editor={editor}
                 readOnly={readOnly}
                 hour={hours ? hourAt(hours, v.arrival) : null}
+                isNext={v.poi_id === nextId}
                 onActions={() => onActions(v, i)}
               />
             ))}
@@ -305,25 +312,32 @@ interface CardProps {
   editor: Editor;
   readOnly: boolean;
   hour: HourWeather | null;
+  isNext: boolean;
   onActions: () => void;
 }
 
-function StopCard({ visit, index, day, count, editor, readOnly, hour, onActions }: CardProps) {
+function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, onActions }: CardProps) {
   const sortable = useSortable({ id: visit.poi_id, disabled: readOnly || visit.locked });
   const t = sortable.transform;
   const style = t ? { transform: `translate3d(${Math.round(t.x)}px, ${Math.round(t.y)}px, 0)`, transition: sortable.transition } : undefined;
 
   return (
-    <li ref={sortable.setNodeRef} style={style} className={`stop${sortable.isDragging ? " dragging" : ""}`} data-testid={`stop-${visit.poi_id}`}>
+    <li
+      ref={sortable.setNodeRef}
+      style={style}
+      className={`stop${sortable.isDragging ? " dragging" : ""}${isNext ? " is-next" : ""}${visit.status === "completed" ? " is-visited" : ""}`}
+      data-testid={`stop-${visit.poi_id}`}
+    >
       {visit.travel_minutes > 0 && (
         <p className="leg small muted">
-          {duration(visit.travel_minutes)} · {visit.travel_km.toFixed(1)} km to get here
+          {duration(visit.travel_minutes)} to get here ({visit.travel_km.toFixed(1)} km)
         </p>
       )}
       <div className="card stop-card">
-        <span className="stop-number" style={{ background: dayColour(day), color: dayTextColour(day) }} aria-hidden="true">
-          {index + 1}
+        <span className="stop-number" aria-hidden="true">
+          {visit.status === "completed" ? <Icon name="check" size={14} /> : index + 1}
         </span>
+        {isNext && <span className="sr-only">Next stop. </span>}
         <div className="stop-main">
           <p className="stop-name" data-testid="stop-name">
             {visit.name}

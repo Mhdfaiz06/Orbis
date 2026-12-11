@@ -3,7 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
-import { dayColour, dayTextColour } from "@shared/colours";
+import { tokens } from "@shared/tokens";
 import type { Day, Itinerary } from "@shared/types";
 
 interface Props {
@@ -44,7 +44,7 @@ export default function TripMap({ itinerary, day, size }: Props) {
     if (!m || !group) return;
     group.clearLayers();
     const bounds = L.latLngBounds([]);
-    const colour = dayColour(day.day);
+    const colour = tokens.color.teal; // teal route on a navy casing (app/design.md 1.5)
 
     if (itinerary.start) {
       const start = L.marker([itinerary.start.lat, itinerary.start.lon], {
@@ -59,7 +59,8 @@ export default function TripMap({ itinerary, day, size }: Props) {
         ? day.route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
         : [...(itinerary.start ? [[itinerary.start.lat, itinerary.start.lon] as [number, number]] : []), ...day.visits.map((v) => [v.lat, v.lon] as [number, number])];
     if (line.length > 1) {
-      const route = L.polyline(line, { color: colour, weight: 4, opacity: 0.9, dashArray: day.route ? undefined : "6 6" }).addTo(group);
+      L.polyline(line, { color: tokens.color.navy, weight: 8, opacity: 0.9, dashArray: day.route ? undefined : "6 6" }).addTo(group);
+      const route = L.polyline(line, { color: colour, weight: 6, opacity: 0.95, dashArray: day.route ? undefined : "6 6" }).addTo(group);
       bounds.extend(route.getBounds());
     }
 
@@ -67,7 +68,7 @@ export default function TripMap({ itinerary, day, size }: Props) {
       const marker = L.marker([v.lat, v.lon], {
         icon: L.divIcon({
           className: "map-pin",
-          html: `<span style="background:${colour};color:${dayTextColour(day.day)}">${i + 1}</span>`,
+          html: `<span>${i + 1}</span>`, // navy disc, cream number, sage ring (CSS)
           iconSize: [28, 28],
         }),
         title: `${i + 1}. ${v.name}`,

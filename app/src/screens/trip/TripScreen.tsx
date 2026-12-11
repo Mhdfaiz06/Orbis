@@ -1,5 +1,5 @@
 // 5.3 Trip: next stop with Navigate, live position (when the server tracks it), conditions, suggested changes
-// (Apply / Decline), "I'm running late", check-up, notifications and the simulator drawer. Every part is gated by
+// (Apply / Decline), "I’m running late", check-up, notifications and the simulator drawer. Every part is gated by
 // capabilities, so an old backend shows only the v1 parts (next stop by the clock, conditions, proposals, delay).
 import { Facts } from "../../ui/Facts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -444,7 +444,7 @@ function RunningLate({ itinerary, day, time, onReported }: { itinerary: Itinerar
   return (
     <>
       <button type="button" className="button button-block late-button" onClick={() => setOpen(true)} data-testid="running-late">
-        I'm running late
+        I’m running late
       </button>
       {open && (
         <Sheet title="How late are you?" onClose={() => setOpen(false)} testId="late-sheet">
