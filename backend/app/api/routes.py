@@ -741,7 +741,8 @@ def weather(
         "provider": provider.name,
         "condition": worst_condition(hours, window_start, window_end).value,
         "hourly": [
-            {"at": h.at.isoformat(), "condition": h.condition.value, "precipitation_mm": h.precipitation_mm}
+            {"at": h.at.isoformat(), "condition": h.condition.value, "precipitation_mm": h.precipitation_mm,
+             "temp_c": h.temperature_c}
             for h in hours
         ],
     }

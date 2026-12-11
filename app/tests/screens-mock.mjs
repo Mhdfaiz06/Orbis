@@ -70,6 +70,24 @@ async function planTrip(page) {
   await page.locator('[data-testid="bottom-sheet"][data-snap="half"]').waitFor();
 }
 
+// ---------- weather (chip beside the search, weather on each stop) ----------
+
+await check("weather: chip on the map, weather on each stop, tap opens the Trip weather card", async (page) => {
+  await planTrip(page);
+  const chip = page.getByTestId("weather-chip");
+  await chip.waitFor({ timeout: 10000 });
+  assert.match(await chip.getAttribute("aria-label"), /^Weather at .+: (Clear|Cloudy|Fog|Rain|Heavy rain|Thunderstorm|Hot)( · \d+°)?$/);
+  assert.match(await chip.getAttribute("title"), /example data/);
+  await page.getByTestId("stop-weather").first().waitFor({ timeout: 10000 });
+  const tags = await page.getByTestId("stop-weather").allTextContents();
+  assert.ok(tags.length >= 2 && tags.every((t) => /\d+°/.test(t)), `each stop shows the weather (${tags.join(" | ")})`);
+  await noOverflow(page);
+  const off = await page.evaluate(() => [...document.querySelectorAll(".home-top *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.right > innerWidth + 0.5); }).length);
+  assert.equal(off, 0, "nothing in the top bar is cut off");
+  await chip.click();
+  await page.getByTestId("conditions").waitFor({ timeout: 10000 });
+});
+
 // ---------- 5.1 Plan ----------
 
 await check("plan: plain-language box fills the form, shows missing and assumptions", async (page) => {

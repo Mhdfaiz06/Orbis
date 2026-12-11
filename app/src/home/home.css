@@ -87,7 +87,10 @@
   }
   .search-pill {
     order: 1;
-    flex-basis: calc(100% - 56px);
+    flex: 1 1 0;
+  }
+  .home-weather {
+    order: 2;
   }
   .home-top .round-button {
     order: 2;
@@ -100,6 +103,15 @@
   .home-banners {
     top: calc(116px + env(safe-area-inset-top));
   }
+}
+
+.home-weather {
+  display: flex;
+  flex: none;
+}
+
+.home-weather .weather-chip {
+  min-height: 36px;
 }
 
 .home-top .clock-chip,

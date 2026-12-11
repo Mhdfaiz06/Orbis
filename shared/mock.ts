@@ -8,6 +8,7 @@ import { ConflictError, PlannerError, type EditBackend } from "./api";
 import { diffItineraries } from "./editor/diff";
 import { fromMinutes, toMinutes } from "./format";
 import { CANDIDATES, PLAN_META, type MockPoi } from "./mockData";
+import { skyOfHour, type WeatherReply } from "./weatherView";
 import { HEAVY_MM, isFogHour, isRainHour, mockDays, overlapping, windows, windowText, type MockWeather } from "./mockWeather";
 import type {
   ConditionFlag,
@@ -851,6 +852,14 @@ export class MockBackend implements EditBackend {
   /** Pending proposals made for an older version are superseded. */
   private expireStale() {
     for (const p of this.proposalStore) if (p.status === "pending" && p.base_version !== this.headStored.version) p.status = "superseded";
+  }
+
+  /** Made-up hours for the place's day (mockWeather.ts "usual"), shaped like GET /api/weather. */
+  async weatherAt(_lat: number, _lon: number, day: string): Promise<WeatherReply> {
+    await sleep(LATENCY_MS / 2);
+    const hours = mockDays([{ day: 1, date: day }], "usual")[0].hours;
+    const hourly = hours.map((h) => ({ at: `${day}T${String(h.hour).padStart(2, "0")}:00:00`, condition: skyOfHour(h), precipitation_mm: h.mm, temp_c: h.temp_c }));
+    return { provider: "mock", condition: hourly[0]?.condition ?? "unknown", hourly };
   }
 
   async conditions(): Promise<ConditionsReport> {

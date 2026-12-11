@@ -15,6 +15,9 @@ const BASE = `http://localhost:${PORT}/`;
 const PHONE = { width: 390, height: 844 };
 const LAPTOP = { width: 1280, height: 800 };
 const TABS = ["plan", "itinerary", "trip", "group", "more"];
+/** GET /api/weather: one clear day (the weather chip beside the search). */
+const WEATHER = { provider: "open-meteo", condition: "clear", hourly: Array.from({ length: 24 }, (_, h) => ({ at: `2026-12-19T${String(h).padStart(2, "0")}:00:00`, condition: "clear", precipitation_mm: 0, temp_c: 20 })) };
+
 const ALL_OFF = { version: 2, features: Object.fromEntries(["mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent"].map((f) => [f, false])) };
 
 mkdirSync(SCREENS, { recursive: true });
@@ -158,6 +161,7 @@ await check("capabilities all false: Group hidden, no mode toggle, nothing throw
     const url = route.request().url();
     if (url.endsWith("/api/capabilities")) return route.fulfill({ json: ALL_OFF });
     if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
+    if (url.includes("/api/weather?")) return route.fulfill({ json: WEATHER });
     return route.abort();
   },
 });
@@ -181,6 +185,7 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
     if (url.endsWith("/api/capabilities")) return route.fulfill({ json: { version: 2, features: { ...ALL_OFF.features, groups: true, mode: true } } });
     if (url.endsWith("/api/mode")) return route.fulfill({ json: { mode: "live", clock: "2026-12-19T09:00:00", weather: "live", traffic: "osrm", ai: "gemini", ai_wanted: "gemini", gps: "device" } });
     if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
+    if (url.includes("/api/weather?")) return route.fulfill({ json: WEATHER });
     return route.abort();
   },
 });
@@ -218,6 +223,8 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
         return route.fulfill({ json: current });
       }
       if (url.endsWith("/api/health")) return route.fulfill({ json: { status: "ok" } });
+      if (url.includes("/api/weather?")) return route.fulfill({ json: WEATHER });
+    if (url.includes("/api/weather?")) return route.fulfill({ json: WEATHER });
       return route.abort();
     },
   });

@@ -17,7 +17,9 @@ import { dayColour, dayTextColour } from "@shared/colours";
 import { changeSummary, diffItineraries } from "@shared/editor/diff";
 import type { Editor } from "@shared/editor/useEditor";
 import { categoryLabel, duration, longDate, rupees } from "@shared/format";
-import type { Day, FeatureName, Itinerary, Visit } from "@shared/types";
+import type { Day, FeatureName, HourWeather, Itinerary, Visit } from "@shared/types";
+import { SKY_ICON, hourAt, isWet, skyOfHour, skyText } from "@shared/weatherView";
+import { Icon } from "../../shell/icons";
 import { hrefFor } from "../../shell/routes";
 import EmptyState from "../../shell/EmptyState";
 import { useTrip } from "../../state/TripContext";
@@ -100,6 +102,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
   const readOnly = isPastTrip(itinerary, today);
   const day = itinerary.days.find((d) => d.day === dayNumber) ?? itinerary.days[0];
   const stops = itinerary.days.reduce((n, d) => n + d.visits.length, 0);
+  const weather = useDayWeather(itinerary);
 
   useEffect(() => {
     if (!itinerary.days.some((d) => d.day === dayNumber)) setDayNumber(itinerary.days[0]?.day ?? 1);
@@ -191,6 +194,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
       </section>}
 
       <DayList
+        hours={weather[day.day] ?? null}
         day={day}
         editor={editor}
         readOnly={readOnly}
@@ -235,7 +239,7 @@ function DiffBar({ editor, itinerary }: { editor: Editor; itinerary: Itinerary }
   );
 }
 
-function DayList({ day, editor, readOnly, onActions }: { day: Day; editor: Editor; readOnly: boolean; onActions: (visit: Visit, index: number) => void }) {
+function DayList({ day, editor, readOnly, onActions, hours }: { day: Day; editor: Editor; readOnly: boolean; onActions: (visit: Visit, index: number) => void; hours: HourWeather[] | null }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -272,6 +276,7 @@ function DayList({ day, editor, readOnly, onActions }: { day: Day; editor: Edito
                 count={day.visits.length}
                 editor={editor}
                 readOnly={readOnly}
+                hour={hours ? hourAt(hours, v.arrival) : null}
                 onActions={() => onActions(v, i)}
               />
             ))}
@@ -289,10 +294,11 @@ interface CardProps {
   count: number;
   editor: Editor;
   readOnly: boolean;
+  hour: HourWeather | null;
   onActions: () => void;
 }
 
-function StopCard({ visit, index, day, count, editor, readOnly, onActions }: CardProps) {
+function StopCard({ visit, index, day, count, editor, readOnly, hour, onActions }: CardProps) {
   const sortable = useSortable({ id: visit.poi_id, disabled: readOnly || visit.locked });
   const t = sortable.transform;
   const style = t ? { transform: `translate3d(${Math.round(t.x)}px, ${Math.round(t.y)}px, 0)`, transition: sortable.transition } : undefined;
@@ -317,6 +323,7 @@ function StopCard({ visit, index, day, count, editor, readOnly, onActions }: Car
               {visit.arrival}–{visit.departure}
             </span>{" "}
             · {categoryLabel(visit.category)} · {duration(visit.stay_minutes)}
+            {hour && <StopWeather hour={hour} />}
           </p>
           <p className="stop-meta small muted">
             {visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known"}
@@ -354,5 +361,35 @@ function StopCard({ visit, index, day, count, editor, readOnly, onActions }: Car
         </div>
       )}
     </li>
+  );
+}
+
+/** Each day's hourly weather from the conditions report (forecast, simulator or example data), refetched per version. */
+function useDayWeather(itinerary: Itinerary): Record<number, HourWeather[]> {
+  const { backend } = useTrip();
+  const [byDay, setByDay] = useState<Record<number, HourWeather[]>>({});
+  useEffect(() => {
+    let alive = true;
+    backend
+      .conditions(itinerary.itinerary_id)
+      .then((r) => alive && setByDay(Object.fromEntries(r.days.map((d) => [d.day, d.hours]))))
+      .catch((e: unknown) => console.warn(`Stop weather not available: ${e instanceof Error ? e.message : String(e)}`));
+    return () => {
+      alive = false;
+    };
+  }, [backend, itinerary.itinerary_id, itinerary.version]);
+  return byDay;
+}
+
+function StopWeather({ hour }: { hour: HourWeather }) {
+  const sky = skyOfHour(hour);
+  if (sky === "unknown") return null;
+  const text = skyText(sky, hour.temp_c);
+  return (
+    <span className={`stop-weather${isWet(sky) ? " weather-wet" : ""}`} data-testid="stop-weather" data-sky={sky} title={`${text} when you arrive`}>
+      {" · "}
+      <Icon name={SKY_ICON[sky]} size={14} />
+      {text}
+    </span>
   );
 }

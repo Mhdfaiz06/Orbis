@@ -45,6 +45,8 @@ interface Props {
   features: Record<FeatureName, boolean>;
   /** Clock chip, Live/Simulation pill. */
   controls: ReactNode;
+  /** The weather chip: beside the search on phones, before the clock on wide screens. */
+  weather?: ReactNode;
   /** Under the top bar (mode warning). */
   banner: ReactNode;
   /** Floating over the map (Start button, reroute card, snackbars). */
@@ -60,7 +62,7 @@ export default function MapHome(props: Props) {
   );
 }
 
-function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, banner, overlay, children }: Props) {
+function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, weather, banner, overlay, children }: Props) {
   const { editor, entry } = useTrip();
   const home = useHome();
   const itinerary = editor.itinerary;
@@ -177,6 +179,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           <Icon name="search" size={18} />
           <span className="search-text">{itinerary ? entry?.title ?? "Your trip" : "Where to?"}</span>
         </button>
+        {weather ? <div className="home-weather">{weather}</div> : null}
         <div className="home-top-end">
           {demo && (
             <span className="demo-badge" data-testid="demo-badge">

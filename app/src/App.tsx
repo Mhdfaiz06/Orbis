@@ -20,6 +20,7 @@ import { useOnline, useSheetSection } from "./shell/hooks";
 import { usePoll } from "./shell/usePoll";
 import { PROPOSAL_POLL_MS } from "./screens/trip/tripLogic";
 import { ClockChip, ModeToast, ModeToggle, ModeWarning } from "./shell/ModeToggle";
+import { WeatherChip } from "./shell/WeatherChip";
 import { visibleTabs } from "./shell/routes";
 import { ModeProvider, useModeContext } from "./state/ModeContext";
 import { TripProvider, useTrip } from "./state/TripContext";
@@ -144,6 +145,14 @@ function ScreensWithMode({ caps }: { caps: ReturnType<typeof useCapabilities> })
           <ClockChip />
           {features.mode ? <ModeToggle /> : null}
         </>
+      }
+      weather={
+        <WeatherChip
+          onOpen={() => {
+            routed.current = true;
+            navigate("trip");
+          }}
+        />
       }
       banner={<ModeWarning />}
     >

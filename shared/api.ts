@@ -15,6 +15,8 @@ import type {
   VersionInfo,
 } from "./types";
 
+import type { WeatherReply } from "./weatherView";
+
 export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
 
 /** A failed call, already worded for the person using the page. */
@@ -122,6 +124,8 @@ export interface EditBackend {
   reportDelay?(itineraryId: string, delay: DelayReport): Promise<DelayResult>;
   /** The agent (POST /api/agent/environmental-update): report a stop closed. Live backend only. */
   reportClosure?(itineraryId: string, poiId: string, reason: string): Promise<AgentResult>;
+  /** Hourly weather at a place for one day (GET /api/weather): Open-Meteo in Live, the simulator in Simulation. */
+  weatherAt?(lat: number, lon: number, day: string): Promise<WeatherReply>;
 }
 
 /** What the agent did with a report: a proposal waiting for Accept, or why there is none. */
@@ -221,6 +225,9 @@ export const httpBackend: EditBackend = {
 
   conditions: (id, refresh = false) =>
     editCall<ConditionsReport>(`/api/itineraries/${enc(id)}/conditions?refresh=${refresh}`).then((r) => ({ ...r, notes: r.notes ?? [] })),
+
+  weatherAt: (lat, lon, day) =>
+    editCall<WeatherReply>(`/api/weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&day=${enc(day)}`),
 
   proposals: (id) =>
     editCall<ProposalList>(`/api/proposals?itinerary_id=${enc(id)}&status=pending`).then(unwrapProposals),
