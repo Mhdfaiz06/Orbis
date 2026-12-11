@@ -1,3 +1,6 @@
+/* Hallmark · built: the project · redesign: full · scope: app · shape: app screen · system: app/design.md (locked) · theme: custom (by design.md) · paper: cream #F7F2EB · ink: navy #1C2541 · accent: orange #FF5A22 (one action) + teal #5BC0BE (route, live, proposals) · faces: Inter · posture: restrained · surface: absolute (white card locked by design.md) */
+/* Hallmark · waive 7b · --color-card is #FFFFFF, used only for raised surfaces and fields on cream · app/design.md 1.1 locks the existing palette, the white card included */
+/* Hallmark · critique: map first, one orange action per screen, navy for structure; the old look repeated facts and joined them with dots */
 /* Traveller app layout. Values come from theme.css (generated from design/design-tokens.json).
    Phones: top bar, content, bottom tab bar. From 768 px (--breakpoint-wide): a left rail instead of the bottom bar. */
 
@@ -9,10 +12,12 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
+  overflow-x: clip;
   background: var(--color-page);
   color: var(--color-ink);
   font-family: var(--font-sans);
@@ -25,9 +30,27 @@ h1,
 h2,
 h3,
 .display {
+  min-width: 0;
   font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-head);
+  line-height: var(--leading-tight);
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+::selection {
+  background: var(--color-teal-soft);
+  color: var(--color-ink);
+}
+
+input,
+textarea {
+  caret-color: var(--color-teal-deep);
 }
 
 /* times, minutes and rupees line up */
@@ -42,8 +65,14 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-orange-deep);
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* app/design.md 9: 3 px teal on navy surfaces */
+.on-navy :focus-visible,
+.on-navy:focus-visible {
+  outline: 3px solid var(--color-focus-on-navy);
 }
 
 /* Times and numbers: Inter with tabular figures. A monospace face is kept only for codes (.code, the trip code). */
@@ -120,7 +149,7 @@ a {
 
 /* Weather now, beside the clock: "☀ 22°" */
 .weather-chip {
-  gap: 4px;
+  gap: var(--space-1);
   cursor: pointer;
   font: inherit;
   font-size: var(--text-xs);
@@ -135,7 +164,7 @@ a {
 .stop-weather {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   vertical-align: middle;
 }
 
@@ -146,7 +175,7 @@ a {
 /* Live | Simulation pill (docs/webapp/2_DESIGN.md section 6) */
 .mode-toggle {
   display: inline-flex;
-  padding: 3px;
+  padding: var(--space-1);
   gap: 2px;
   border: 1px solid var(--color-line);
   border-radius: 999px;
@@ -156,7 +185,7 @@ a {
 .mode-segment {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-height: 36px;
   padding: 0 var(--space-3);
   border: 0;
@@ -318,7 +347,7 @@ a {
 .tab .icon {
   width: 56px;
   height: 30px;
-  padding: 3px 16px;
+  padding: var(--space-1) var(--space-4);
   border-radius: 999px;
   transition: background-color var(--motion-base) var(--motion-ease);
 }
@@ -386,15 +415,15 @@ a {
 /* ---------- content building blocks ---------- */
 
 .screen-title {
-  margin: 0 0 var(--space-4);
+  margin: 0 0 var(--space-5);
   font-family: var(--font-display);
   font-size: var(--text-xxl);
-  font-weight: 600;
+  font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
 }
 
 .card {
-  padding: var(--space-4);
+  padding: var(--space-5);
   border: 1px solid transparent;
   border-radius: var(--radius-card);
   background: var(--color-surface);
@@ -413,8 +442,8 @@ a {
   margin: 0 0 var(--space-3);
   font-family: var(--font-display);
   font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: var(--leading-tight);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
 }
 
 .empty-state {
@@ -436,22 +465,34 @@ a {
   color: var(--color-muted);
 }
 
+/* app/design.md 5: secondary = navy fill, cream text; primary = orange fill, dark text; tertiary = text */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
   min-height: var(--size-tap);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-5);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--color-sage-soft);
-  color: var(--color-sage-deep);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
   font: inherit;
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
-  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+  box-shadow: var(--shadow-inner-top);
+  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--color-navy-soft);
+}
+
+.button:focus-visible {
+  outline-color: var(--color-focus);
 }
 
 .button:active:not(:disabled) {
@@ -461,6 +502,8 @@ a {
 .button:disabled {
   background: var(--color-grey);
   color: var(--color-muted);
+  box-shadow: none;
+  opacity: 0.85;
   cursor: not-allowed;
 }
 
@@ -469,6 +512,12 @@ a {
   background: var(--color-orange);
   color: var(--color-on-orange);
   font-weight: var(--weight-bold);
+  box-shadow: none;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--color-orange);
+  box-shadow: 0 0 0 4px var(--color-orange-glow);
 }
 
 .button-primary:disabled {
@@ -480,6 +529,11 @@ a {
 .button-sage {
   background: var(--color-sage);
   color: var(--color-on-sage);
+  box-shadow: none;
+}
+
+.button-sage:hover:not(:disabled) {
+  background: var(--color-sage-light);
 }
 
 .empty-state .button {

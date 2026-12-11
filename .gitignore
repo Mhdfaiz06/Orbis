@@ -18,6 +18,8 @@ data/*_pois.json
 !docs/webapp/*.md
 !docs/screens/
 !docs/screens/*.png
+# The locked app design system (Hallmark and every tool follow it)
+!app/design.md
 
 # From the agentic_ai prototype (origin/lakshmi-new): virtualenvs anywhere, env files, coverage, logs, OS files
 **/venv/

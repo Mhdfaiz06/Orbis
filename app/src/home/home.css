@@ -1,3 +1,4 @@
+/* Hallmark · built: the project · redesign: full · scope: app · shape: app screen · system: app/design.md (locked); the full stamp is in app.css */
 /* Map home (docs/webapp/5_MAPS_UX_PROMPT.md): full-screen map, floating top bar, bottom sheet (side panel from
    1024 px). Tokens from theme.css. */
 
@@ -168,7 +169,7 @@
   flex-direction: column;
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   background: var(--color-page);
-  box-shadow: 0 -6px 24px rgba(31, 42, 28, 0.16);
+  box-shadow: var(--shadow-raised);
   transition: height var(--motion-base) var(--motion-ease);
   will-change: height;
 }
@@ -241,7 +242,7 @@
 .sheet-tabs .tab .icon {
   width: 48px;
   height: 28px;
-  padding: 3px 12px;
+  padding: var(--space-1) var(--space-3);
 }
 
 .sheet-body {
@@ -370,7 +371,7 @@
 }
 
 .map-me-halo {
-  fill: rgba(75, 90, 54, 0.18);
+  fill: var(--color-sage-halo);
   stroke: var(--color-card);
   stroke-width: 2;
 }
@@ -497,7 +498,7 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-card);
   background: var(--color-sage-deep);
-  color: #ffffff;
+  color: var(--color-on-navy);
   box-shadow: var(--shadow-raised);
 }
 
@@ -570,7 +571,7 @@
   flex: none;
   min-width: 72px;
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-on-navy);
   border-color: var(--color-danger);
 }
 
@@ -791,7 +792,7 @@
 
 @keyframes arrival-pulse {
   50% {
-    box-shadow: 0 0 0 6px rgba(255, 90, 34, 0.25), var(--shadow-raised);
+    box-shadow: 0 0 0 6px var(--color-orange-glow), var(--shadow-raised);
   }
 }
 

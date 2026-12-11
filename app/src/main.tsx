@@ -1,8 +1,9 @@
-// Self-hosted fonts (docs/webapp/2_DESIGN.md section 2): Fraunces for headings, Inter for text. Latin only, swap.
-import "@fontsource/fraunces/latin-600.css";
+// Self-hosted fonts (app/design.md section 2): one family, Inter, at 400/500/600 and 700 for the hero only.
+// Latin only, swap, so it works offline.
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-700.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 

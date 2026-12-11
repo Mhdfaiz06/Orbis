@@ -1,7 +1,8 @@
+/* Hallmark · built: the project · redesign: full · scope: app · shape: app screen · system: app/design.md (locked); the full stamp is in app.css */
 /* Shared building blocks: sheets, dialogs, snackbar, spinner, form controls, chips. Tokens from theme.css. */
 
 body.sheet-open {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .sheet-backdrop {
@@ -11,7 +12,7 @@ body.sheet-open {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(31, 42, 28, 0.42);
+  background: var(--color-scrim);
   animation: backdrop-in var(--motion-base) var(--motion-ease);
 }
 
@@ -96,27 +97,68 @@ body.sheet-open {
   cursor: pointer;
 }
 
+/* destructive: filled only inside its confirmation (app/design.md 5) */
 .button-danger {
   border-color: var(--color-danger);
   background: var(--color-danger);
-  color: var(--color-card);
+  color: var(--color-on-navy);
+  box-shadow: none;
 }
 
+.button-danger:hover:not(:disabled) {
+  background: var(--color-danger);
+  box-shadow: 0 0 0 4px var(--color-danger-soft);
+}
+
+/* tertiary: text in sage-deep */
 .button-text {
   background: transparent;
   color: var(--color-sage-deep);
+  box-shadow: none;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.button-text:hover:not(:disabled) {
+  background: var(--color-sage-soft);
 }
 
 .button-block {
   width: 100%;
 }
 
+/* compact actions inside lists: an outline, so a list of them stays calm */
 .button-small {
-  min-height: 36px;
-  padding: 0 var(--space-3);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-color: var(--color-line);
+  background: transparent;
+  color: var(--color-ink);
   font-size: var(--text-sm);
+  box-shadow: none;
+}
+
+.button-small:hover:not(:disabled) {
+  border-color: var(--color-navy);
+  background: var(--color-card);
+}
+
+.button-small.button-primary {
+  border-color: transparent;
+  background: var(--color-orange);
+  color: var(--color-on-orange);
+}
+
+.button-small.button-sage {
+  border-color: transparent;
+  background: var(--color-sage);
+  color: var(--color-on-sage);
+}
+
+.button-small.button-text {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-sage-deep);
 }
 
 /* snackbar: above the tab bar on phones */
@@ -132,10 +174,10 @@ body.sheet-open {
   min-height: var(--size-tap);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
-  background: var(--color-ink);
-  color: var(--color-card);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
   font-size: var(--text-sm);
-  box-shadow: var(--shadow-raised);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
   animation: rise-in var(--motion-base) var(--motion-ease);
 }
 
@@ -161,7 +203,7 @@ body.sheet-open {
 
 .snackbar-close {
   font-size: 20px;
-  color: var(--color-card);
+  color: var(--color-on-navy);
 }
 
 @media (min-width: 768px) {
@@ -186,7 +228,7 @@ body.sheet-open {
   width: 18px;
   height: 18px;
   border: 2px solid var(--color-line);
-  border-top-color: var(--color-sage);
+  border-top-color: var(--color-teal);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -233,13 +275,14 @@ body.sheet-open {
   font-weight: var(--weight-medium);
 }
 
+/* app/design.md 5: 52 px, radius 14, an edge at 3:1 (muted), a 2 px teal focus ring */
 .field input,
 .field select,
 .field textarea {
   width: 100%;
-  min-height: var(--size-tap);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-line);
+  min-height: var(--size-field);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-muted);
   border-radius: var(--radius-control);
   background: var(--color-card);
   color: var(--color-ink);
@@ -250,7 +293,23 @@ body.sheet-open {
 .field input:hover,
 .field select:hover,
 .field textarea:hover {
-  border-color: var(--color-sage);
+  border-color: var(--color-ink);
+}
+
+.field input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 1px;
+  border-color: var(--color-teal-deep);
+}
+
+.field input:disabled,
+.field select:disabled,
+.field textarea:disabled {
+  background: var(--color-grey);
+  color: var(--color-muted);
+  cursor: not-allowed;
 }
 
 .field textarea {
@@ -262,7 +321,7 @@ body.sheet-open {
 .field.needs-attention select,
 .field.needs-attention .chips {
   border-color: var(--color-warn);
-  box-shadow: 0 0 0 2px rgba(183, 121, 31, 0.25);
+  box-shadow: 0 0 0 2px var(--color-warn-ring);
 }
 
 .field.needs-attention > span::after,
@@ -285,15 +344,16 @@ body.sheet-open {
   border-radius: var(--radius-control);
 }
 
+/* unselected = outline; selected = sage fill, a check and dark text (app/design.md 5) */
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: var(--size-tap);
+  gap: var(--space-2);
+  min-height: 40px;
   padding: 0 var(--space-4);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-chip);
-  background: var(--color-surface);
+  background: transparent;
   color: var(--color-ink);
   font: inherit;
   font-size: var(--text-sm);
@@ -317,11 +377,25 @@ body.sheet-open {
 .chip.is-selected::before {
   content: "";
   width: 12px;
-  height: 7px;
-  margin-top: -3px;
+  height: 8px;
+  margin-top: calc(var(--space-1) * -1);
   border-left: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   transform: rotate(-45deg);
+}
+
+.chip:hover:not(:disabled):not([aria-pressed="true"]):not([aria-selected="true"]):not(.is-selected) {
+  border-color: var(--color-sage-deep);
+  background: var(--color-sage-soft);
+}
+
+.chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.chip:disabled {
+  color: var(--color-muted);
+  cursor: not-allowed;
 }
 
 @keyframes chip-pop {
@@ -378,7 +452,7 @@ body.sheet-open {
 }
 
 .badge-danger {
-  background: #f8e4e2;
+  background: var(--color-danger-soft);
   color: var(--color-danger);
 }
 
@@ -421,7 +495,7 @@ body.sheet-open {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  background: linear-gradient(90deg, transparent, var(--color-shimmer), transparent);
   animation: shimmer 1.4s linear infinite;
 }
 
