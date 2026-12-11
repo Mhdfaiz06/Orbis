@@ -321,7 +321,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 2px solid var(--color-card);
+  border: 2px solid var(--color-sage);
   border-radius: 50%;
   font: 600 13px/1 var(--font-sans);
   box-shadow: var(--shadow-pin);

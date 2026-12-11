@@ -1,6 +1,7 @@
 // MapLibre GL implementation of MapView: vector tiles, smooth camera, bearing and pitch for navigation. The route is a
 // GeoJSON line (remaining part in the route colour, driven part grey), stops are numbered HTML pins, the traveller is
 // an arrow that rotates with the heading and glides between position updates.
+import { tokens } from "@shared/tokens";
 import maplibregl, { type GeoJSONSource, type Map as MlMap, type Marker } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
@@ -138,7 +139,8 @@ export default function MapLibreView(props: MapViewProps) {
       markers.current.push(new maplibregl.Marker({ element: el }).setLngLat([p.start.lon, p.start.lat]).addTo(m));
     }
     for (const s of p.stops) {
-      const el = pin(`map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}`, s.label, s.done ? undefined : p.colour, s.done ? undefined : p.textColour);
+      // navy disc, cream number, sage ring; done = sage; next = orange ring (app/design.md 6, styled in home.css)
+      const el = pin(`map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}`, s.label);
       el.title = s.title;
       el.setAttribute("role", "button");
       el.setAttribute("aria-label", s.title);
@@ -298,9 +300,9 @@ function addLayers(m: MlMap, colour: string) {
   if (!m.getSource("passed")) m.addSource("passed", { type: "geojson", data: emptyLine([]) });
   const layout = { "line-join": "round", "line-cap": "round" } as const;
   if (!m.getLayer("route-casing"))
-    m.addLayer({ id: "route-casing", type: "line", source: "route", layout, paint: { "line-color": "#ffffff", "line-width": 8, "line-opacity": 0.9 } });
+    m.addLayer({ id: "route-casing", type: "line", source: "route", layout, paint: { "line-color": tokens.color.navy, "line-width": 8, "line-opacity": 0.9 } });
   if (!m.getLayer("route-line"))
-    m.addLayer({ id: "route-line", type: "line", source: "route", layout, paint: { "line-color": colour, "line-width": 5 } });
+    m.addLayer({ id: "route-line", type: "line", source: "route", layout, paint: { "line-color": colour, "line-width": 6 } });
   if (!m.getLayer("passed-line"))
-    m.addLayer({ id: "passed-line", type: "line", source: "passed", layout, paint: { "line-color": "#9a9a9a", "line-width": 6 } });
+    m.addLayer({ id: "passed-line", type: "line", source: "passed", layout, paint: { "line-color": tokens.color.muted, "line-width": 6, "line-opacity": 0.7 } });
 }

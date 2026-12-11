@@ -26,11 +26,11 @@ const PATHS: Record<TabId, ReactNode> = {
       <path d="M16 14.2c2.8.3 5 2.7 5 5.8" />
     </>
   ),
+  // Profile in the dock (app/design.md 4): you, your trips on this device and the app's settings
   more: (
     <>
-      <circle cx="5" cy="12" r="1.4" />
-      <circle cx="12" cy="12" r="1.4" />
-      <circle cx="19" cy="12" r="1.4" />
+      <circle cx="12" cy="8.5" r="3.8" />
+      <path d="M4.5 20.5c.9-3.8 3.9-6 7.5-6s6.6 2.2 7.5 6" />
     </>
   ),
 };

@@ -7,7 +7,10 @@ export type Snap = "peek" | "half" | "full";
 export const SECTION_SNAP: Record<TabId, Snap> = { plan: "full", itinerary: "half", trip: "half", group: "full", more: "full" };
 export const SNAP_RANK: Record<Snap, number> = { peek: 0, half: 1, full: 2 };
 
-export const PEEK_PX = 148;
+/** The navy dock floats over the sheet's foot (app/design.md 4): 64 px tall, 16 px from the bottom. */
+export const DOCK_SPACE_PX = 88;
+/** Peek shows the summary (title, one line, the next stop) above the dock. */
+export const PEEK_PX = 112 + DOCK_SPACE_PX;
 /** Space kept above a full sheet for the floating top bar. */
 export const TOP_GAP_PX = 72;
 

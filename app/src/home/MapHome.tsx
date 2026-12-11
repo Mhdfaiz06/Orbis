@@ -2,7 +2,7 @@
 // floating top bar (Where to? / clock / Live-Simulation / More) and a bottom sheet whose sections are the old screens
 // (Plan, Itinerary, Trip, Group, More). Old routes (#/plan, #/trip, ...) open the matching section and become #/.
 import { useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { dayColour, dayTextColour } from "@shared/colours";
+import { tokens } from "@shared/tokens";
 import { datePart, timePart } from "@shared/clock";
 import type { FeatureName } from "@shared/types";
 import MapView from "../map/MapView";
@@ -101,7 +101,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   // Alerts (spec 9): conditions touching the trip, in the planning view and while navigating
   const { alerts, dismiss } = useAlerts(itinerary?.itinerary_id ?? null, !!features.alerts && !!itinerary);
   const circles = useMemo(
-    () => alerts.map((a) => ({ id: a.id, lat: a.where.lat, lon: a.where.lon, radius_m: a.where.radius_m, colour: CIRCLE_COLOUR[a.kind] ?? "#B8420F", label: a.title })),
+    () => alerts.map((a) => ({ id: a.id, lat: a.where.lat, lon: a.where.lon, radius_m: a.where.radius_m, colour: CIRCLE_COLOUR[a.kind] ?? tokens.color.teal, label: a.title })),
     [alerts],
   );
   const onAlert = async (a: Alert, action: AlertAction) => {
@@ -134,6 +134,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
     <div
       className={`home${simulation ? " is-simulation" : ""}${nav.active ? " is-navigating" : ""}`}
       data-mode={simulation ? "sim" : "live"}
+      data-snap={snap}
       data-testid="map-home"
       style={{ "--sheet-covered": `${covered.bottom}px` } as CSSProperties}
     >
@@ -143,8 +144,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           passed={nav.active ? (nav.preview && !nav.leg ? nav.preview.line : nav.progress?.passed ?? null) : null}
           stops={navStops}
           start={itinerary?.start ?? null}
-          colour={nav.active ? NAV_COLOUR : day ? dayColour(day.day) : NAV_COLOUR}
-          textColour={nav.active ? "#FFFFFF" : day ? dayTextColour(day.day) : "#1F2A1C"}
+          colour={ROUTE_COLOUR}
+          textColour={tokens.color["on-navy"]}
           mode={nav.active ? "navigate" : "overview"}
           position={nav.active ? nav.position : simCar}
           followMs={nav.active ? nav.fixMs : 1000}
@@ -188,9 +189,6 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           )}
           {controls}
         </div>
-        <button type="button" className="round-button" onClick={() => choose("more")} aria-label="More" data-testid="open-more">
-          <TabIcon tab="more" />
-        </button>
         <span className="sim-line" aria-hidden="true" />
       </header>
 
@@ -302,25 +300,6 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
                 <p className="small muted">Tap Where to? and Orbis builds the days on this map.</p>
               </>
             )}
-            <nav className="sheet-tabs" aria-label="Sections">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="tab"
-                  aria-current={t.id === section ? "page" : undefined}
-                  onClick={() => choose(t.id)}
-                  data-testid={`tab-${t.id}`}
-                >
-                  <TabIcon tab={t.id} />
-                  {badges[t.id] && <span className="tab-dot" data-testid={`tab-dot-${t.id}`} aria-hidden="true" />}
-                  <span className="tab-label">
-                    {t.label}
-                    {badges[t.id] && <span className="sr-only"> (new)</span>}
-                  </span>
-                </button>
-              ))}
-            </nav>
           </div>
         }
       >
@@ -328,14 +307,44 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           {children}
         </main>
       </BottomSheet>}
+
+      {!nav.active && (
+        <nav className="dock on-navy" aria-label="Sections" data-testid="dock">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="tab dock-item"
+              aria-current={t.id === section ? "page" : undefined}
+              onClick={() => choose(t.id)}
+              data-testid={`tab-${t.id}`}
+            >
+              <span className="dock-pill">
+                <TabIcon tab={t.id} />
+              </span>
+              {badges[t.id] && <span className="tab-dot" data-testid={`tab-dot-${t.id}`} aria-hidden="true" />}
+              <span className="tab-label">
+                {DOCK_LABEL[t.id]}
+                {badges[t.id] && <span className="sr-only"> (new)</span>}
+              </span>
+            </button>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }
 
-const CIRCLE_COLOUR: Record<string, string> = { weather: "#1D4ED8", closure: "#B3382C", traffic: "#D97706", crowd: "#DB2777", hazard: "#B8420F" };
+/** app/design.md 4: the dock names the four places (Group shows only when the group feature is on). */
+const DOCK_LABEL: Record<TabId, string> = { plan: "Explore", itinerary: "Trips", trip: "Navigate", group: "Group", more: "Profile" };
 
-/** The remaining route while navigating: orange-deep (docs/webapp/2_DESIGN.md), the driven part grey. */
-const NAV_COLOUR = "#B8420F";
+/** app/design.md 1.5 and 6: closures danger, advisories teal, weather and traffic warn. */
+const CIRCLE_COLOUR: Record<string, string> = {
+  weather: tokens.color.warn, closure: tokens.color.danger, traffic: tokens.color.warn, crowd: tokens.color.teal, hazard: tokens.color.danger,
+};
+
+/** The route is teal on a navy casing, planned and while navigating (app/design.md 1.5); the driven part is muted. */
+const ROUTE_COLOUR = tokens.color.teal;
 
 function useReducedMotion(): boolean {
   const query = "(prefers-reduced-motion: reduce)";

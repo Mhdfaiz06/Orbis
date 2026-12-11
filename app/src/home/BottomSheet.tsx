@@ -1,7 +1,7 @@
 // Draggable bottom sheet over the map (phones): drag the handle or the summary between peek, half and full; a tap on
 // the handle steps through them; keyboard: the handle is a button (Enter / Space step, arrows move). From 1024 px the
 // sheet is a side panel at full height (CSS) and does not drag.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { nextSnap, snapAfterDrag, snapHeight, type Snap } from "./sheetLogic";
 
 interface Props {
@@ -33,6 +33,22 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
   }, []);
 
   const height = drag ?? snapHeight(snap, vh);
+
+  // A snap change moves the sheet by transform, never by animating its height (app/design.md 7, spring): the height
+  // takes its new value at once, the sheet starts where it was and springs to its place. Drags follow the finger.
+  const shown = useRef(height);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    const before = shown.current;
+    shown.current = height;
+    if (!el || wide || drag !== null || before === height) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.style.transition = "none";
+    el.style.transform = `translateY(${height - before}px)`;
+    void el.offsetHeight; // apply the start position before the transition
+    el.style.transition = "";
+    el.style.transform = "";
+  }, [height, wide, drag]);
 
   useEffect(() => {
     if (wide) onCovered({ bottom: 0, left: panel.current?.offsetWidth ?? 420 });

@@ -6,7 +6,7 @@
   --sheet-covered: 148px;
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  overflow: clip; /* never scrollable, not even by a script's scrollIntoView */
   background: var(--color-page);
 }
 
@@ -170,8 +170,19 @@
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   background: var(--color-page);
   box-shadow: var(--shadow-raised);
-  transition: height var(--motion-base) var(--motion-ease);
-  will-change: height;
+  /* snaps move by transform (BottomSheet.tsx), with the spring from app/design.md 7 */
+  transition: transform var(--motion-slow) var(--motion-spring);
+}
+
+/* the sheet's own paper continues below its foot, so a spring past the edge never shows the map */
+.bottom-sheet::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 100dvh;
+  background: var(--color-page);
 }
 
 .bottom-sheet.is-dragging {
@@ -213,10 +224,11 @@
 }
 
 .sheet-title {
-  font-family: var(--font-serif, inherit);
-  font-size: var(--text-lg, 18px);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
   font-weight: var(--weight-bold);
-  line-height: 1.25;
+  letter-spacing: var(--tracking-head);
+  line-height: var(--leading-snug);
 }
 
 .sheet-next {
@@ -224,25 +236,109 @@
   font-weight: var(--weight-medium);
 }
 
-.sheet-tabs {
-  display: flex;
-  margin: var(--space-1) calc(-1 * var(--space-2)) 0;
+.sheet-summary {
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--color-line);
 }
 
-.sheet-tabs .tab {
-  min-height: 56px;
+/* the dock (app/design.md 4): navy, floating 16 px from the edges, 64 px high, the selected place a teal pill */
+.dock {
+  position: absolute;
+  left: calc(var(--space-4) + env(safe-area-inset-left));
+  right: calc(var(--space-4) + env(safe-area-inset-right));
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  z-index: 18;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  height: var(--size-dock);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-card);
+  background: var(--color-navy);
+  box-shadow: var(--shadow-float), var(--shadow-inner-top);
+}
+
+@supports (backdrop-filter: blur(16px)) {
+  .dock {
+    background: color-mix(in srgb, var(--color-navy) 92%, transparent); /* 78% washed the labels out on cream */
+    backdrop-filter: blur(16px);
+  }
+}
+
+/* a dialog over the sheet takes the screen: the dock steps back */
+body.sheet-open .dock {
+  visibility: hidden;
+}
+
+.dock .dock-item {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
   border: 0;
   background: transparent;
+  color: var(--color-muted-on-navy);
   font: inherit;
   font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
 
-.sheet-tabs .tab .icon {
-  width: 48px;
-  height: 28px;
-  padding: var(--space-1) var(--space-3);
+.dock-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 30px;
+  border-radius: var(--radius-chip);
+  transition: background-color var(--motion-base) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
+}
+
+.dock .dock-item:hover .dock-pill {
+  background: var(--color-navy-soft);
+}
+
+.dock .dock-item:active .dock-pill {
+  transform: scale(0.94);
+}
+
+.dock .dock-item[aria-current="page"] {
+  color: var(--color-on-navy);
+}
+
+/* the dock outranks the old tab bar's rules in app.css */
+.dock .dock-item .icon,
+.dock .dock-item[aria-current="page"] .icon {
+  width: auto;
+  height: auto;
+  padding: 0;
+  background: transparent;
+}
+
+.dock .dock-item[aria-current="page"] .tab-label {
+  font-weight: var(--weight-bold);
+}
+
+.dock .dock-item[aria-current="page"] .dock-pill {
+  background: var(--color-teal);
+  color: var(--color-on-teal);
+}
+
+.dock .dock-item .tab-dot {
+  position: absolute;
+  top: 8px;
+  left: calc(50% + 12px);
+  border: 2px solid var(--color-navy);
+}
+
+.dock .dock-item:focus-visible {
+  outline: 3px solid var(--color-focus-on-navy);
+  outline-offset: -3px;
+  border-radius: var(--radius-control);
 }
 
 .sheet-body {
@@ -260,11 +356,12 @@
 .bottom-sheet .content {
   animation: none;
   max-width: none;
-  padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
+  /* the last line clears the dock */
+  padding-bottom: calc(var(--size-dock) + var(--space-7) + env(safe-area-inset-bottom));
 }
 
 .bottom-sheet .screen-title {
-  font-size: var(--text-xl, 22px);
+  font-size: var(--text-xl);
 }
 
 /* screens inside the sheet: one column, bars stick to the sheet's bottom */
@@ -306,6 +403,18 @@
     margin: 0 0 var(--space-3) var(--space-3);
     border-radius: var(--radius-sheet);
     box-shadow: var(--shadow-raised);
+  }
+
+  .bottom-sheet::after {
+    content: none;
+  }
+
+  /* the dock floats in the foot of the panel it drives; the panel's last line clears it */
+  .dock {
+    left: calc(var(--space-3) * 2);
+    right: auto;
+    bottom: calc(var(--space-3) * 2);
+    width: calc(440px - var(--space-5));
   }
 
   .snap-peek .sheet-body {
@@ -350,14 +459,28 @@
   cursor: pointer;
 }
 
+/* stop markers (app/design.md 6): navy disc, cream number, sage ring; visited sage; next an orange ring */
+.map-pin span {
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  border-color: var(--color-sage);
+  transition: transform var(--motion-base) var(--motion-spring);
+}
+
 .map-pin.is-done span {
-  background: var(--color-grey);
-  color: var(--color-muted);
+  background: var(--color-sage);
+  color: var(--color-on-sage);
+  border-color: var(--color-sage-deep);
 }
 
 .map-pin.is-active span {
-  outline: 3px solid var(--color-ink);
-  outline-offset: 1px;
+  border-color: var(--color-orange);
+  box-shadow: 0 0 0 3px var(--color-orange-glow), var(--shadow-pin);
+}
+
+.map-pin:hover span,
+.map-pin:focus-visible span {
+  transform: scale(1.15);
 }
 
 .map-me,
@@ -370,17 +493,27 @@
   height: 40px;
 }
 
+/* the traveller: teal in Live, orange in Simulation (app/design.md 6) */
 .map-me-halo {
-  fill: var(--color-sage-halo);
+  fill: var(--color-teal-glow);
   stroke: var(--color-card);
   stroke-width: 2;
 }
 
 .map-me-arrow {
-  fill: var(--color-sage-deep);
+  fill: var(--color-teal-deep);
   stroke: var(--color-card);
   stroke-width: 2;
   stroke-linejoin: round;
+}
+
+.is-simulation .map-me-halo {
+  fill: var(--color-orange-glow);
+}
+
+.is-simulation .map-me-arrow {
+  fill: var(--color-orange);
+  stroke: var(--color-navy);
 }
 
 .map-me:not(.has-heading) .map-me-arrow {
@@ -416,36 +549,49 @@
   margin-bottom: var(--space-3);
 }
 
-/* Start (spec 5): left side, vertically centred, round 56 px, sage with dark ink text */
+/* Start (app/design.md 4, spec 5): the main action, a round orange button in the same spot on every screen, on the
+   left above the sheet's edge, 56 px */
 .start-fab {
   position: absolute;
-  left: calc(var(--space-3) + env(safe-area-inset-left));
-  top: 50%;
+  left: calc(var(--space-4) + env(safe-area-inset-left));
+  bottom: calc(var(--sheet-covered) + var(--space-4));
   z-index: 16;
   width: 56px;
   height: 56px;
-  margin-top: -28px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--color-sage);
-  color: var(--color-on-sage);
+  background: var(--color-orange);
+  color: var(--color-on-orange);
   font: inherit;
   font-weight: var(--weight-bold);
   font-size: var(--text-sm);
-  box-shadow: var(--shadow-raised);
+  box-shadow: var(--shadow-float);
   cursor: pointer;
+  transition: transform var(--motion-fast) var(--motion-ease), box-shadow var(--motion-base) var(--motion-ease);
+}
+
+.start-fab:hover:not(:disabled) {
+  box-shadow: 0 0 0 6px var(--color-orange-glow), var(--shadow-float);
+}
+
+.start-fab:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.start-fab:disabled {
+  cursor: progress;
 }
 
 .start-fab:focus-visible {
-  outline: 3px solid var(--color-ink);
-  outline-offset: 2px;
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
 }
 
 .start-chip {
   position: absolute;
-  left: calc(var(--space-3) + env(safe-area-inset-left));
-  top: 50%;
+  left: calc(var(--space-4) + env(safe-area-inset-left));
+  bottom: calc(var(--sheet-covered) + var(--space-4));
   z-index: 16;
   padding: var(--space-1) var(--space-3);
   border-radius: 999px;
@@ -456,22 +602,39 @@
   box-shadow: var(--shadow-card);
 }
 
+/* a full sheet covers the map: the floating Start steps aside until the sheet is lowered */
+.home[data-snap="full"] .start-fab,
+.home[data-snap="full"] .start-chip {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .home[data-snap="full"] .start-fab,
+  .home[data-snap="full"] .start-chip {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .start-error {
   position: absolute;
-  left: var(--space-3);
-  right: var(--space-3);
-  top: calc(50% + 40px);
+  left: var(--space-4);
+  right: var(--space-4);
+  bottom: calc(var(--sheet-covered) + 56px + var(--space-6));
   z-index: 16;
 }
 
 @media (min-width: 1024px) {
   .start-fab,
-  .start-chip,
-  .start-error {
+  .start-chip {
     left: calc(440px + var(--space-6));
+    bottom: var(--space-6);
   }
   .start-error {
-    right: auto;
+    left: auto;
+    right: var(--space-6);
+    bottom: calc(56px + var(--space-7));
     max-width: 360px;
   }
 }
@@ -525,7 +688,7 @@
 
 .nav-then {
   opacity: 0.85;
-  font-size: var(--text-sm) !important;
+  font-size: var(--text-sm);
 }
 
 .nav-bottom {

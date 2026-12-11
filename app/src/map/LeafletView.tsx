@@ -1,5 +1,6 @@
 // Leaflet implementation of MapView, the fallback when WebGL (MapLibre) is not available or ?map=leaflet: raster
 // OpenStreetMap tiles, north-up (no tilt); in navigation the arrow shows the heading and the map follows the traveller.
+import { tokens } from "@shared/tokens";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
@@ -57,16 +58,17 @@ export default function LeafletView(props: MapViewProps) {
       L.circle([c.lat, c.lon], { radius: c.radius_m, color: c.colour, weight: 2, fillOpacity: 0.18 }).bindTooltip(c.label).addTo(group);
     }
     if (props.passed && props.passed.length > 1) {
-      L.polyline(props.passed.map(([lon, lat]) => [lat, lon] as [number, number]), { color: "#9a9a9a", weight: 6, opacity: 0.9 }).addTo(group);
+      L.polyline(props.passed.map(([lon, lat]) => [lat, lon] as [number, number]), { color: tokens.color.muted, weight: 6, opacity: 0.7 }).addTo(group);
     }
     if (line.length > 1) {
-      L.polyline(line.map(([lon, lat]) => [lat, lon] as [number, number]), { color: props.colour, weight: 5, opacity: 0.95, dashArray: estimated ? "6 6" : undefined }).addTo(group);
+      L.polyline(line.map(([lon, lat]) => [lat, lon] as [number, number]), { color: tokens.color.navy, weight: 8, opacity: 0.9, dashArray: estimated ? "6 6" : undefined }).addTo(group);
+      L.polyline(line.map(([lon, lat]) => [lat, lon] as [number, number]), { color: props.colour, weight: 6, opacity: 0.95, dashArray: estimated ? "6 6" : undefined }).addTo(group);
     }
     if (props.start) {
       L.marker([props.start.lat, props.start.lon], { icon: L.divIcon({ className: "map-pin map-pin-start", html: "<span>S</span>", iconSize: [26, 26] }), title: "Start" }).addTo(group);
     }
     for (const s of props.stops) {
-      const style = s.done ? "" : `background:${props.colour};color:${props.textColour}`;
+      const style = ""; // navy disc, cream number, sage ring (app/design.md 6, styled in CSS)
       const marker = L.marker([s.lat, s.lon], {
         icon: L.divIcon({ className: `map-pin${s.done ? " is-done" : ""}${s.active ? " is-active" : ""}`, html: `<span style="${style}" data-testid="map-stop">${escapeHtml(s.label)}</span>`, iconSize: [28, 28] }),
         title: s.title,
