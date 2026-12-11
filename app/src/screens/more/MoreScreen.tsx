@@ -1,4 +1,5 @@
 // 5.5 More: My trips (5.6), install, permissions centre, mode switch, insights, server facts, console link.
+import { useHome } from "../../home/HomeContext";
 import { useEffect, useState } from "react";
 import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
@@ -33,16 +34,19 @@ const SOURCE_TEXT: Record<ResolvedCapabilities["source"], string> = {
 };
 
 export default function MoreScreen({ capabilities, loading, mock, onOpenTrip }: Props) {
+  const home = useHome();
   const features = capabilities.capabilities.features;
   return (
     <div className="more stack">
-      <h1 className="screen-title">More</h1>
+      <h1 className={home ? "sr-only" : "screen-title"}>Profile</h1>
       <MyTrips onOpenTrip={onOpenTrip} />
-      <Install />
-      <Permissions push={features.push} />
-      {features.navigation && <NavigationLimits />}
+      <h2 className="profile-group">Settings</h2>
       {features.mode && <ModeCard />}
       <Appearance />
+      <Permissions push={features.push} />
+      <h2 className="profile-group">This app</h2>
+      <Install />
+      {features.navigation && <NavigationLimits />}
       <section className="card how-card" data-testid="how-card">
         <h2 className="card-title">How Orbis works</h2>
         <p className="small">Three short cards: what you tell Orbis, how the plan is made, and how changes are suggested.</p>

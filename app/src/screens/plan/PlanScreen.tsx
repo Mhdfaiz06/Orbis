@@ -9,6 +9,8 @@ import { useAppNow, useAppNowReader, useModeContext } from "../../state/ModeCont
 import { whereAmI } from "../../pwa/whereAmI";
 import { datePart, earliestStart } from "@shared/clock";
 import { ErrorLine, Spinner } from "../../ui/Feedback";
+import { Facts } from "../../ui/Facts";
+import { useHome } from "../../home/HomeContext";
 import {
   DESTINATIONS,
   INTERESTS,
@@ -58,6 +60,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
   const [errors, setErrors] = useState<FormErrors>({});
   const [attention, setAttention] = useState<FieldName[]>([]);
   const [planError, setPlanError] = useState<string | null>(null);
+  const home = useHome();
   const [planning, setPlanning] = useState<{ started: number; controller: AbortController } | null>(null);
 
   const dateTouched = useRef(false);
@@ -108,7 +111,8 @@ export default function PlanScreen({ features, onPlanned }: Props) {
 
   return (
     <>
-      <h1 className="screen-title">Where to next?</h1>
+      {/* in the map home the sheet's header already says "Plan a trip": the heading stays for screen readers only */}
+      <h1 className={home ? "sr-only" : "screen-title"}>Where to next?</h1>
       {IS_MOCK && (
         <p className="banner" data-testid="demo-note">
           Demo mode: planning shows the Munnar example trip, whatever you choose.
@@ -129,6 +133,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
       )}
 
       <form className="card stack plan-form" onSubmit={submit} noValidate aria-label="Trip details" data-testid="plan-form">
+        <h2 className="form-section">Where and when</h2>
         <div className="field-row">
           <label className={fieldClass("region")}>
             <span>Destination</span>
@@ -167,6 +172,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
           </label>
         </div>
 
+        <h2 className="form-section">Budget and hours</h2>
         <label className={fieldClass("budget")}>
           <span>Budget for the whole trip ({values.currency === "INR" ? "₹" : values.currency})</span>
           <input type="number" inputMode="numeric" min={1} step={500} value={values.budget} onChange={(e) => set("budget", Number(e.target.value))} data-testid="field-budget" />
@@ -273,11 +279,16 @@ export default function PlanScreen({ features, onPlanned }: Props) {
 
         <ErrorLine text={planError} testId="plan-error" />
         <div className="plan-submit-bar">
-          <p className="plan-summary tabular" data-testid="plan-summary">
-            {values.number_of_days} {values.number_of_days === 1 ? "day" : "days"} · {values.group_size} {values.group_size === 1 ? "person" : "people"} · ₹
-            {Number(values.budget || 0).toLocaleString("en-IN")}
-          </p>
-          <button type="submit" className="button button-primary" disabled={planning !== null} data-testid="plan-submit">
+          <Facts
+            className="plan-summary tabular"
+            data-testid="plan-summary"
+            items={[
+              `${values.number_of_days} ${values.number_of_days === 1 ? "day" : "days"}`,
+              `${values.group_size} ${values.group_size === 1 ? "person" : "people"}`,
+              `₹${Number(values.budget || 0).toLocaleString("en-IN")}`,
+            ]}
+          />
+          <button type="submit" className="button button-primary button-block" disabled={planning !== null} data-testid="plan-submit">
             Plan my trip
           </button>
         </div>

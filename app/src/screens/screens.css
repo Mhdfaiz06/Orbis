@@ -13,14 +13,15 @@
 }
 
 /* sticky bottom bar on phones: the summary and the one orange button */
+/* the footer: what you asked for, then the one orange action full width (app/design.md 4) */
 .plan-submit-bar {
   position: sticky;
   bottom: calc(var(--size-tab-bar) + env(safe-area-inset-bottom));
   z-index: 5;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
   margin: var(--space-2) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--color-line);
@@ -29,9 +30,20 @@
 }
 
 .plan-summary {
-  margin: 0;
   color: var(--color-muted);
   font-size: var(--text-sm);
+}
+
+/* a small head inside a form: where a group of fields starts */
+.form-section {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+}
+
+.form-section:first-child {
+  margin-top: 0;
 }
 
 @media (min-width: 768px) {
@@ -598,8 +610,25 @@
   margin-top: var(--space-4);
 }
 
+/* the next stop is the hero of Navigate (app/design.md 1.2): a navy panel, the place large, its facts below */
 .next-stop {
-  border-color: var(--color-sage-deep);
+  border-color: transparent;
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  box-shadow: var(--shadow-raised), var(--shadow-inner-top);
+}
+
+.next-stop .muted,
+.next-stop .next-label {
+  color: var(--color-muted-on-navy);
+}
+
+.next-stop .facts-row > li::before {
+  background: var(--color-navy-soft);
+}
+
+.next-stop .navigate {
+  color: var(--color-on-sage);
 }
 
 .next-label {
@@ -611,8 +640,9 @@
 }
 
 .next-name {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-lg);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-head);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
 }
@@ -1385,4 +1415,17 @@
 
 .place-details .button {
   margin-top: var(--space-2);
+}
+
+/* Profile: your trips, then settings, then the app (small group heads between the cards) */
+.profile-group {
+  margin: var(--space-5) 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+}
+
+.more.stack > .card + .card {
+  margin-top: 0;
 }

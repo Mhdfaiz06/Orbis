@@ -296,8 +296,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
               </>
             ) : (
               <>
-                <p className="sheet-title">Plan a trip</p>
-                <p className="small muted">Tap Where to? and Orbis builds the days on this map.</p>
+                <p className="sheet-title">{EMPTY_HEAD[section].title}</p>
+                <p className="small muted">{EMPTY_HEAD[section].line}</p>
               </>
             )}
           </div>
@@ -334,6 +334,15 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
     </div>
   );
 }
+
+/** The sheet's header before any trip exists: it names the section, so no screen repeats it in a heading. */
+const EMPTY_HEAD: Record<TabId, { title: string; line: string }> = {
+  plan: { title: "Plan a trip", line: "Tap Where to? and Orbis builds the days on this map." },
+  itinerary: { title: "Your trip", line: "Plan a trip and its days appear here and on the map." },
+  trip: { title: "Navigate", line: "Your next stop and the drive there, once a trip is planned." },
+  group: { title: "Group trip", line: "Plan one trip together: everyone adds what they like." },
+  more: { title: "Profile", line: "Your trips on this device, permissions and settings." },
+};
 
 /** app/design.md 4: the dock names the four places (Group shows only when the group feature is on). */
 const DOCK_LABEL: Record<TabId, string> = { plan: "Explore", itinerary: "Trips", trip: "Navigate", group: "Group", more: "Profile" };

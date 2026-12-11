@@ -2,6 +2,7 @@
 // (Apply / Decline), "I’m running late", check-up, notifications and the simulator drawer. Every part is gated by
 // capabilities, so an old backend shows only the v1 parts (next stop by the clock, conditions, proposals, delay).
 import { Facts } from "../../ui/Facts";
+import { useHome } from "../../home/HomeContext";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PlannerError } from "@shared/api";
 import { changeLine } from "@shared/editor/diff";
@@ -108,6 +109,7 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
     `${id}:${tick}:${itinerary.version}`,
   );
 
+  const home = useHome();
   const simulating = features.mode && mode?.mode === "sim" && !!modeCtx.simulator;
   const sim = mode?.mode === "sim" ? modeCtx.simClock : null;
   const simNow = sim ? virtualNow(sim.clock, sim.syncedAt, Date.now()) : null;
@@ -115,13 +117,18 @@ function TripView({ itinerary, features }: { itinerary: Itinerary; features: Rec
 
   return (
     <div className="trip-screen" data-testid="trip-screen">
-      <h1 className="screen-title">Trip</h1>
+      {/* in the map home the dock says Navigate and the sheet's header names the day */}
+      <h1 className={home ? "sr-only" : "screen-title"}>Trip</h1>
       {mode?.mode === "sim" && (
-        <p className="sim-strip" data-testid="sim-time">
-          Simulated time: <strong className="tabular">{simTimeText(simNow ?? mode.clock)}</strong>
-          {sim && <span className="tabular"> · {sim.clock.paused ? "paused" : `${sim.clock.speed}x`}</span>}
-          <span className="sim-strip-source"> · Position: Simulated traveller</span>
-        </p>
+        <div className="sim-strip" data-testid="sim-time">
+        <Facts
+          items={[
+            <>Simulated time: <strong className="tabular">{simTimeText(simNow ?? mode.clock)}</strong></>,
+            sim && <span className="tabular">{sim.clock.paused ? "paused" : `${sim.clock.speed}x`}</span>,
+            <span className="sim-strip-source">Position: Simulated traveller</span>,
+          ]}
+        />
+        </div>
       )}
       <NextStopCard itinerary={itinerary} live={features.live ? live : null} clock={clock} liveError={liveError} />
       <ReplanFromHere itinerary={itinerary} clock={clock} minutesBehind={features.live ? live?.minutes_behind ?? 0 : 0} />
@@ -198,7 +205,7 @@ function NextStopCard({ itinerary, live, clock, liveError }: { itinerary: Itiner
   const atStop = live?.status === "at_stop" && live.current_poi_id === target?.visit.poi_id;
 
   return (
-    <section className="card next-stop" data-testid="next-stop">
+    <section className="card next-stop on-navy" data-testid="next-stop">
       <p className="small muted next-label">
         {live ? STATUS_TEXT[live.status] : byClock.note ?? "Next stop"}
         {live && <span className={`badge ${live.minutes_behind > 0 ? "badge-warn" : "badge-ok"} behind`} data-testid="minutes-behind">{behindText(live.minutes_behind)}</span>}

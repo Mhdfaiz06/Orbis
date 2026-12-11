@@ -1,5 +1,7 @@
 // 5.4 Group: create a group trip (code + share link), join with a code (?trip=CODE fills it), set my preferences,
 // see members and how well the plan fits each, and "Plan together" (organiser). The plan opens in Itinerary.
+import { Facts } from "../../ui/Facts";
+import { useHome } from "../../home/HomeContext";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { PlannerError } from "@shared/api";
 import { longDate } from "@shared/format";
@@ -51,9 +53,10 @@ export default function GroupScreen({ onPlanned }: { onPlanned: () => void }) {
     setCode(null);
   };
 
+  const home = useHome();
   return (
     <>
-      <h1 className="screen-title">Group</h1>
+      <h1 className={home ? "sr-only" : "screen-title"}>Group</h1>
       {membership ? <GroupView membership={membership} onLeave={leave} onPlanned={onPlanned} /> : <GroupStart invitedCode={invited} onEnter={enter} />}
     </>
   );
@@ -296,7 +299,7 @@ function GroupView({ membership, onLeave, onPlanned }: { membership: Membership;
           </span>
         </div>
         <p className="small muted">
-          {view.trip.days} {view.trip.days === 1 ? "day" : "days"} from {longDate(view.trip.start_date)} · Share the code or the link.
+          {view.trip.days} {view.trip.days === 1 ? "day" : "days"} from {longDate(view.trip.start_date)}. Share the code or the link.
         </p>
         <div className="invite">
           <input readOnly value={link} aria-label="Invite link" onFocus={(e) => e.target.select()} data-testid="invite-link" />
@@ -324,9 +327,7 @@ function GroupView({ membership, onLeave, onPlanned }: { membership: Membership;
                   {m.role === "owner" && <span className="badge">Organiser</span>}
                   {m.member_id === membership.member_id && <span className="badge badge-ok">You</span>}
                 </p>
-                <p className="small muted">
-                  {m.interests.join(", ")} · {m.pace} · ₹{m.budget_per_person.toLocaleString("en-IN")} each
-                </p>
+                <Facts className="small muted" items={[m.interests.join(", "), m.pace, `₹${m.budget_per_person.toLocaleString("en-IN")} each`]} />
                 {fit && (
                   <div className="fit-row small">
                     <span className="fit-bar" aria-hidden="true">
@@ -334,7 +335,7 @@ function GroupView({ membership, onLeave, onPlanned }: { membership: Membership;
                     </span>
                     <span>
                       {fit.matching_stops} stops for {fit.name}
-                      {!fit.served && " · a day with nothing they like"}
+                      {!fit.served && ", with a day of nothing they like"}
                     </span>
                   </div>
                 )}

@@ -369,8 +369,9 @@ body.sheet-open .dock {
   display: block;
 }
 
+/* the plan footer sticks just above the dock */
 .bottom-sheet .plan-submit-bar {
-  bottom: 0;
+  bottom: calc(var(--size-dock) + var(--space-5) + env(safe-area-inset-bottom));
 }
 
 /* floating messages sit above the sheet */
