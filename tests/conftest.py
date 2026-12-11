@@ -39,6 +39,11 @@ def offline_routing(monkeypatch, tmp_path):
     # No background monitor thread and no simulator unless a test asks for them (tests call MonitorLoop.step()).
     monkeypatch.setenv("MONITOR_AUTORUN", "false")
     monkeypatch.setenv("RUNTIME_MODE", "live")
+    # Never a real Google Places or Wikidata call from a test, whatever the developer's .env holds (spec 11), and the
+    # Places ledger lives in the test's temp folder.
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "")
+    monkeypatch.setenv("PLACES_WIKIDATA", "off")
+    monkeypatch.setenv("PLACES_LEDGER_PATH", str(tmp_path / "places_ledger.sqlite3"))
     monkeypatch.setattr(routing, "ROUTE_CACHE_DIR", tmp_path / "route_cache")
     monkeypatch.setattr(routing.requests, "get", _no_live_routing)
 

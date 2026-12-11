@@ -20,6 +20,7 @@ class PlaceStore(Protocol):
     def reviews(self, poi_id: str) -> list[dict]: ...
     def usage_take(self, counter: str, day: str, limit: int) -> bool: ...
     def usage_count(self, counter: str, day: str) -> int: ...
+    def ids(self) -> list[str]: ...
 
 
 class InMemoryPlaceStore:
@@ -34,6 +35,10 @@ class InMemoryPlaceStore:
         with self._lock:
             row = self._curated.get(poi_id)
             return json.loads(json.dumps(row)) if row else None
+
+    def ids(self) -> list[str]:
+        with self._lock:
+            return list(self._curated)
 
     def put(self, poi_id, payload, requires_verification, completeness, fetched_at, expires_at) -> None:
         with self._lock:
@@ -105,6 +110,10 @@ class PostgresPlaceStore:
                 " requires_verification = excluded.requires_verification, completeness = excluded.completeness,"
                 " fetched_at = excluded.fetched_at, expires_at = excluded.expires_at",
                 (poi_id, self._j(payload), requires_verification, completeness, fetched_at, expires_at))
+
+    def ids(self) -> list[str]:
+        with self._connect(self._dsn) as conn:
+            return [r[0] for r in conn.execute("select poi_id from orbis_place_curated").fetchall()]
 
     def add_raw(self, poi_id, source, payload, fetched_at) -> None:
         with self._connect(self._dsn) as conn:

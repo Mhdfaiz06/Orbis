@@ -145,19 +145,24 @@ def stage4_match(base: SourceRecord, candidates: list[SourceRecord], large: bool
 
 # ---------------------------------------------------------------------------- stage 5
 
-# Authority per field (Low et al. Table 3, adapted): lower index = more authoritative.
+# Authority per field (Low et al. Table 3, adapted): lower index = more authoritative. "google_stale" is Google data
+# past its freshness TTL (spec 11): it still counts, below OpenStreetMap and Wikidata, and is marked "may be out of date".
 AUTHORITY = {
-    "opening_hours": ("google", "website", "web", "osm", "wikidata"),
-    "phone": ("google", "website", "web", "osm", "wikidata"),
-    "status": ("google", "website", "osm", "wikidata"),
-    "website": ("google", "wikidata", "osm"),
+    "opening_hours": ("google", "website", "web", "osm", "wikidata", "google_stale"),
+    "phone": ("google", "website", "web", "osm", "wikidata", "google_stale"),
+    "status": ("google", "website", "osm", "wikidata", "google_stale"),
+    "website": ("google", "wikidata", "osm", "google_stale"),
     "entry_fee": ("website", "web", "wikidata"),          # Google has no fee
     "booking": ("website", "web", "wikidata"),
-    "name": ("google", "osm", "wikidata"),
-    "address": ("google", "website", "osm", "wikidata"),
-    "rating": ("google",), "rating_count": ("google",), "price_level": ("google",), "maps_url": ("google",),
+    "name": ("google", "osm", "wikidata", "google_stale"),
+    "address": ("google", "website", "osm", "wikidata", "google_stale"),
+    "rating": ("google", "google_stale"), "rating_count": ("google", "google_stale"),
+    "price_level": ("google", "google_stale"), "maps_url": ("google", "google_stale"),
 }
-LOCATION_SOURCES = ("google", "osm", "wikidata")
+# Location: our point (data file, built from OSM) first; Google's only when we have none (spec 11: never overwritten
+# silently; more than LOCATION_MISMATCH_M away is flagged for review).
+LOCATION_SOURCES = ("osm", "wikidata", "google", "google_stale")
+LOCATION_MISMATCH_M = 150.0
 
 
 def _rank(field: str, source: str) -> int:
@@ -194,15 +199,15 @@ def stage5_unify(poi_id: str, base: SourceRecord, records: list[SourceRecord], t
     names = {r.name for r in records if r.name}
     place.names_alt = sorted(n for n in names if n != place.name)
 
-    # location: centroid of the most authoritative sources that have coordinates
+    # location: the most authoritative source with coordinates (ours first); Google far from it is flagged, not used
     located = [r for r in records if r.lat is not None and r.lon is not None]
     if located:
-        top = min(_rank_loc(r.source) for r in located)
-        best = [r for r in located if _rank_loc(r.source) <= top + 1]  # the two best tiers
-        place.lat = round(sum(r.lat for r in best) / len(best), 6)
-        place.lon = round(sum(r.lon for r in best) / len(best), 6)
-        place.provenance["location"] = {"source": "+".join(sorted({r.source for r in best})),
-                                        "fetched_at": max(r.fetched_at for r in best), "confidence": CONF_RULE}
+        best = min(located, key=lambda r: _rank_loc(r.source))
+        place.lat, place.lon = round(best.lat, 6), round(best.lon, 6)
+        place.provenance["location"] = {"source": best.source, "fetched_at": best.fetched_at, "confidence": CONF_SOURCE}
+        for r in located:
+            if r.source in ("google", "google_stale") and r is not best and                     haversine_m(best.lat, best.lon, r.lat, r.lon) > LOCATION_MISMATCH_M:
+                place.flag("location_mismatch")
 
     # categories, tags, ids: union
     if tax.category:

@@ -1,9 +1,13 @@
 """/api/places: curated place details (docs/API_V2.md section 7b).
 
   GET  /api/places/review                    places that need a human check, with their raw sources side by side
-  GET  /api/places/usage                     today's Google Places count against PLACES_DAILY_CAP (console)
+  GET  /api/places/usage                     this month's Google Places use (console; old shape kept)
+  GET  /api/places/budget                    per-tier used/cap this month, days left, paused (spec 11)
   GET  /api/places/{poi_id}                  the curated record, provenance, stale, enrichment, cache
-  POST /api/places/{poi_id}/refresh          re-run the six stages now (X-Monitor-Token)
+  GET  /api/places/{poi_id}/facts            merged facts with per-field source and age (never a paid call unless
+                                             ?fetch=missing and the policy allows)
+  POST /api/places/{poi_id}/refresh          "Refresh details": the new record, or {"refused": rate_limited |
+                                             budget_paused | daily_cap | budget_tight | no_key | no_match}
   POST /api/places/{poi_id}/review           {"action": "approve" | "edit", "fields": {...}, "note": ""} (X-Monitor-Token)
 
 Rate limited per client (PLACES_RATE_PER_MIN, default 60): every miss can cost a Google request.
@@ -79,22 +83,48 @@ def places_usage(request: Request):
     return _service(request).usage()
 
 
+@router.get("/api/places/budget")
+def places_budget(request: Request):
+    return _service(request).budget.status()
+
+
 @router.get("/api/places/{poi_id}")
 def place_details(poi_id: str, request: Request):
     limited = _limited(request)
     if limited is not None:
         return limited
+    svc = _service(request)
     try:
-        return _service(request).get(poi_id)
+        answer = svc.get(poi_id)
     except KeyError:
         return _error_body(404, "not_found", f"Place {poi_id} not found.")
+    # spec 11: the sheet's Refresh button state, the month's budget, and Google's attribution when Google data shows
+    google_shown = any(p.get("source") == "google" for p in (answer["place"].get("provenance") or {}).values())
+    return {**answer, "refresh": svc.refresh_state(poi_id), "budget": svc.budget.status(),
+            "attribution": "Google Maps" if google_shown else None}
+
+
+@router.get("/api/places/{poi_id}/facts")
+def place_facts(poi_id: str, request: Request, fetch: Optional[Literal["missing"]] = None):
+    svc = _service(request)
+    try:
+        if fetch == "missing":
+            limited = _limited(request)
+            if limited is not None:
+                return limited
+            svc.get(poi_id)  # sheet-open policy: only missing groups, only within the budget
+        facts = svc.facts(poi_id).to_dict()
+    except KeyError:
+        return _error_body(404, "not_found", f"Place {poi_id} not found.")
+    return {**facts, "refresh": svc.refresh_state(poi_id), "budget": svc.budget.status()}
 
 
 @router.post("/api/places/{poi_id}/refresh")
-def place_refresh(poi_id: str, request: Request, x_monitor_token: Optional[str] = Header(None)):
-    denied = token_error(x_monitor_token, "place refresh")
-    if denied is not None:
-        return denied
+def place_refresh(poi_id: str, request: Request):
+    """The traveller's "Refresh details" (no token: once per place per hour, within the monthly budget)."""
+    limited = _limited(request)
+    if limited is not None:
+        return limited
     try:
         return _service(request).refresh(poi_id)
     except KeyError:

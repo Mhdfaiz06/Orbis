@@ -42,7 +42,8 @@ def _cache_entries() -> int:
         return 0
 
 
-def providers_payload(store: dict, region: str = "munnar", traffic_provider=None, usage_store=None) -> dict:
+def providers_payload(store: dict, region: str = "munnar", traffic_provider=None, usage_store=None,
+                      places_budget: Optional[dict] = None, google_configured: bool = False) -> dict:
     from recommender import recommendation
 
     settings = get_settings()
@@ -124,6 +125,20 @@ def providers_payload(store: dict, region: str = "munnar", traffic_provider=None
         details={"region": region, "places": count, "data_dir": settings.data_dir.name},
     ))
 
+    if places_budget is not None:
+        high = places_budget["tiers"][0]
+        providers.append(_provider(
+            "google_places", "Google place details", "Opening hours, status, rating and contact for planned stops.",
+            ["places.details"],
+            {"env": "GOOGLE_PLACES_API_KEY", "current": "google" if google_configured else "off", "options": []},
+            fallback={"env": "", "current": "saved and free data (OpenStreetMap, Wikidata, our data)", "options": []},
+            status="warning" if places_budget["paused"] or not google_configured else "ok",
+            note=(f"Google lookups this month: {high['used']} / {high['cap']} (high tier)."
+                  + (" Paused for this month: saved details are shown." if places_budget["paused"] else "")
+                  + ("" if google_configured else " No key: free sources only.")),
+            details=places_budget,
+        ))
+
     providers.append(_provider(
         "scheduler", "Scheduler", "Builds and repairs the days (insertion, ALNS, exact reorder); deterministic.",
         ["adapter", "schedule.phase1", "schedule.alns", "schedule.local_search", "validate.itinerary", "edit.request",
@@ -166,4 +181,6 @@ def list_providers(request: Request):
     places = getattr(request.app.state, "places", None)
     return providers_payload(getattr(request.app.state, "store", {"kind": "memory", "warning": None}),
                              traffic_provider=getattr(planner, "traffic_provider", None),
-                             usage_store=getattr(places, "store", None))
+                             usage_store=getattr(places, "store", None),
+                             places_budget=places.budget.status() if hasattr(places, "budget") else None,
+                             google_configured=getattr(places, "google", None) is not None)

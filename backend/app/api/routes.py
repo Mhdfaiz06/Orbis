@@ -137,6 +137,7 @@ def itinerary_out(
                 reason=stored.reasons.get(v.poi.id, ""),
                 added_by=v.added_by,
                 notes=stored.notes.get(v.poi.id),
+                place_data=((stored.selection or {}).get("place_data") or {}).get(v.poi.id),
             )
             for v in route.visits
         ]
@@ -622,12 +623,16 @@ def split_itinerary(
 
 
 @router.post("/api/plan", response_model=PlanResponse)
-def plan(body: PlanRequest, planner: PlannerService = Depends(get_planner)):
+def plan(body: PlanRequest, request: Request, planner: PlannerService = Depends(get_planner)):
     try:
         start = (body.start.lat, body.start.lon) if body.start else None
         outcome = planner.plan(body.preferences, body.region, start, include_lunch=body.include_lunch)
     except Exception as e:
         raise _http_error(e) from e
+    places = getattr(request.app.state, "places", None)
+    if places is not None:  # spec 11 plan commit: look up the plan's stops only, in the background
+        stops = [v.poi.id for r in outcome.stored.itinerary.daily_routes.values() for v in r.visits]
+        places.prefetch(stops, "plan_commit")
 
     return PlanResponse(
         trace_id=outcome.trace_id,
