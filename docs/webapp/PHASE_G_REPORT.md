@@ -239,6 +239,24 @@ plan). Now the plan-commit lookup for the stops of a day that is today asks for 
 `test_a_plan_for_today_fetches_todays_hours_once_so_start_makes_no_second_call`; backend suite 1037 passed, ledger
 unchanged.
 
+## Follow-up: the place store keeps what it learns (survives restarts)
+
+Found in live use: with the memory itinerary store, place details were held in memory, so every backend restart
+forgot them and planned stops were looked up again (about 8 of the first 44 paid calls were such repeats).
+
+- Without Postgres the place store is now a local SQLite file (`PLACES_DB_PATH`, default `.state/places.sqlite3`,
+  git-ignored; `PLACES_STORE=memory` keeps the old behaviour). With Postgres it is unchanged.
+- New table `orbis_place_facts` (SQLite and Postgres): every value learned about a place, per field and source, with
+  first/last seen. Each lookup records what it found; when a later run's source fails or is off (Wikidata's 403, no
+  key, a paused budget), the missing fields are filled from what was learned before, marked `history: true`, with no
+  call. A checked edit from the review queue is recorded as source `review`.
+- Google's terms limit this: free-source facts (our data, OpenStreetMap, Wikidata, official sites, reviews) are kept
+  for good; Google facts carry `expires_at` = fetched + 30 days and the daily sweep deletes them; only the Google
+  place id is kept permanently, so a later refresh costs one details call and no search.
+- Tests: details survive a restart (0 calls after it); a failing Wikidata is covered by the history; Google rows
+  expire and are deleted while free ones stay; an edit is kept. Backend suite **1040 passed**, the real ledger file
+  unchanged, no database written into the repo by tests; app backend journeys 2 passed.
+
 ## Defaults picked
 
 - Caps under the **global** free quotas (700 / 3,500 / 8,000); the India price list would allow about 7x more.

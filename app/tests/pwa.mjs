@@ -35,6 +35,7 @@ const env = {
   PLACES_LLM: "off",
   PLACES_WIKIDATA: "off",
   PLACES_LEDGER_PATH: `${process.env.TEMP ?? "/tmp"}/orbis-pwa-ledger-${process.pid}.sqlite3`,
+  PLACES_DB_PATH: `${process.env.TEMP ?? "/tmp"}/orbis-pwa-places-${process.pid}.sqlite3`,
 };
 // PYTHON overrides; otherwise the repo's .venv (Windows or Unix layout), else python on the PATH.
 const venv = [`${REPO}.venv/Scripts/python.exe`, `${REPO}.venv/bin/python`].find((p) => existsSync(p));

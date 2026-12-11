@@ -164,7 +164,7 @@ def test_google_content_is_deleted_after_the_maximum_and_the_place_id_kept():
     svc, clock = make(g, cap=1)
     svc.get("thrissur_007")
     clock.now += timedelta(days=31)
-    assert svc.sweep() == 1
+    assert svc.sweep() >= 1
     state = svc.store.get("thrissur_007")["payload"]["_google"]
     assert state["fields"] == {} and state["groups"] == {} and state["place_id"] == GOOGLE["id"]
 
@@ -349,3 +349,74 @@ def test_a_plan_for_today_fetches_todays_hours_once_so_start_makes_no_second_cal
     assert places.prefetch(days[1], "day_of_travel", today=True) == [], "Start: nothing left to fetch"
     places.wait_idle()
     assert len(g.masks) == calls
+
+
+
+# ---------------------------------------------------------------- the store keeps what it learns
+
+def _sqlite_service(path, google=None, clock=None, wikidata=None):
+    from backend.app.places.store import SqlitePlaceStore
+    clock = clock or Clock()
+    budget = Budget(MemoryLedger(), clock=clock, caps={"high": 700, "mid": 3500, "low": 8000}, tight_pct=100)
+    return PlaceDetailsService(lambda pid: dict(STORED) if pid == "thrissur_007" else (_ for _ in ()).throw(KeyError(pid)),
+                               SqlitePlaceStore(path), google=google, budget=budget, clock=clock, budget_s=5,
+                               wikidata=wikidata), clock
+
+
+def test_details_survive_a_restart_so_nothing_is_looked_up_again(tmp_path):
+    g = Google()
+    first, clock = _sqlite_service(tmp_path / "places.sqlite3", g)
+    first.get("thrissur_007")
+    calls = (g.searches, len(g.masks))
+    again, _ = _sqlite_service(tmp_path / "places.sqlite3", g, clock)  # a new process, same file
+    out = again.get("thrissur_007")
+    assert out["cache"] == "hit" and out["place"]["rating"] == 4.6 and (g.searches, len(g.masks)) == calls
+
+
+class FlakyWikidata:
+    """Answers the first time, fails after (as Wikidata's 403 did)."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def record(self, wikidata_id, fetched_at):
+        from backend.app.places.models import SourceRecord
+        self.calls += 1
+        if self.calls > 1:
+            raise RuntimeError("403 Forbidden")
+        return SourceRecord(source="wikidata", source_id=wikidata_id, name="Athirappilly Waterfalls", lat=10.285,
+                            lon=76.5694, fetched_at=fetched_at, website="https://athirappilly.example.org")
+
+
+def test_facts_learned_earlier_fill_gaps_and_google_rows_expire(tmp_path):
+    stored = {**STORED, "wikidata_id": "Q1"}
+    from backend.app.places.store import SqlitePlaceStore
+    store, clock = SqlitePlaceStore(tmp_path / "p.sqlite3"), Clock()
+    budget = Budget(MemoryLedger(), clock=clock, caps={"high": 700, "mid": 3500, "low": 8000}, tight_pct=100)
+    wd = FlakyWikidata()
+    svc = PlaceDetailsService(lambda pid: dict(stored), store, google=None, budget=budget, clock=clock, budget_s=5, wikidata=wd)
+    assert svc.get("thrissur_007")["place"]["website"] == "https://athirappilly.example.org"
+    clock.now += timedelta(days=8)  # the week is over: free sources are read again, and Wikidata now fails
+    out = svc.get("thrissur_007")["place"]
+    assert wd.calls == 2 and out["website"] == "https://athirappilly.example.org", "kept from what was learned"
+    assert out["provenance"]["website"]["source"] == "wikidata" and out["provenance"]["website"]["history"] is True
+    history = store.fact_history("thrissur_007")
+    assert any(r["field"] == "website" and r["source"] == "wikidata" and r["expires_at"] is None for r in history)
+
+    g = Google()
+    with_google = PlaceDetailsService(lambda pid: dict(stored), store, google=g, budget=budget, clock=clock, budget_s=5)
+    with_google.get("thrissur_007")
+    rows = [r for r in store.fact_history("thrissur_007") if r["source"] == "google"]
+    assert rows and all(r["expires_at"] for r in rows), "Google facts carry the 30-day limit"
+    clock.now += timedelta(days=31)
+    with_google.sweep()
+    assert not [r for r in store.fact_history("thrissur_007") if r["source"] == "google"], "deleted after 30 days"
+    assert any(r["source"] == "wikidata" for r in store.fact_history("thrissur_007")), "free facts stay"
+
+
+def test_a_checked_edit_is_kept_in_the_history(tmp_path):
+    svc, _ = _sqlite_service(tmp_path / "places.sqlite3")
+    svc.get("thrissur_007")
+    svc.review("thrissur_007", "edit", {"entry_fee": {"amount": 50, "currency": "INR"}}, note="ticket counter")
+    rows = [r for r in svc.store.fact_history("thrissur_007") if r["field"] == "entry_fee"]
+    assert rows and rows[0]["source"] == "review" and rows[0]["value"]["amount"] == 50 and rows[0]["expires_at"] is None

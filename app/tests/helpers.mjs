@@ -167,6 +167,7 @@ export const NO_LIVE_PLACES = {
   PLACES_LLM: "off",
   PLACES_WIKIDATA: "off",
   PLACES_LEDGER_PATH: `${tmpdir()}/orbis-e2e-ledger-${process.pid}.sqlite3`,
+  PLACES_DB_PATH: `${tmpdir()}/orbis-e2e-places-${process.pid}.sqlite3`,
 };
 export const DEMO_ENV = { ITINERARY_STORE: "memory", WEATHER_MODE: "mock", RECOMMENDER_MODE: "canned", RECOMMENDER_FALLBACK: "canned", ALNS_ITERATIONS: "20", ...NO_LIVE_PLACES };
 

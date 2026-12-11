@@ -28,7 +28,7 @@ from . import policy
 from .budget import Budget, MemoryLedger
 from .facts import PlaceFacts, unify_place
 from .fields import G1, GROUP_OF_FIELD, GROUPS, SEARCH_FIELDS, build_mask, search_tier_of
-from .models import CONF_VERIFIED, CuratedPlace
+from .models import CONF_VERIFIED, CuratedPlace, completeness
 from .pipeline import run_pipeline, stage2_standardise, stage3_taxonomy, stage5_unify, stage6_verify
 from .planning_facts import PlanningFacts, apply_to_pois, planning_facts
 from .sources import GooglePlaces, Wikidata, google_record, stored_record
@@ -37,6 +37,9 @@ from .taxonomy import LLMCall
 logger = logging.getLogger(__name__)
 
 BASE_TTL = timedelta(days=7)  # free sources are re-read weekly
+# Fields recorded in the fact history (orbis_place_facts) and filled from it when this run's sources lack them.
+HISTORY_FIELDS = ("name", "address", "phone", "website", "opening_hours", "entry_fee", "booking", "rating",
+                  "rating_count", "price_level", "status", "maps_url", "category", "subcategory")
 REFUSALS = ("budget_paused", "daily_cap", "budget_tight", "no_match")
 
 
@@ -169,6 +172,9 @@ class PlaceDetailsService:
         """Delete Google content past the terms maximum from every stored place (run daily by the monitor loop)."""
         ids = getattr(self.store, "ids", lambda: [])()
         now, purged = self._now(), 0
+        purge_facts = getattr(self.store, "purge_facts", None)
+        if purge_facts is not None:
+            purged += purge_facts(now.isoformat(timespec="seconds"))
         for poi_id in ids:
             row = self.store.get(poi_id)
             state = (row or {}).get("payload", {}).get("_google")
@@ -226,6 +232,10 @@ class PlaceDetailsService:
         payload["verification_reasons"] = []
         self.store.put(poi_id, payload, False, row["completeness"], row["fetched_at"], row["expires_at"])
         self.store.add_review({"poi_id": poi_id, "action": action, "fields": fields, "note": note, "at": at})
+        record = getattr(self.store, "record_facts", None)
+        if record is not None and action == "edit":  # a checked value is kept for good
+            record(poi_id, [{"field": k, "source": "review", "value": v, "fetched_at": at, "seen_at": at}
+                            for k, v in fields.items() if k in HISTORY_FIELDS and v not in (None, "", [], {})])
         return self._answer(self.store.get(poi_id), self._now(), cache="hit", enrichment="done")
 
     def usage(self) -> dict:
@@ -389,6 +399,8 @@ class PlaceDetailsService:
                for d in place.match_log):
             state["matched"] = True
         self._mark_provenance(place, state, now)
+        self._from_history(poi_id, place, now)
+        self._remember(poi_id, place, state, now)
         payload = {**place.to_dict(), "_enrichment": enrichment, "_notes": notes, "_google": state,
                    "_base_expires": (now + BASE_TTL).isoformat(timespec="seconds")}
         expires = self._expires(state, now)
@@ -400,6 +412,48 @@ class PlaceDetailsService:
             except Exception as e:  # the monitor link must never break a place lookup
                 logger.warning("closure hand-off failed for %s: %s", poi_id, e)
         return self.store.get(poi_id)
+
+    def _remember(self, poi_id: str, place: CuratedPlace, state: dict, now: datetime) -> None:
+        """Every value this run holds goes into the fact history: the store keeps what it learns. Google values carry
+        their terms expiry (fetched + 30 days at most) and are purged after it; other sources are kept."""
+        record = getattr(self.store, "record_facts", None)
+        if record is None:
+            return
+        seen = now.isoformat(timespec="seconds")
+        rows = []
+        for name in HISTORY_FIELDS:
+            value = getattr(place, name, None)
+            p = place.provenance.get(name)
+            if value in (None, "", [], {}) or not p or p.get("history"):
+                continue
+            row = {"field": name, "source": p["source"], "value": value, "fetched_at": p.get("fetched_at"), "seen_at": seen}
+            if p["source"] == "google":
+                fetched = datetime.fromisoformat(p.get("fetched_at") or seen)
+                row["expires_at"] = (fetched + timedelta(days=policy.max_days())).isoformat(timespec="seconds")
+            rows.append(row)
+        try:
+            record(poi_id, rows)
+        except Exception as e:  # history helps later runs; it must never break this one
+            logger.warning("fact history not saved for %s: %s", poi_id, e)
+
+    def _from_history(self, poi_id: str, place: CuratedPlace, now: datetime) -> None:
+        """Fill what this run's sources did not give (a source failed or was off) from earlier runs, without any call.
+        Google rows are not used here (the Google state carries them, with their own staleness)."""
+        latest = getattr(self.store, "latest_facts", None)
+        if latest is None:
+            return
+        try:
+            known = latest(poi_id, now.isoformat(timespec="seconds"))
+        except Exception as e:
+            logger.warning("fact history not read for %s: %s", poi_id, e)
+            return
+        for name in HISTORY_FIELDS:
+            row = known.get(name)
+            if row is None or row["source"] == "google" or getattr(place, name, None) not in (None, "", [], {}):
+                continue
+            place.set(name, row["value"], row["source"], row.get("fetched_at") or row["last_seen"])
+            place.provenance[name]["history"] = True  # learned earlier, reused without a call
+        place.completeness = completeness(place)
 
     def _mark_provenance(self, place: CuratedPlace, state: dict, now: datetime) -> None:
         """google_stale -> source google + stale; every Google fact gets its own group's expiry and staleness, so a
