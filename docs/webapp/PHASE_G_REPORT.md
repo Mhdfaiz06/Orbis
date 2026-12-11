@@ -230,6 +230,15 @@ The PWA "push message" test that failed once before this phase passed in this ru
 | G13 fetch engine: no details calls; data files not overwritten | PASS | source check test; fetch engine not run; `data/*_pois.json` untouched |
 | G14 authorship, no trailers, no secrets; earlier suites pass | PASS | commits by mhdfaiz only, no trailers; suites above |
 
+## Follow-up: one hours call per stop on a trip that starts today
+
+Live use after the real check (12:25-12:27) showed a duplicate: the plan-commit lookup fetched each stop's hours,
+and pressing Start seconds later fetched today's hours for the same stops again (4-5 extra Enterprise calls per
+plan). Now the plan-commit lookup for the stops of a day that is today asks for today's hours in the same call
+(`currentOpeningHours`, same Enterprise tier), so Start finds them fresh and makes no call. Test:
+`test_a_plan_for_today_fetches_todays_hours_once_so_start_makes_no_second_call`; backend suite 1037 passed, ledger
+unchanged.
+
 ## Defaults picked
 
 - Caps under the **global** free quotas (700 / 3,500 / 8,000); the India price list would allow about 7x more.

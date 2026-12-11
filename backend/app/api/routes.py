@@ -631,8 +631,7 @@ def plan(body: PlanRequest, request: Request, planner: PlannerService = Depends(
         raise _http_error(e) from e
     places = getattr(request.app.state, "places", None)
     if places is not None:  # spec 11 plan commit: look up the plan's stops only, in the background
-        stops = [v.poi.id for r in outcome.stored.itinerary.daily_routes.values() for v in r.visits]
-        places.prefetch(stops, "plan_commit")
+        _plan_commit_lookups(places, planner, outcome.stored)
 
     return PlanResponse(
         trace_id=outcome.trace_id,
@@ -647,6 +646,16 @@ def plan(body: PlanRequest, request: Request, planner: PlannerService = Depends(
         itinerary=itinerary_out(outcome.stored, outcome.feasible, outcome.violations, outcome.warnings),
         unmet_must_visit=outcome.unmet_must_visit,
     )
+
+
+def _plan_commit_lookups(places, planner: PlannerService, stored) -> None:
+    """The plan's stops only. Stops of a day that is today also get today's hours in the same call, so pressing
+    Start (day of travel) finds them fresh and makes no second call."""
+    itinerary = stored.itinerary
+    today = planner.clock().date()
+    today_day = (today - itinerary.trip_request.start_date).days + 1
+    for day, route in itinerary.daily_routes.items():
+        places.prefetch([v.poi.id for v in route.visits], "plan_commit", today=day == today_day)
 
 
 def _replan(planner: PlannerService, body: ReplanRequest) -> ReplanResponse:

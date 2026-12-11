@@ -331,3 +331,21 @@ def test_google_hours_shape_the_next_plan_and_a_replan_reports_the_change(client
     for v in second["itinerary"]["days"][0]["visits"]:
         if v["place_data"] and v["place_data"]["hours_source"] == "google":
             assert "10:00" <= v["arrival"] and v["departure"] <= "16:00", v
+
+
+def test_a_plan_for_today_fetches_todays_hours_once_so_start_makes_no_second_call(client):
+    """The plan-time lookup for today's stops includes today's hours; Start (day of travel) then finds them fresh."""
+    places = client.app.state.places
+    g = Google(echo=True)
+    places.google = g
+    from .conftest import plan as do_plan
+    body = do_plan(client, number_of_days=2, start_date="2026-10-01")  # the tests' plan clock: 2026-10-01 06:00
+    places.wait_idle()
+    days = {d["day"]: [v["poi_id"] for v in d["visits"]] for d in body["itinerary"]["days"]}
+    with_today = sum("currentOpeningHours" in m for m in g.masks)
+    assert with_today == len(set(days[1])), "today's stops: today's hours in the same call"
+    assert len(g.masks) == len(set(days[1]) | set(days[2])), "still one call per stop"
+    calls = len(g.masks)
+    assert places.prefetch(days[1], "day_of_travel", today=True) == [], "Start: nothing left to fetch"
+    places.wait_idle()
+    assert len(g.masks) == calls
