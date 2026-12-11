@@ -19,6 +19,7 @@ import type {
   LearningSummary,
   PlaceDetails,
   PlaceReviewItem,
+  PlacesBudget,
   MonitorStatus,
   NlParseResult,
   OkResult,
@@ -116,6 +117,10 @@ export interface RuntimeApi {
   getLearningSummary(): Promise<LearningSummary>;
   /** GET /api/places/{poi_id}: the curated place (capability `places`). */
   getPlace(poiId: string): Promise<PlaceDetails>;
+  /** POST /api/places/{poi_id}/refresh (spec 11): the traveller's "Refresh details", budgeted and rate limited. */
+  refreshPlace(poiId: string): Promise<PlaceDetails>;
+  /** GET /api/places/budget (spec 11): Google lookups this month. */
+  getPlacesBudget(): Promise<PlacesBudget>;
   /** GET /api/places/review (console). */
   getPlaceReview(): Promise<PlaceReviewItem[]>;
   /** POST /api/places/{poi_id}/review with X-Monitor-Token (console). */
@@ -176,6 +181,8 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     getDiscover: (id) => request<DiscoverItem[]>(`/api/discover?${new URLSearchParams({ itinerary_id: id })}`),
     getLearningSummary: () => request<LearningSummary>("/api/learning/summary"),
     getPlace: (id) => request<PlaceDetails>(`/api/places/${enc(id)}`),
+    refreshPlace: (id) => post<PlaceDetails>(`/api/places/${enc(id)}/refresh`, {}),
+    getPlacesBudget: () => request<PlacesBudget>("/api/places/budget"),
     getPlaceReview: () => request<PlaceReviewItem[]>("/api/places/review"),
     reviewPlace: (id, body, token) =>
       request<PlaceDetails>(`/api/places/${enc(id)}/review`, { method: "POST", body, headers: { "X-Monitor-Token": token } }),

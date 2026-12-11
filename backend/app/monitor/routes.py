@@ -328,7 +328,26 @@ def watch_trip(body: WatchIn, request: Request):
     """Navigation started: the monitor checks this trip on every step (and older trips no longer crowd the loop)."""
     loop = get_loop(request)
     loop.watch(body.itinerary_id)
+    _day_of_travel(request, body.itinerary_id)
     return {"watching": loop.watching()}
+
+
+def _day_of_travel(request: Request, itinerary_id: str) -> None:
+    """Spec 11 day of travel: today's stops get their status and today's hours once a day (background, budgeted)."""
+    places = getattr(request.app.state, "places", None)
+    planner = getattr(request.app.state, "planner", None)
+    runtime = getattr(request.app.state, "runtime", None)
+    if places is None or planner is None:
+        return
+    try:
+        stored = planner.repository.get(itinerary_id)
+    except Exception:
+        return
+    today = (runtime.now() if runtime is not None else datetime.now()).date()
+    start = stored.itinerary.trip_request.start_date
+    route = stored.itinerary.daily_routes.get((today - start).days + 1)
+    if route is not None:
+        places.prefetch([v.poi.id for v in route.visits], "day_of_travel", today=True)
 
 
 @router.get("/api/alerts")

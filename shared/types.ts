@@ -594,6 +594,25 @@ export interface Provenance {
   source: string;
   fetched_at: string | null;
   confidence: "source" | "rule" | "llm" | "verified" | string;
+  /** Spec 11: Google data past its freshness TTL ("may be out of date"); never silently treated as fresh. */
+  stale?: boolean;
+  expires_at?: string | null;
+}
+
+/** Spec 11: the "Refresh details" button. */
+export interface PlaceRefreshState {
+  state: "ready" | "rate_limited" | "paused" | "no_key";
+  reason: string | null;
+  retry_in_min: number | null;
+}
+
+/** GET /api/places/budget (spec 11): Google lookups this month per tier. */
+export interface PlacesBudget {
+  month: string;
+  days_left: number;
+  paused: boolean;
+  reason: string | null;
+  tiers: { tier: "high" | "mid" | "low"; label: string; used: number; cap: number; free_quota: number; today: number; day_cap: number }[];
 }
 
 export interface OpeningPeriod {
@@ -644,6 +663,12 @@ export interface PlaceDetails {
   cache: "hit" | "miss" | "stale" | "none" | string;
   fetched_at: string | null;
   expires_at: string | null;
+  /** Spec 11 (newer servers): Refresh button state, the month's budget, "Google Maps" when Google data shows. */
+  refresh?: PlaceRefreshState;
+  budget?: PlacesBudget;
+  attribution?: string | null;
+  /** POST /api/places/{id}/refresh: why no lookup was made (rate_limited, budget_paused, no_key, no_match, ...). */
+  refused?: string | null;
 }
 
 /** GET /api/places/review items */

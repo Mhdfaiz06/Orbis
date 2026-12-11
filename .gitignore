@@ -41,6 +41,9 @@ node_modules/
 /package.json
 /package-lock.json
 
+# Local runtime state (Google Places ledger when there is no Postgres)
+.state/
+
 # start-all.sh logs and process ids
 logs/
 *.pid

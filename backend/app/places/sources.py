@@ -7,10 +7,12 @@ website and web search (phase 4). The Google key stays on the server; every HTTP
 
 from __future__ import annotations
 
+import os
 import logging
 import math
 from typing import Callable, Optional
 
+from .fields import G1, G2, G3, G4, SEARCH_FIELDS, build_mask
 from .normalize import google_hours, normalise_address, normalise_phone, normalise_url
 from .models import SourceRecord
 
@@ -19,11 +21,9 @@ logger = logging.getLogger(__name__)
 PLACES_URL = "https://places.googleapis.com/v1/places"
 SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 MATCH_RADIUS_M = 300.0
-# Only the fields we use (spec 6, stage 1); a narrower mask also keeps the request in a cheaper SKU.
-DETAIL_FIELDS = ("id", "displayName", "formattedAddress", "location", "types", "primaryType", "nationalPhoneNumber",
-                 "internationalPhoneNumber", "websiteUri", "regularOpeningHours", "currentOpeningHours", "priceLevel",
-                 "rating", "userRatingCount", "reservable", "businessStatus", "googleMapsUri")
-SEARCH_FIELDS = ("places.id", "places.displayName", "places.location")
+# Field masks come from fields.py (spec 11): groups G1-G4, never reviews/photos/atmosphere. The search asks for the
+# id only, which keeps it in the free "Text Search Essentials (IDs Only)" SKU.
+DETAIL_FIELDS = build_mask((G1, G2, G3, G4))[0]
 
 HttpGet = Callable[[str, dict], dict]          # (url, headers) -> json
 HttpPost = Callable[[str, dict, dict], dict]   # (url, headers, body) -> json
@@ -54,7 +54,7 @@ def stored_record(poi: dict, fetched_at: str) -> SourceRecord:
 def _default_get(url: str, headers: dict) -> dict:
     import httpx
 
-    r = httpx.get(url, headers=headers, timeout=4.0)
+    r = httpx.get(url, headers=headers, timeout=4.0, follow_redirects=True)
     r.raise_for_status()
     return r.json()
 
@@ -82,21 +82,24 @@ class GooglePlaces:
         return {"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": ",".join(fields), "Content-Type": "application/json"}
 
     def find_id(self, name: str, lat: float, lon: float) -> Optional[str]:
-        """The top Text Search result, only if it lies within 300 m of our point (else None: a different place)."""
+        """The top Text Search result inside a ~300 m box around our point (IDs Only: free). The details call that
+        follows brings the location, and the matcher rejects a place that is too far (stage 4)."""
 
-        body = {"textQuery": name, "maxResultCount": 5,
-                "locationBias": {"circle": {"center": {"latitude": lat, "longitude": lon}, "radius": MATCH_RADIUS_M}}}
+        dlat = MATCH_RADIUS_M / 110_540.0
+        dlon = MATCH_RADIUS_M / (111_320.0 * max(0.2, math.cos(math.radians(lat))))
+        body = {"textQuery": name, "maxResultCount": 1,
+                "locationRestriction": {"rectangle": {"low": {"latitude": lat - dlat, "longitude": lon - dlon},
+                                                      "high": {"latitude": lat + dlat, "longitude": lon + dlon}}}}
         self.calls += 1
         data = self._post(SEARCH_URL, self._headers(SEARCH_FIELDS), body)
         for place in (data.get("places") or [])[:1]:
-            loc = place.get("location") or {}
-            if "latitude" in loc and haversine_m(lat, lon, loc["latitude"], loc["longitude"]) <= MATCH_RADIUS_M:
-                return place.get("id")
+            return place.get("id")
         return None
 
-    def details(self, place_id: str) -> dict:
+    def details(self, place_id: str, fields: Optional[tuple[str, ...]] = None) -> dict:
+        """Place Details with this mask (default: G1-G4). The caller picks the groups (policy.py)."""
         self.calls += 1
-        return self._get(f"{PLACES_URL}/{place_id}", self._headers(DETAIL_FIELDS))
+        return self._get(f"{PLACES_URL}/{place_id}", self._headers(fields or DETAIL_FIELDS))
 
 
 def google_record(payload: dict, fetched_at: str) -> SourceRecord:
@@ -150,6 +153,20 @@ def bbox_search(fetch: Callable[[Box], list[dict]], box: Box, cap: int = 20, min
 WIKIDATA_ENTITY_URL = "https://www.wikidata.org/wiki/Special:EntityData/{id}.json"
 
 
+def wikidata_headers() -> dict:
+    """Wikimedia's User-Agent policy: a named client, a way to reach the operator, and the library; a bare name gets 403.
+
+    WIKIDATA_USER_AGENT (or FETCH_USER_AGENT, shared with the fetch engine) replaces the default; put a contact
+    (a URL or an email) in it, e.g. "OrbisTripPlanner/1.0 (https://github.com/you/orbis; you@example.com)".
+    """
+    import httpx
+
+    ua = (os.getenv("WIKIDATA_USER_AGENT") or os.getenv("FETCH_USER_AGENT") or "").strip()
+    if not ua:
+        ua = "OrbisTripPlanner/1.0 (Kerala trip planner, student capstone project)"
+    return {"User-Agent": f"{ua} httpx/{httpx.__version__}", "Accept": "application/json"}
+
+
 def _claim(entity: dict, prop: str):
     for c in (entity.get("claims") or {}).get(prop) or []:
         value = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
@@ -182,6 +199,6 @@ class Wikidata:
 
     def record(self, wikidata_id: str, fetched_at: str) -> Optional[SourceRecord]:
         self.calls += 1
-        data = self._get(WIKIDATA_ENTITY_URL.format(id=wikidata_id), {"User-Agent": "orbis-trip-planner/1.0"})
+        data = self._get(WIKIDATA_ENTITY_URL.format(id=wikidata_id), wikidata_headers())
         entity = (data.get("entities") or {}).get(wikidata_id)
         return wikidata_record(entity, fetched_at) if entity else None

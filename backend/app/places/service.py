@@ -1,37 +1,43 @@
-"""PlaceDetailsService.get(poi_id): the curated record for one place, from the cache when fresh, else from the six
-stages. Never blocks planning: a 3 s budget; past it the cached (or base) record is returned with
-enrichment="pending" and the run finishes in the background and is stored.
+"""PlaceDetailsService: the curated record for one place, and the facts the planner uses (spec 6, spec 11).
 
-Freshness (settings): opening hours and status 7 days, contact/fee/booking 30 days, Google content at most 30 days
-(PLACES_GOOGLE_TTL_DAYS, capped at 30 to respect Google's caching terms; the google_place_id itself is kept).
+Google is asked only through the triggers in policy.py (plan commit, day of travel, sheet open, refresh, user add),
+only for the field groups that are missing or expired for that purpose (fields.py), and only within the monthly
+budget (budget.py). Free sources (our data file, OpenStreetMap, Wikidata) are always used. Never blocks planning or a
+sheet: a 3 s budget; past it the cached (or base) record is returned with enrichment="pending" and the run finishes in
+the background. Concurrent requests for one place share one run (single flight). A place with no Google result near it
+is remembered for 30 days (negative cache); after a budget refusal it is not retried for an hour.
+
+What is kept from Google (the cached state `_google` in each payload): the place id (permanently), and the fields of
+each group with the time they were fetched; a group past its TTL is "stale" (shown, marked, ranked below OSM and
+Wikidata); past PLACES_GOOGLE_MAX_DAYS (at most 30) it is deleted. No review text is ever requested or stored, and the
+raw audit table keeps only which Google fields came back, not their content.
 """
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timedelta
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
-from .caps import DailyCap
+from . import policy
+from .budget import Budget, MemoryLedger
+from .facts import PlaceFacts, unify_place
+from .fields import G1, GROUP_OF_FIELD, GROUPS, SEARCH_FIELDS, build_mask, search_tier_of
 from .models import CONF_VERIFIED, CuratedPlace
 from .pipeline import run_pipeline, stage2_standardise, stage3_taxonomy, stage5_unify, stage6_verify
-from .sources import GooglePlaces, Wikidata, stored_record
+from .planning_facts import PlanningFacts, apply_to_pois, planning_facts
+from .sources import GooglePlaces, Wikidata, google_record, stored_record
 from .taxonomy import LLMCall
 
 logger = logging.getLogger(__name__)
 
-HOURS_FIELDS = ("opening_hours", "status")
-CONTACT_FIELDS = ("phone", "website", "entry_fee", "booking")
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        return int((os.getenv(name) or "").strip() or default)
-    except ValueError:
-        return default
+BASE_TTL = timedelta(days=7)  # free sources are re-read weekly
+REFUSALS = ("budget_paused", "daily_cap", "budget_tight", "no_match")
 
 
 def _env_float(name: str, default: float) -> float:
@@ -43,36 +49,34 @@ def _env_float(name: str, default: float) -> float:
 
 class PlaceDetailsService:
     def __init__(self, base_lookup: Callable[[str], dict], store, google: Optional[GooglePlaces] = None,
-                 llm: Optional[LLMCall] = None, cap: Optional[DailyCap] = None,
+                 llm: Optional[LLMCall] = None, budget: Optional[Budget] = None,
                  clock: Callable[[], datetime] = datetime.now, budget_s: Optional[float] = None,
-                 ttl_hours_days: Optional[int] = None, ttl_contact_days: Optional[int] = None,
-                 google_ttl_days: Optional[int] = None, wikidata: Optional[Wikidata] = None) -> None:
+                 wikidata: Optional[Wikidata] = None, **_old) -> None:
         self.base_lookup = base_lookup
         self.store = store
         self.google = google
         self.llm = llm
         self.wikidata = wikidata
-        self.cap = cap or DailyCap(store, "google_places", _env_int("PLACES_DAILY_CAP", 200))
+        self.budget = budget or Budget(MemoryLedger())
         self.clock = clock
         self.budget_s = budget_s if budget_s is not None else _env_float("PLACES_BUDGET_S", 3.0)
-        self.ttl_hours = timedelta(days=ttl_hours_days or _env_int("PLACES_TTL_HOURS_DAYS", 7))
-        self.ttl_contact = timedelta(days=ttl_contact_days or _env_int("PLACES_TTL_CONTACT_DAYS", 30))
-        self.ttl_google = timedelta(days=min(30, google_ttl_days or _env_int("PLACES_GOOGLE_TTL_DAYS", 30)))
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="places")
         self._inflight: dict[str, Future] = {}
         self._lock = threading.Lock()
+        self.on_closed: Optional[Callable[[str, str], None]] = None  # (poi_id, status) -> the monitor's closure
 
     # -- public -----------------------------------------------------------------------------------------------------
-    def get(self, poi_id: str, max_age: Optional[timedelta] = None) -> dict:
+    def get(self, poi_id: str, max_age: Optional[timedelta] = None, trigger: str = policy.SHEET_OPEN,
+            today: bool = False) -> dict:
         """{"place", "stale", "enrichment", "cache", "fetched_at", "expires_at"}. KeyError for an unknown poi_id."""
 
         now = self._now()
         row = self.store.get(poi_id)
-        if row and self._fresh(row, now, max_age):
-            return self._answer(row, now, cache="hit", enrichment="done")
+        if row and not self._needs_run(row, now, trigger, today, max_age):
+            return self._answer(row, now, cache="hit", enrichment=row["payload"].get("_enrichment", "done"))
 
         base = self.base_lookup(poi_id)  # KeyError when the place does not exist
-        future = self._start(poi_id, base)
+        future = self._start(poi_id, base, trigger, today)
         try:
             row = future.result(timeout=self.budget_s)
             return self._answer(row, self._now(), cache="miss", enrichment=row["payload"].get("_enrichment", "done"))
@@ -85,9 +89,74 @@ class PlaceDetailsService:
                     "fetched_at": quick.fetched_at, "expires_at": None}
 
     def refresh(self, poi_id: str) -> dict:
+        """"Refresh details": all display groups now, or the reason it was refused (rate_limited, budget_paused,
+        daily_cap, budget_tight, no_key, no_match). Refused answers carry the saved record."""
+
         base = self.base_lookup(poi_id)
-        row = self._start(poi_id, base, force=True).result(timeout=max(30.0, self.budget_s))
-        return self._answer(row, self._now(), cache="miss", enrichment=row["payload"].get("_enrichment", "done"))
+        row = self.store.get(poi_id)
+        reason = self.refresh_state(poi_id, row)["reason"]
+        if reason is not None:
+            answer = (self._answer(row, self._now(), "hit", row["payload"].get("_enrichment", "done")) if row
+                      else self.get(poi_id))
+            return {**answer, "refused": reason}
+        row = self._start(poi_id, base, policy.REFRESH, False, force=True).result(timeout=max(30.0, self.budget_s))
+        enrichment = row["payload"].get("_enrichment", "done")
+        out = self._answer(row, self._now(), cache="miss", enrichment=enrichment)
+        return {**out, "refused": enrichment if enrichment in REFUSALS else None}
+
+    def refresh_state(self, poi_id: str, row: Optional[dict] = None) -> dict:
+        """The Refresh button: {"state": ready | rate_limited | paused | no_key, "reason", "retry_in_min"}."""
+        if self.google is None:
+            return {"state": "no_key", "reason": "no_key", "retry_in_min": None}
+        row = row if row is not None else self.store.get(poi_id)
+        state = (row or {}).get("payload", {}).get("_google") or {}
+        now = self._now()
+        last = state.get("refreshed_at")
+        if last:
+            wait = timedelta(minutes=policy.REFRESH_EVERY_MIN) - (now - datetime.fromisoformat(last))
+            if wait > timedelta(0):
+                return {"state": "rate_limited", "reason": "rate_limited", "retry_in_min": int(wait.total_seconds() // 60) + 1}
+        _, tier = build_mask(policy.groups_for(policy.REFRESH))
+        refused = self.budget.would_refuse(tier, policy.REFRESH)
+        if refused is not None:
+            return {"state": "paused", "reason": refused, "retry_in_min": None}
+        return {"state": "ready", "reason": None, "retry_in_min": None}
+
+    def prefetch(self, poi_ids: Iterable[str], trigger: str, today: bool = False) -> list[str]:
+        """Start background runs for these places (deduplicated) where the purpose needs something; never waits.
+        Returns the ids started. Used on plan commit (the plan's stops) and when navigation starts (today's stops)."""
+        if self.google is None:
+            return []
+        started, now = [], self._now()
+        for poi_id in dict.fromkeys(poi_ids):
+            row = self.store.get(poi_id)
+            if row is not None and not self._needs_run(row, now, trigger, today, None):
+                continue
+            try:
+                base = self.base_lookup(poi_id)
+            except KeyError:
+                continue
+            self._start(poi_id, base, trigger, today)
+            started.append(poi_id)
+        return started
+
+    def facts(self, poi_id: str) -> PlaceFacts:
+        """Merged facts with per-field source and age, from what is stored. Never calls Google."""
+        base = self.base_lookup(poi_id)
+        return unify_place(poi_id, self.store.get(poi_id), base, self._now())
+
+    def planning(self, pois: list[dict]) -> tuple[list[dict], dict[str, str], dict[str, dict]]:
+        """The planner's view (planning_facts.py): POIs with the stored facts applied, the excluded ids with their
+        reason, and the facts per place. Reads only what is stored: never calls Google."""
+        now = self._now()
+        by_id: dict[str, PlanningFacts] = {}
+        for poi in pois:
+            row = self.store.get(poi["poi_id"])
+            if row is None:
+                continue
+            by_id[poi["poi_id"]] = planning_facts(unify_place(poi["poi_id"], row, poi, now), poi)
+        new, excluded = apply_to_pois(pois, by_id)
+        return new, excluded, {k: v.to_dict() for k, v in by_id.items()}
 
     def wait_idle(self, timeout: float = 10.0) -> None:
         """Tests: wait for background runs to finish."""
@@ -95,6 +164,35 @@ class PlaceDetailsService:
             futures = list(self._inflight.values())
         for f in futures:
             f.result(timeout=timeout)
+
+    def sweep(self) -> int:
+        """Delete Google content past the terms maximum from every stored place (run daily by the monitor loop)."""
+        ids = getattr(self.store, "ids", lambda: [])()
+        now, purged = self._now(), 0
+        for poi_id in ids:
+            row = self.store.get(poi_id)
+            state = (row or {}).get("payload", {}).get("_google")
+            if not state:
+                continue
+            clean = policy.purge(state, now)
+            if clean.get("groups") != state.get("groups"):
+                row["payload"]["_google"] = clean
+                self.store.put(poi_id, row["payload"], row["requires_verification"], row["completeness"],
+                               row["fetched_at"], row["expires_at"])
+                purged += 1
+        return purged
+
+    def sweep_daily(self) -> int:
+        """sweep() at most once a real day (called after every monitor step)."""
+        today = datetime.now().date().isoformat()
+        if getattr(self, "_swept", None) == today:
+            return 0
+        self._swept = today
+        try:
+            return self.sweep()
+        except Exception as e:  # a failed sweep is retried tomorrow; it must not stop the monitor
+            logger.warning("place sweep failed: %s", e)
+            return 0
 
     def review_queue(self, limit: int = 100) -> list[dict]:
         rows = self.store.review_list(limit)
@@ -131,29 +229,44 @@ class PlaceDetailsService:
         return self._answer(self.store.get(poi_id), self._now(), cache="hit", enrichment="done")
 
     def usage(self) -> dict:
-        return {"google_places": self.cap.status(), "google_configured": self.google is not None,
-                "llm_configured": self.llm is not None}
+        """The month's Google budget; "google_places" keeps the old shape (high tier, this month) for the console."""
+        status = self.budget.status()
+        high = status["tiers"][0]
+        return {"google_places": {"counter": "google_places_high_month", "used": high["used"], "limit": high["cap"],
+                                  "left": max(0, high["cap"] - high["used"])},
+                "budget": status, "google_configured": self.google is not None, "llm_configured": self.llm is not None}
 
     # -- internals ----------------------------------------------------------------------------------------------------
     def _now(self) -> datetime:
         return self.clock().replace(microsecond=0)
 
-    def _fresh(self, row: dict, now: datetime, max_age: Optional[timedelta]) -> bool:
-        if now >= datetime.fromisoformat(row["expires_at"]):
+    def _needs_run(self, row: dict, now: datetime, trigger: str, today: bool, max_age: Optional[timedelta]) -> bool:
+        """Whether this purpose needs a run: free sources past their week, a fresher record asked for, or Google
+        groups missing/expired that may be asked for now."""
+        if max_age is not None and now - datetime.fromisoformat(row["fetched_at"]) > max_age:
+            return True
+        if now >= datetime.fromisoformat(row["payload"].get("_base_expires") or row["expires_at"]):
+            return True
+        if self.google is None:
             return False
-        return max_age is None or now - datetime.fromisoformat(row["fetched_at"]) <= max_age
+        state = policy.purge(row["payload"].get("_google") or {}, now)
+        if policy.blocked(state, now):
+            return False
+        return bool(policy.missing(state, policy.groups_for(trigger), now, today))
 
     def _answer(self, row: dict, now: datetime, cache: str, enrichment: str) -> dict:
         place = {k: v for k, v in row["payload"].items() if not k.startswith("_")}
-        return {"place": place, "stale": now >= datetime.fromisoformat(row["expires_at"]), "enrichment": enrichment,
-                "cache": cache, "fetched_at": row["fetched_at"], "expires_at": row["expires_at"]}
+        stale = now >= datetime.fromisoformat(row["expires_at"]) or any(
+            p.get("stale") for p in (place.get("provenance") or {}).values())
+        return {"place": place, "stale": stale, "enrichment": enrichment, "cache": cache,
+                "fetched_at": row["fetched_at"], "expires_at": row["expires_at"]}
 
-    def _start(self, poi_id: str, base: dict, force: bool = False) -> Future:
+    def _start(self, poi_id: str, base: dict, trigger: str, today: bool, force: bool = False) -> Future:
         with self._lock:
             running = self._inflight.get(poi_id)
             if running is not None and not running.done():
-                return running
-            future = self._pool.submit(self._curate, poi_id, base)
+                return running  # single flight: concurrent requests for one place share one run
+            future = self._pool.submit(self._curate, poi_id, base, trigger, today, force)
             self._inflight[poi_id] = future
             return future
 
@@ -164,34 +277,147 @@ class PlaceDetailsService:
         tax = stage3_taxonomy(records)  # rules only: no LLM inside the request budget
         return stage6_verify(stage5_unify(poi_id, stored, records, tax), records)
 
-    def _curate(self, poi_id: str, base: dict) -> dict:
+    def _google_step(self, poi_id: str, base: dict, state: dict, trigger: str, today: bool, force: bool,
+                     now: datetime) -> tuple[dict, str, list[str]]:
+        """Ask Google for what this purpose needs, within policy and budget. Returns (state, enrichment, notes)."""
+        notes: list[str] = []
+        at = now.isoformat(timespec="seconds")
+        wanted = policy.groups_for(trigger)
+        need = list(wanted) if force else policy.missing(state, wanted, now, today)
+        if not need:
+            return state, "done", notes
+        why = None if force else policy.blocked(state, now)
+        if why:
+            return state, why, notes
+        place_id = state.get("place_id") or base.get("google_place_id")
+        if not place_id:
+            if not force and state.get("none_until") and now < datetime.fromisoformat(state["none_until"]):
+                return state, "no_match", notes
+            started = time.monotonic()
+            tier = search_tier_of(SEARCH_FIELDS)
+            try:
+                place_id = self.google.find_id(base.get("name") or "", base["latitude"], base["longitude"])
+            except Exception as e:  # network, quota: logged, the place keeps what it has
+                self.budget.log(None, "G0", tier, trigger, "error", int((time.monotonic() - started) * 1000))
+                logger.warning("Google Text Search failed for %r: %s", base.get("name"), e)
+                return state, "done", [f"google: {type(e).__name__}"]
+            self.budget.log(place_id, "G0", tier, trigger, "ok" if place_id else "no_match",
+                            int((time.monotonic() - started) * 1000))
+            if not place_id:
+                state["none_until"] = (now + timedelta(days=policy.NO_MATCH_DAYS)).isoformat(timespec="seconds")
+                return state, "no_match", ["google: no result within 300 m"]
+            state["place_id"] = place_id
+        fields, tier = build_mask(need, current_hours=today and "G2" in need)
+        groups = ",".join(sorted(need))
+        refused = self.budget.take(tier, trigger)
+        if refused is not None:
+            self.budget.log(place_id, groups, tier, trigger, f"refused:{refused}")
+            state["retry_after"] = (now + policy.REFUSED_RETRY).isoformat(timespec="seconds")
+            state["refused"] = refused
+            return state, refused, notes
+        started = time.monotonic()
+        try:
+            payload = self.google.details(place_id, fields)
+        except Exception as e:
+            self.budget.log(place_id, groups, tier, trigger, "error", int((time.monotonic() - started) * 1000))
+            logger.warning("Google Place Details failed for %s: %s", place_id, e)
+            return state, "done", [f"google: {type(e).__name__}"]
+        self.budget.log(place_id, groups, tier, trigger, "ok", int((time.monotonic() - started) * 1000))
+        kept = dict(state.get("fields") or {})
+        for g in need:  # a requested group is replaced as a whole: a field Google no longer has goes away
+            for f in GROUPS[g]:
+                kept.pop(f, None)
+        for f, v in payload.items():
+            if f in GROUP_OF_FIELD or f == "currentOpeningHours":
+                kept[f] = v
+        state["fields"] = kept
+        state["groups"] = {**(state.get("groups") or {}), **{g: at for g in need}}
+        if today and "G2" in need:
+            state["today_hours_at"] = at
+        if trigger == policy.REFRESH:
+            state["refreshed_at"] = at
+        state.pop("retry_after", None)
+        state.pop("refused", None)
+        self.store.add_raw(poi_id, "google", {"id": place_id, "fields": sorted(payload), "groups": sorted(need)}, at)
+        return state, "done", notes
+
+    def _google_records(self, state: dict, now: datetime) -> list:
+        """The cached Google fields as SourceRecords: one with the fresh groups, one with the stale ones. Both carry
+        the identity (name, location) so stage 4 can match them; _mark_provenance labels each value by its own group."""
+        fields = state.get("fields") or {}
+        if not state.get("place_id") or ("displayName" not in fields and "location" not in fields):
+            return []
+        identity = {"id": state["place_id"], **{k: fields[k] for k in ("displayName", "location") if k in fields}}
+        fresh, stale = dict(identity), dict(identity)
+        groups = state.get("groups") or {}
+        for f, v in fields.items():
+            g = GROUP_OF_FIELD.get(f)
+            if g is None or g not in groups or f in identity:
+                continue
+            (fresh if policy.fresh(state, g, now) else stale)[f] = v
+        out = []
+        g1_fresh = policy.fresh(state, G1, now)
+        for payload, name, keep in ((fresh, "google", g1_fresh), (stale, "google_stale", not g1_fresh)):
+            if set(payload) - set(identity) or keep:
+                rec = google_record(payload, groups.get(G1) or now.isoformat(timespec="seconds"))
+                rec.source = name
+                out.append(rec)
+        return out
+
+    def _curate(self, poi_id: str, base: dict, trigger: str = policy.SHEET_OPEN, today: bool = False,
+                force: bool = False) -> dict:
         now = self._now()
         fetched = now.isoformat(timespec="seconds")
-        stored = stored_record(base, fetched)
-        google = self.google
-        enrichment = "done"
-        if google is None:
+        cached = self.store.get(poi_id)
+        state = policy.purge(copy.deepcopy((cached or {}).get("payload", {}).get("_google") or {}), now)
+        notes: list[str] = []
+        if self.google is None:
             enrichment = "base_only"   # no GOOGLE_PLACES_API_KEY
-        elif not self.cap.take():
-            cached = self.store.get(poi_id)
-            if cached is not None:  # over the cap: keep the richer cached record, look again in an hour
-                cached["payload"]["_enrichment"] = "cap_reached"
-                expires = (now + timedelta(hours=1)).isoformat(timespec="seconds")
-                self.store.put(poi_id, cached["payload"], cached["requires_verification"], cached["completeness"],
-                               cached["fetched_at"], expires)
-                return self.store.get(poi_id)
-            google, enrichment = None, "cap_reached"
-        place, records, notes = run_pipeline(poi_id, stored, google, fetched, llm=self.llm,
-                                             description=base.get("description"), wikidata=self.wikidata)
+        else:
+            state, enrichment, notes = self._google_step(poi_id, base, state, trigger, today, force, now)
+        stored = stored_record(base, fetched)
+        if state.get("matched") and state.get("place_id"):
+            stored.google_place_id = state["place_id"]  # matched once by name and place: later partial fetches match by id
+        extra = self._google_records(state, now)
+        place, records, more = run_pipeline(poi_id, stored, None, fetched, llm=self.llm,
+                                            description=base.get("description"), wikidata=self.wikidata, extra=extra)
+        notes += more
         for r in records:
-            if r.source != "osm":  # our own record is already stored in the region file
+            if r.source == "wikidata":
                 self.store.add_raw(poi_id, r.source, r.raw if isinstance(r.raw, dict) else {}, fetched)
-        has_google = any(r.source == "google" for r in records)
-        ttl = min(self.ttl_hours, self.ttl_contact, self.ttl_google if has_google else self.ttl_contact)
-        if enrichment == "cap_reached":
-            ttl = timedelta(hours=1)  # try again soon, the cap resets tomorrow
-        payload = {**place.to_dict(), "_enrichment": enrichment, "_notes": notes}
-        expires = (now + ttl).isoformat(timespec="seconds")
+        if any(d.get("source") in ("google", "google_stale") and d.get("decision") in ("accept", "ambiguous")
+               for d in place.match_log):
+            state["matched"] = True
+        self._mark_provenance(place, state, now)
+        payload = {**place.to_dict(), "_enrichment": enrichment, "_notes": notes, "_google": state,
+                   "_base_expires": (now + BASE_TTL).isoformat(timespec="seconds")}
+        expires = self._expires(state, now)
         self.store.put(poi_id, payload, place.requires_verification, place.completeness, fetched, expires)
-        row = self.store.get(poi_id)
-        return row
+        before = ((cached or {}).get("payload") or {}).get("status")
+        if place.status in ("CLOSED_PERMANENTLY",) and before != place.status and self.on_closed is not None:
+            try:
+                self.on_closed(poi_id, place.status)
+            except Exception as e:  # the monitor link must never break a place lookup
+                logger.warning("closure hand-off failed for %s: %s", poi_id, e)
+        return self.store.get(poi_id)
+
+    def _mark_provenance(self, place: CuratedPlace, state: dict, now: datetime) -> None:
+        """google_stale -> source google + stale; every Google fact gets its own group's expiry and staleness, so a
+        stale value is never shown as fresh."""
+        for name, p in place.provenance.items():
+            if p.get("source") == "google_stale":
+                p["source"], p["stale"] = "google", True
+            if p.get("source") == "google" and name in policy.FIELD_GROUP:
+                g = policy.FIELD_GROUP[name]
+                p["expires_at"] = policy.group_expires(state, g)
+                p["fetched_at"] = (state.get("groups") or {}).get(g, p.get("fetched_at"))
+                if not policy.fresh(state, g, now):
+                    p["stale"] = True
+
+    def _expires(self, state: dict, now: datetime) -> str:
+        """When this record next needs a look: the earliest expiry of the display groups held, else in a week."""
+        ends = [policy.group_expires(state, g) for g in policy.groups_for(policy.SHEET_OPEN) if g in (state.get("groups") or {})]
+        ends = [e for e in ends if e]
+        if state.get("retry_after"):
+            ends.append(state["retry_after"])
+        return min(ends) if ends else (now + BASE_TTL).isoformat(timespec="seconds")

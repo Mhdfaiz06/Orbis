@@ -67,7 +67,9 @@ if (IS_MOCK) {
   window.orbisDemo = { remoteEdit: () => mockBackend?.simulateRemoteEdit() };
 }
 
-export const runtime: RuntimeApi = IS_MOCK ? new MockRuntime(() => mockBackend as MockBackend) : httpRuntime;
+export const runtime: RuntimeApi = IS_MOCK
+  ? new MockRuntime(() => mockBackend as MockBackend, { placesPaused: new URLSearchParams(window.location.search).get("places") === "paused" })
+  : httpRuntime;
 const mockGroups = IS_MOCK ? new MockGroupApi() : null;
 /** Mock mode: code of a demo group trip ("Anna" organises it) that any page can join. */
 export const DEMO_GROUP_CODE: string | null = mockGroups ? mockGroups.seedDemoTrip(isoAddDays(deviceToday(), 7)) : null;

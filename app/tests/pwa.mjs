@@ -30,6 +30,11 @@ const env = {
   RECOMMENDER_MODE: "canned",
   RECOMMENDER_FALLBACK: "canned",
   ALNS_ITERATIONS: "20",
+  // spec 11: never a live Google Places / Wikidata / AI tagging call from a test backend
+  GOOGLE_PLACES_API_KEY: "",
+  PLACES_LLM: "off",
+  PLACES_WIKIDATA: "off",
+  PLACES_LEDGER_PATH: `${process.env.TEMP ?? "/tmp"}/orbis-pwa-ledger-${process.pid}.sqlite3`,
 };
 // PYTHON overrides; otherwise the repo's .venv (Windows or Unix layout), else python on the PATH.
 const venv = [`${REPO}.venv/Scripts/python.exe`, `${REPO}.venv/bin/python`].find((p) => existsSync(p));

@@ -48,6 +48,8 @@ class VisitOut(BaseModel):
     # v1: planner | user | monitor
     added_by: str = "planner"
     notes: Optional[str] = None
+    # spec 11: the place facts the plan used for this stop (hours, status, rating with source and fetched_at)
+    place_data: Optional[dict] = None
 
 
 class DayTotals(BaseModel):
