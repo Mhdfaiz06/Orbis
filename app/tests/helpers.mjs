@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 // Shared pieces of the app's browser tests (Playwright library + node, no second test runner).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -134,7 +135,7 @@ async function startUvicorn(appPath, port, env, health, what) {
   let exited = false;
   let child;
   try {
-    child = spawn(python, ["-m", "uvicorn", appPath, "--host", "127.0.0.1", "--port", String(port)], { cwd: REPO, env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] });
+    child = spawn(python, ["-m", "uvicorn", appPath, "--host", "127.0.0.1", "--port", String(port)], { cwd: REPO, env: { ...process.env, ...env, ...NO_LIVE_PLACES }, stdio: ["ignore", "ignore", "pipe"] });
   } catch (e) {
     return { reason: String(e) };
   }
@@ -159,7 +160,15 @@ ${log.slice(-1500)}` };
 }
 
 /** The offline demo settings (memory store, mock weather, canned ranking). */
-export const DEMO_ENV = { ITINERARY_STORE: "memory", WEATHER_MODE: "mock", RECOMMENDER_MODE: "canned", RECOMMENDER_FALLBACK: "canned", ALNS_ITERATIONS: "20" };
+// Spec 11: a test backend never reaches Google Places, Wikidata or the place AI tagging, whatever .env holds
+// (load_dotenv never overrides a variable that is already set), and its Places ledger is a throwaway file.
+export const NO_LIVE_PLACES = {
+  GOOGLE_PLACES_API_KEY: "",
+  PLACES_LLM: "off",
+  PLACES_WIKIDATA: "off",
+  PLACES_LEDGER_PATH: `${tmpdir()}/orbis-e2e-ledger-${process.pid}.sqlite3`,
+};
+export const DEMO_ENV = { ITINERARY_STORE: "memory", WEATHER_MODE: "mock", RECOMMENDER_MODE: "canned", RECOMMENDER_FALLBACK: "canned", ALNS_ITERATIONS: "20", ...NO_LIVE_PLACES };
 
 /** Start the backend with the offline demo settings on `port` (plus `extraEnv`). Resolves to { base, stop } or { reason }. */
 export async function startBackend(port, extraEnv = {}) {
