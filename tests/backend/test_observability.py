@@ -190,7 +190,8 @@ def test_providers_describe_the_pipeline_without_secrets(client, monkeypatch):
     assert body["switching"] == "restart"
     ids = [p["id"] for p in body["providers"]]
     # "traffic" added in place-details-v1 (live traffic: TRAFFIC_PROVIDER, daily cap, degraded)
-    assert ids == ["ranking", "routing", "weather", "store", "monitor", "places", "scheduler", "traffic"]
+    # "google_places" added in places-budget-v1 (monthly budget per tier, paused, no key)
+    assert ids == ["ranking", "routing", "weather", "store", "monitor", "places", "google_places", "scheduler", "traffic"]
     ranking = body["providers"][0]
     assert ranking["mode"] == {"env": "RECOMMENDER_MODE", "current": "canned", "options": ["live", "canned"]}
     assert ranking["details"]["api_key"] == "configured" and "recommend.llm" in ranking["stages"]

@@ -22,6 +22,9 @@ import type {
   LearningSummary,
   PlaceDetails,
   PlaceReviewItem,
+  PlaceRefreshState,
+  Provenance,
+  PlacesBudget,
   FeatureName,
   Health,
   Itinerary,
@@ -101,6 +104,10 @@ function deviceNow(): Clock {
   return { date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, minutes: t.getHours() * 60 + t.getMinutes() };
 }
 
+function stampOf(c: Clock): string {
+  return `${c.date}T${pad(Math.floor(c.minutes / 60))}:${pad(c.minutes % 60)}:00`;
+}
+
 function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const rad = Math.PI / 180;
   const h =
@@ -116,6 +123,8 @@ export interface MockRuntimeOptions {
   today?: string;
   /** Delay per call in ms (default 60); tests pass 0. */
   latencyMs?: number;
+  /** Spec 11 demo state: the month's Google budget is used up (`?mock=1&places=paused`). */
+  placesPaused?: boolean;
 }
 
 export class MockRuntime implements RuntimeApi {
@@ -819,6 +828,48 @@ export class MockRuntime implements RuntimeApi {
   /** Demo place details: only what the example plan knows (name, position, category) plus clearly marked example
    * hours and the official Kerala Tourism site; phone, rating and fee stay unknown. Flagged "demo_data" so the
    * "unverified" tag shows. No real contact details are invented. */
+  private placeRefreshed = new Map<string, number>();
+
+  /** Spec 11 demo budget: 312 of 700 this month, or used up with `placesPaused`. */
+  private placesBudget(): PlacesBudget {
+    const used = this.options.placesPaused ? 700 : 312;
+    return {
+      month: deviceNow().date.slice(0, 7), days_left: 20, paused: !!this.options.placesPaused,
+      reason: this.options.placesPaused ? "budget_paused" : null,
+      tiers: [
+        { tier: "high", label: "Enterprise (hours, rating, contact)", used, cap: 700, free_quota: 1000, today: 4, day_cap: 47 },
+        { tier: "mid", label: "Pro (status, name, Maps link)", used: 0, cap: 3500, free_quota: 5000, today: 0, day_cap: 234 },
+        { tier: "low", label: "Essentials (location, address)", used: 0, cap: 8000, free_quota: 10000, today: 0, day_cap: 534 },
+      ],
+    };
+  }
+
+  private placeRefreshState(poiId: string): PlaceRefreshState {
+    if (this.options.placesPaused) return { state: "paused", reason: "budget_paused", retry_in_min: null };
+    const last = this.placeRefreshed.get(poiId);
+    if (last !== undefined && Date.now() - last < 60 * 60000) {
+      return { state: "rate_limited", reason: "rate_limited", retry_in_min: Math.ceil((60 * 60000 - (Date.now() - last)) / 60000) };
+    }
+    return { state: "ready", reason: null, retry_in_min: null };
+  }
+
+  async getPlacesBudget(): Promise<PlacesBudget> {
+    await this.wait();
+    return this.placesBudget();
+  }
+
+  /** "Refresh details" in the demo: no real lookup; it marks the example details as checked now, once an hour. */
+  async refreshPlace(poiId: string): Promise<PlaceDetails> {
+    const before = await this.getPlace(poiId);
+    const state = this.placeRefreshState(poiId);
+    if (state.reason) return { ...before, refused: state.reason };
+    this.placeRefreshed.set(poiId, Date.now());
+    const at = stampOf(this.now());
+    const provenance = Object.fromEntries(Object.entries(before.place.provenance).map(([k, v]) => [k, { ...v, fetched_at: at, stale: false }]));
+    const place = { ...before.place, provenance, fetched_at: at };
+    return { ...before, place, stale: false, refused: null, refresh: this.placeRefreshState(poiId) };
+  }
+
   async getPlace(poiId: string): Promise<PlaceDetails> {
     await this.wait();
     const visit = this.plan().days.flatMap((d) => d.visits).find((v) => v.poi_id === poiId);
@@ -832,10 +883,21 @@ export class MockRuntime implements RuntimeApi {
       opening_hours: { periods: days.map((day) => ({ day, open: visit.arrival < "09:00" ? visit.arrival : "09:00", close: "17:30" })), open_now: null, special_days: [], text: [] },
       entry_fee: null, booking: null, rating: null, rating_count: null, price_level: null, status: "OPERATIONAL",
       maps_url: null, tags: [], safety: null, accessibility: null, monsoon_risk: visit.outdoor ? "medium" : null,
-      source_ids: {}, provenance: { name: demo, website: demo, opening_hours: demo, status: demo, category: { ...demo, confidence: "rule" } },
+      source_ids: {}, provenance: { name: demo, website: demo, opening_hours: demo, status: demo, category: { ...demo, confidence: "rule" } } as Record<string, Provenance>,
       conflicts: [], match_log: [], requires_verification: true, verification_reasons: ["demo_data"], completeness: 0.4, fetched_at: at,
     };
-    return { place, stale: false, enrichment: "base_only", cache: "hit", fetched_at: at, expires_at: null };
+    // Spec 11 fixture: the second stop's hours are old ("may be out of date") until refreshed.
+    const second = this.plan().days[0]?.visits[1]?.poi_id === poiId && !this.placeRefreshed.has(poiId);
+    if (second) {
+      const old = `${addMinutes({ date: at.slice(0, 10), minutes: 8 * 60 }, -9 * 1440).date}T08:00:00`;
+      place.provenance = { ...place.provenance, opening_hours: { ...demo, fetched_at: old, stale: true } };
+    }
+    const fetched = this.placeRefreshed.has(poiId) ? stampOf(this.now()) : at;
+    if (this.placeRefreshed.has(poiId)) {
+      place.provenance = Object.fromEntries(Object.entries(place.provenance).map(([k, v]) => [k, { ...v, fetched_at: fetched }]));
+    }
+    return { place, stale: second, enrichment: "base_only", cache: "hit", fetched_at: fetched, expires_at: null,
+             refresh: this.placeRefreshState(poiId), budget: this.placesBudget(), attribution: null };
   }
 
   async getPlaceReview(): Promise<PlaceReviewItem[]> {

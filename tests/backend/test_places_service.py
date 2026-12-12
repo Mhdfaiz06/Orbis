@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
+from backend.app.places.budget import Budget, MemoryLedger
 from backend.app.places.caps import DailyCap
 from backend.app.places.service import PlaceDetailsService
 from backend.app.places.store import InMemoryPlaceStore
@@ -34,7 +35,7 @@ class FakeGoogle:
             self.release.wait(self.delay)
         return GOOGLE["id"]
 
-    def details(self, place_id):
+    def details(self, place_id, fields=None):
         self.calls += 1
         return GOOGLE
 
@@ -56,8 +57,12 @@ def lookup(poi_id):
 def service(google=None, cap=200, budget=3.0, clock=None):
     store = InMemoryPlaceStore()
     clock = clock or Clock()
-    return PlaceDetailsService(lookup, store, google=google, cap=DailyCap(store, "google_places", cap, lambda: clock().date()),
+    return PlaceDetailsService(lookup, store, google=google, budget=_budget(cap, clock),
                                clock=clock, budget_s=budget), store, clock
+
+
+def _budget(cap, clock):
+    return Budget(MemoryLedger(), clock=clock, caps={"high": cap, "mid": 3500, "low": 8000}, tight_pct=100)
 
 
 def test_first_open_runs_the_stages_second_open_hits_the_cache():
@@ -80,16 +85,16 @@ def test_over_the_daily_cap_the_cache_still_serves():
     svc, store, _ = service(g, cap=1, clock=clock)
     assert svc.get("thrissur_007")["place"]["rating"] == 4.6
     clock.now += timedelta(days=8)  # hours TTL passed: wants a refresh, but the cap is used up today? (new day)
-    svc.cap = DailyCap(store, "google_places", 0, lambda: clock().date())  # nothing left today
+    svc.budget = _budget(0, clock)  # nothing left this month
     again = svc.get("thrissur_007")
     assert again["place"]["rating"] == 4.6  # P6: the cached Google fields are kept, not replaced by base only
-    assert again["enrichment"] == "cap_reached" and g.calls == 2
+    assert again["enrichment"] == "budget_paused" and g.calls == 2
 
 
 def test_no_cache_and_no_cap_left_gives_the_base_record():
     svc, _, _ = service(FakeGoogle(), cap=0)
     out = svc.get("thrissur_007")
-    assert out["enrichment"] == "cap_reached" and out["place"]["name"] == "Athirappilly Waterfalls"
+    assert out["enrichment"] == "budget_paused" and out["place"]["name"] == "Athirappilly Waterfalls"
     assert out["place"]["phone"] is None and out["place"]["rating"] is None  # unknown stays None
 
 
@@ -175,16 +180,18 @@ def test_api_place_details_and_404(client):
     r = client.get("/api/places/munnar_012")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"place", "stale", "enrichment", "cache", "fetched_at", "expires_at"}
+    assert set(body) == {"place", "stale", "enrichment", "cache", "fetched_at", "expires_at",
+                         "refresh", "budget", "attribution"}  # spec 11 added the last three
     assert body["place"]["id"] == "munnar_012" and body["enrichment"] == "base_only"
     assert client.get("/api/places/munnar_012").json()["cache"] == "hit"
     assert client.get("/api/places/nowhere_999").status_code == 404
     assert client.get("/api/places/..%2Fetc_1").status_code == 404
 
 
-def test_api_refresh_and_review_need_the_token(client):
-    assert client.post("/api/places/munnar_012/refresh").status_code == 401
-    assert client.post("/api/places/munnar_012/refresh", headers={"X-Monitor-Token": TOKEN}).status_code == 200
+def test_api_review_needs_the_token_refresh_is_the_travellers(client):
+    # spec 11: Refresh details is the traveller's button (budgeted, once per place per hour); without a key it says so
+    r = client.post("/api/places/munnar_012/refresh")
+    assert r.status_code == 200 and r.json()["refused"] == "no_key"
     assert client.post("/api/places/munnar_012/review", json={"action": "approve"}).status_code == 401
     r = client.post("/api/places/munnar_012/review", json={"action": "approve"}, headers={"X-Monitor-Token": TOKEN})
     assert r.status_code == 200 and r.json()["place"]["requires_verification"] is False
@@ -192,7 +199,7 @@ def test_api_refresh_and_review_need_the_token(client):
                        headers={"X-Monitor-Token": TOKEN}).status_code == 404
     assert client.get("/api/places/review").status_code == 200
     usage = client.get("/api/places/usage").json()
-    assert usage["google_places"]["limit"] == 200 and usage["google_configured"] is False
+    assert usage["google_places"]["limit"] == 700 and usage["google_configured"] is False
 
 
 def test_api_rate_limit(client, monkeypatch):

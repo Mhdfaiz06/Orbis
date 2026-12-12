@@ -192,7 +192,8 @@ def to_scheduler_poi(
         operating_days=set(range(7)) - closed,
         closed_dates=closed_dates,
         entry_cost=float(poi["entry_cost"]),
-        preference_score=float(recommendation.recommendation_score),
+        # spec 11: a small bonus from the smoothed Google rating (0 when unrated), kept inside the 0-10 score range
+        preference_score=max(0.0, min(10.0, float(recommendation.recommendation_score) + float(poi.get("rating_bonus", 0.0)))),
         is_mandatory=recommendation.mandatory,
         indoor=poi["indoor"],
         outdoor=poi["outdoor"],

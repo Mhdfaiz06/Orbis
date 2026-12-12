@@ -1273,7 +1273,40 @@
   background: var(--color-grey);
   color: var(--color-muted);
   font-size: var(--text-xs);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* spec 11: Google data past its freshness TTL */
+.source-tag.source-stale {
+  color: var(--color-warn);
+}
+
+.fact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+
+.fact-chip {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-chip);
+  background: var(--color-sage-soft);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+}
+
+.fact-chip-warn {
+  background: var(--color-orange-soft);
+}
+
+.place-refresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .place-meta {

@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import timedelta
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -30,6 +31,7 @@ from .places.routes import router as places_router
 from .places.service import PlaceDetailsService
 from .places.llm import make_llm
 from .places.sources import GooglePlaces, Wikidata
+from .places.budget import Budget, make_ledger
 from .places.caps import DailyCap
 from .places.store import make_place_store
 from .push.routes import router as push_router
@@ -55,22 +57,34 @@ def _int_env(name: str, default: int) -> int:
 
 
 def _poi_lookup(settings):
-    """poi_id -> the stored POI (data/<region>_pois.json); the region is the id's prefix (munnar_012 -> munnar)."""
+    """poi_id -> the stored POI (data/<region>_pois.json) with its "region". The region is the id's prefix
+    (munnar_012 -> munnar); ids without one (fixtures) are looked for in every region file."""
 
     from .services.poi_repository import POIDataError, load_region_pois
+
+    def find(region: str, poi_id: str) -> dict | None:
+        try:
+            pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
+        except POIDataError:
+            return None
+        for poi in pois:
+            if poi.get("poi_id") == poi_id:
+                return {**poi, "region": region}
+        return None
 
     def lookup(poi_id: str) -> dict:
         region = poi_id.rsplit("_", 1)[0] if "_" in poi_id else ""
         if not region.replace("_", "").isalnum():
             raise KeyError(poi_id)
-        try:
-            pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
-        except POIDataError:
-            raise KeyError(poi_id) from None
-        for poi in pois:
-            if poi.get("poi_id") == poi_id:
-                return poi
-        raise KeyError(poi_id)
+        found = find(region, poi_id)
+        if found is None:
+            for path in sorted(settings.data_dir.glob("*_pois.json")):
+                other = path.name[: -len("_pois.json")]
+                if other != region and (found := find(other, poi_id)) is not None:
+                    break
+        if found is None:
+            raise KeyError(poi_id)
+        return found
 
     return lookup
 
@@ -136,14 +150,33 @@ def create_app() -> FastAPI:
     app.state.reminders = ReminderDispatcher(repository)
     app.state.push, app.state.push_reason = make_push_service()
     app.state.reminders.push = app.state.push
-    app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
+    def _after_step(now) -> None:
+        app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
+        app.state.places.sweep_daily()  # delete Google content past the terms maximum
+
+    app.state.monitor_loop.after_step = _after_step
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
     app.state.places = PlaceDetailsService(
         _poi_lookup(settings), usage_store,
+        budget=Budget(make_ledger(store_kind, os.getenv("DATABASE_URL"))),
         google=GooglePlaces(key) if (key := (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()) else None,
         llm=make_llm(),
         wikidata=Wikidata() if (os.getenv("PLACES_WIKIDATA") or "on").strip().lower() != "off" else None,
     )
+    # spec 11: plans read the stored place facts (no Google call), and a place Google reports closed for good becomes
+    # a closure, so the monitor proposes removing it from plans (consent as before)
+    app.state.planner.place_facts = app.state.places.planning
+
+    def _closed_for_good(poi_id: str, status: str) -> None:
+        region = app.state.places.base_lookup(poi_id)["region"]
+        if any(c["poi_id"] == poi_id and c.get("source") == "google_places"
+               for c in app.state.monitor.store.list_closures(region)):
+            return
+        now = monitor_config.local_now()
+        app.state.monitor.add_closure(region, poi_id, now, now + timedelta(days=3650),
+                                      "Google lists this place as permanently closed.", source="google_places")
+
+    app.state.places.on_closed = _closed_for_good
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization"],

@@ -46,6 +46,30 @@ from .routing import START_ID, DayRoute, Point, Router, get_router
 
 logger = logging.getLogger(__name__)
 
+SNAPSHOT_KEYS = ("windows", "closed_weekdays", "hours_source", "hours_verified", "hours_fetched_at", "status",
+                 "status_source", "rating", "rating_count", "tags")
+
+
+def plan_snapshot(itinerary, facts: dict[str, dict]) -> dict[str, dict]:
+    """The place facts used for the plan's stops (spec 11, section 8): what a replan reuses and "what changed" compares."""
+    ids = {v.poi.id for route in itinerary.daily_routes.values() for v in route.visits}
+    return {pid: {k: f.get(k) for k in SNAPSHOT_KEYS} for pid, f in facts.items() if pid in ids}
+
+
+def snapshot_changes(before: dict[str, dict], after: dict[str, dict], names: dict[str, str]) -> list[str]:
+    """Plain lines for a refresh that changed a stop's hours or status since the plan's snapshot."""
+    lines = []
+    for pid, new in after.items():
+        old = before.get(pid) or {}  # a stop with no facts at plan time: newly learned hours count as a change
+        name = names.get(pid, pid)
+        if new.get("status") != old.get("status") and new.get("status"):
+            lines.append(f"{name}: status is now {str(new['status']).replace('_', ' ').lower()} (was "
+                         f"{str(old.get('status') or 'unknown').replace('_', ' ').lower()}).")
+        if new.get("windows") != old.get("windows") and new.get("windows"):
+            hours = ", ".join(f"{a}-{b}" for a, b in new["windows"])
+            lines.append(f"{name}: opening hours are now {hours} ({new.get('hours_source') or 'updated'}).")
+    return lines
+
 
 class RecommendationRejected(ValueError):
     """The recommender reply failed validation against the input POIs."""
@@ -479,6 +503,18 @@ class PlannerService:
     def _load_pois(self, region: str) -> list[dict]:
         return load_region_pois(region, self.settings.data_dir, self.settings.poi_data_file)
 
+    # Set by main.py to PlaceDetailsService.planning (spec 11); None = the data file only.
+    place_facts = None
+
+    def _with_place_facts(self, pois: list[dict]) -> tuple[list[dict], dict[str, str], dict[str, dict]]:
+        if self.place_facts is None:
+            return pois, {}, {}
+        try:
+            return self.place_facts(pois)
+        except Exception as e:  # place facts improve a plan; they must never stop one
+            logger.warning("place facts not applied: %s", e)
+            return pois, {}, {}
+
     # plan
 
     def plan(
@@ -513,10 +549,13 @@ class PlannerService:
 
             with span("fetch.pois", component="data", input={"region": region}) as s:
                 poi_data = [p for p in self._load_pois(region) if p["poi_id"] not in exclude_ids]
+                # spec 11: stored place facts (hours, status, rating) shape the candidates; never a Google call here
+                poi_data, closed_ids, place_facts = self._with_place_facts(poi_data)
                 s.output = {
                     "count": len(poi_data),
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
                     "excluded": sorted(exclude_ids),
+                    "closed": closed_ids,
                 }
 
             def recommender_span(name, input):
@@ -685,6 +724,8 @@ class PlannerService:
                     "shortlist_ids": selection.shortlist_ids,
                     "reserve_ids": selection.reserve_ids,
                     "relevance": dict(selection.shortlist.relevance),
+                    # spec 11: the facts used per stop (source, fetched_at), kept with the plan for replans
+                    "place_data": plan_snapshot(result.itinerary, place_facts),
                 },
                 candidates=candidates,
                 points=points,
@@ -851,8 +892,21 @@ class PlannerService:
                     )
                 )
 
+            # spec 11: the plan's place facts are reused; a refresh since then that changed hours or status is reported
+            selection = stored.selection
+            if self.place_facts is not None:
+                _, _, now_facts = self._with_place_facts(self._load_pois(stored.region))
+                before = (stored.selection or {}).get("place_data") or {}
+                after = plan_snapshot(updated, now_facts)
+                names = {v.poi.id: v.poi.name for r in updated.daily_routes.values() for v in r.visits}
+                fact_changes = snapshot_changes(before, after, names)
+                if fact_changes or set(after) - set(before):
+                    selection = {**(stored.selection or {}), "place_data": {**before, **after}}
+                warnings = list(warnings) + fact_changes
+
             new_stored = replace(
-                stored, itinerary=updated, violations=violations, warnings=warnings, day_routes=day_routes
+                stored, itinerary=updated, violations=violations, warnings=warnings, day_routes=day_routes,
+                selection=selection,
             )
 
             if consent:

@@ -141,6 +141,47 @@ await check("itinerary: the stop sheet shows curated place details with sources;
   await noOverflow(page);
 });
 
+await check("places (spec 11): source and age badges, stale and unverified tags, Refresh states, budget line", async (page) => {
+  await planTrip(page);
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").nth(1).click(); // the demo's stale fixture
+  const details = page.getByTestId("stop-sheet").getByTestId("place-details");
+  await details.waitFor();
+  const hours = await details.getByTestId("place-hours").textContent();
+  assert.match(hours, /Example · updated 9 days ago · may be out of date/, hours);
+  await details.getByTestId("hours-unverified").waitFor();
+  assert.match(await details.getByTestId("fact-chips").textContent(), /Open \d{2}:\d{2}–17:30 \(Example, 9 days ago\)/);
+  assert.equal(await details.getByTestId("google-attribution").count(), 0, "no Google data: no Google attribution");
+  const refresh = details.getByTestId("place-refresh");
+  assert.equal(await refresh.getAttribute("data-state"), "ready");
+  await details.getByTestId("refresh-details").click();
+  await page.locator('[data-testid="place-refresh"][data-state="rate_limited"]').waitFor();
+  assert.ok(await details.getByTestId("refresh-details").isDisabled(), "once per place per hour");
+  assert.match(await details.getByTestId("refresh-note").textContent(), /Refreshed recently; again in \d+ min/);
+  assert.match(await details.getByTestId("place-hours").textContent(), /updated today/);
+  assert.doesNotMatch(await details.getByTestId("place-hours").textContent(), /may be out of date/);
+  await noOverflow(page);
+  await page.keyboard.press("Escape");
+  await tab(page, "more");
+  assert.match(await page.getByTestId("places-budget").textContent(), /This month: 312 \/ 700 \(high tier\)/);
+});
+
+await check("places (spec 11): a paused budget says so and disables Refresh; planning still works", async (page) => {
+  await page.goto(`${BASE}&places=paused`);
+  await page.getByTestId("search-pill").click();
+  await page.getByTestId("plan-submit").click();
+  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+  await page.getByTestId("tab-itinerary").click();
+  await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
+  const details = page.getByTestId("stop-sheet").getByTestId("place-details");
+  await details.getByTestId("places-paused").waitFor();
+  assert.match(await details.getByTestId("places-paused").textContent(), /paused for this month\. Showing saved details\./);
+  assert.equal(await details.getByTestId("place-refresh").getAttribute("data-state"), "paused");
+  assert.ok(await details.getByTestId("refresh-details").isDisabled());
+  await page.keyboard.press("Escape");
+  await tab(page, "more");
+  assert.match(await page.getByTestId("places-budget").textContent(), /700 \/ 700 \(high tier\) · paused/);
+});
+
 await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
   await planTrip(page);
   await page.getByTestId("itinerary").waitFor();

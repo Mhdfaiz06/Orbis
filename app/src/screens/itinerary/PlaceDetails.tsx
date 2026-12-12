@@ -1,16 +1,15 @@
-// Curated place details in the stop sheet (capability `places`; docs/API_V2.md section 7b). Each value shows where it
-// came from; unknown values say so instead of being filled in. Google content carries Google's attribution.
+// Curated place details in the stop sheet (capability `places`; docs/API_V2.md section 7b, spec 11). Each value shows
+// where it came from and how old it is; stale Google data says "may be out of date"; hours that are not fresh Google
+// hours are "unverified". Google content carries the "Google Maps" attribution in the same card (Google's policy).
+// "Refresh details" asks the server for a new lookup, which is budgeted and allowed once per place per hour.
 import { useEffect, useState } from "react";
 import { ApiError } from "@shared/runtimeApi";
+import { REFUSAL_TEXT, ageText, factChips, hoursVerified, sourceLabel } from "@shared/placeFacts";
 import type { CuratedPlace, OpeningPeriod, PlaceDetails as Details, Provenance } from "@shared/types";
 import { runtime } from "../../services";
 import { Icon } from "../../shell/icons";
+import { useAppNow } from "../../state/ModeContext";
 import { Skeleton } from "../../ui/Brand";
-
-const SOURCE_TEXT: Record<string, string> = {
-  google: "Google", osm: "OpenStreetMap", wikidata: "Wikidata", website: "Official site", web: "Web",
-  review: "Checked", demo: "Example", llm: "AI-tagged", rules: "Rules",
-};
 const DAYS: OpeningPeriod["day"][] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DAY_NAME: Record<OpeningPeriod["day"], string> = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
 const REASON_TEXT: Record<string, string> = {
@@ -19,11 +18,17 @@ const REASON_TEXT: Record<string, string> = {
   outside_kerala: "location looks wrong", website_unreachable: "website did not answer", hours_24h_worship: "24-hour hours look unusual",
 };
 
-function Source({ prov }: { prov?: Provenance }) {
+function Source({ prov, now }: { prov?: Provenance; now?: string }) {
   if (!prov) return null;
-  const first = prov.source.split("+")[0];
-  const label = prov.confidence === "llm" ? "AI-tagged" : prov.confidence === "verified" ? "Checked" : SOURCE_TEXT[first] ?? first;
-  return <span className="source-tag">{label}</span>;
+  const label = sourceLabel(prov);
+  const age = now ? ageText(prov.fetched_at, now) : null;
+  return (
+    <span className={`source-tag${prov.stale ? " source-stale" : ""}`} data-testid="source-tag" data-source={prov.source.split("+")[0]}>
+      {label}
+      {age ? ` · updated ${age}` : ""}
+      {prov.stale ? " · may be out of date" : ""}
+    </span>
+  );
 }
 
 /** "Open 09:00–17:30" for the weekday of `date` (YYYY-MM-DD), "Closed on Saturday", or null when hours are unknown. */
@@ -48,6 +53,23 @@ function host(url: string): string {
 export default function PlaceDetails({ poiId, date }: { poiId: string; date: string }) {
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const now = useAppNow(60000);
+
+  async function refresh() {
+    setRefreshing(true);
+    setRefused(null);
+    try {
+      const next = await runtime.refreshPlace(poiId);
+      setDetails(next);
+      setRefused(next.refused ?? null);
+    } catch (e: unknown) {
+      setRefused(e instanceof ApiError ? e.message : "Could not refresh right now.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -68,9 +90,21 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
   const hours = hoursOn(p, date);
   const fromGoogle = Object.values(prov).some((x) => x.source.split("+").includes("google"));
   const closed = p.status === "CLOSED_PERMANENTLY" || p.status === "CLOSED_TEMPORARILY";
+  const chips = factChips(p, hours?.open ? hours.text : null, now);
+  const refreshState = details.refresh;
+  const paused = details.budget?.paused || refreshState?.state === "paused";
 
   return (
     <section className="place-details" data-testid="place-details">
+      {chips.length > 0 && (
+        <ul className="fact-chips plain-list" data-testid="fact-chips">
+          {chips.map((c) => (
+            <li key={c.kind} className={`fact-chip${c.warn ? " fact-chip-warn" : ""}`} data-kind={c.kind}>
+              {c.text}
+            </li>
+          ))}
+        </ul>
+      )}
       {closed && (
         <p className="badge badge-danger place-closed" data-testid="place-closed">
           <Icon name="warn" size={14} /> {p.status === "CLOSED_PERMANENTLY" ? "Reported closed for good" : "Reported closed for now"} <Source prov={prov.status} />
@@ -80,7 +114,12 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
         <li data-testid="place-hours">
           <Icon name="clock" size={18} />
           <span>{hours ? <span className={hours.open ? "" : "place-shut"}>{hours.text}</span> : <span className="muted">Opening hours not known</span>}</span>
-          <Source prov={hours ? prov.opening_hours : undefined} />
+          <Source prov={hours ? prov.opening_hours : undefined} now={now} />
+          {hours && !hoursVerified(prov.opening_hours) && (
+            <span className="badge badge-warn" data-testid="hours-unverified" title="Not confirmed by Google recently; the plan leaves 30 minutes before closing.">
+              unverified
+            </span>
+          )}
         </li>
         <li data-testid="place-phone">
           <Icon name="phone" size={18} />
@@ -91,7 +130,7 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
           ) : (
             <span className="muted">Phone not known</span>
           )}
-          <Source prov={p.phone ? prov.phone : undefined} />
+          <Source prov={p.phone ? prov.phone : undefined} now={now} />
         </li>
         <li data-testid="place-website">
           <Icon name="external" size={18} />
@@ -102,7 +141,7 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
           ) : (
             <span className="muted">No website known</span>
           )}
-          <Source prov={p.website ? prov.website : undefined} />
+          <Source prov={p.website ? prov.website : undefined} now={now} />
         </li>
         <li data-testid="place-rating">
           <Icon name="sparkle" size={18} />
@@ -113,7 +152,7 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
           ) : (
             <span className="muted">Not rated</span>
           )}
-          <Source prov={p.rating !== null ? prov.rating : undefined} />
+          <Source prov={p.rating !== null ? prov.rating : undefined} now={now} />
         </li>
         <li data-testid="place-fee">
           <Icon name="ticket" size={18} />
@@ -152,7 +191,39 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
       {p.requires_verification && p.verification_reasons.length > 0 && (
         <p className="small muted">Why: {p.verification_reasons.map((r) => REASON_TEXT[r] ?? r.replace(/_/g, " ")).join("; ")}.</p>
       )}
-      {fromGoogle && <p className="small muted place-attribution">Some details from Google Maps.</p>}
+      {refreshState && refreshState.state !== "no_key" && (
+        <div className="place-refresh" data-testid="place-refresh" data-state={refreshing ? "refreshing" : refreshState.state}>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={() => void refresh()}
+            disabled={refreshing || refreshState.state !== "ready"}
+            data-testid="refresh-details"
+          >
+            <Icon name="retry" size={14} /> {refreshing ? "Refreshing…" : "Refresh details"}
+          </button>
+          {!refreshing && refreshState.state === "rate_limited" && (
+            <span className="small muted" data-testid="refresh-note">
+              Refreshed recently{refreshState.retry_in_min ? `; again in ${refreshState.retry_in_min} min` : ""}.
+            </span>
+          )}
+        </div>
+      )}
+      {paused && (
+        <p className="small muted" data-testid="places-paused">
+          Live Google details are paused for this month. Showing saved details.
+        </p>
+      )}
+      {refused && refused !== "budget_paused" && (
+        <p className="small muted" data-testid="refresh-refused">
+          {REFUSAL_TEXT[refused] ?? refused}
+        </p>
+      )}
+      {fromGoogle && (
+        <p className="small muted place-attribution" data-testid="google-attribution">
+          Details from <span translate="no" className="notranslate">Google Maps</span>
+        </p>
+      )}
     </section>
   );
 }

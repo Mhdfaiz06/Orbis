@@ -88,6 +88,39 @@ create table if not exists orbis_api_usage_daily (
   count integer not null default 0,
   primary key (counter, day));
 
+-- Every value learned about a place, per field and source (spec 11 follow-up). Free sources are kept; Google rows have
+-- expires_at (at most 30 days, Google's caching terms) and are deleted by the daily sweep.
+create table if not exists orbis_place_facts (
+  id bigserial primary key,
+  poi_id text not null,
+  field text not null,
+  source text not null,
+  value jsonb not null,
+  value_key text generated always as (md5(value::text)) stored,
+  fetched_at text,
+  first_seen text not null,
+  last_seen text not null,
+  expires_at text,
+  unique (poi_id, field, source, value_key));
+
+-- Google Places budget (spec 11): month (Kerala, "YYYY-MM") or day ("YYYY-MM-DD") rows per budget tier, and a call log.
+create table if not exists orbis_places_usage (
+  month text not null,
+  tier text not null,
+  count integer not null default 0,
+  last_call_at text,
+  primary key (month, tier));
+
+create table if not exists orbis_places_calls (
+  id bigserial primary key,
+  ts text not null,
+  place_id text,
+  groups text,
+  tier text,
+  trigger text,
+  status text,
+  ms integer);
+
 create index if not exists orbis_place_raw_poi on orbis_place_raw (poi_id);
 create index if not exists orbis_place_review_poi on orbis_place_review (poi_id);
 create index if not exists orbis_place_curated_review on orbis_place_curated (requires_verification, fetched_at);
@@ -96,3 +129,6 @@ alter table orbis_place_curated enable row level security;
 alter table orbis_place_raw enable row level security;
 alter table orbis_place_review enable row level security;
 alter table orbis_api_usage_daily enable row level security;
+alter table orbis_places_usage enable row level security;
+alter table orbis_place_facts enable row level security;
+alter table orbis_places_calls enable row level security;

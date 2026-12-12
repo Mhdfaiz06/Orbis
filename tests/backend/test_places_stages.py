@@ -233,7 +233,7 @@ class FakeGoogle:
         self.calls += 1
         return self.payload["id"]
 
-    def details(self, place_id):
+    def details(self, place_id, fields=None):
         self.calls += 1
         return self.payload
 
@@ -262,7 +262,7 @@ def test_athirappilly_three_sources_become_one_curated_record():
     assert hours_today(place.opening_hours, 0) == [{"day": "mon", "open": "08:00", "close": "17:00"}]
     assert place.source_ids == {"google": "ChIJ_fixture_athirappilly", "wikidata": "Q_fixture_athirappilly"}
     assert set(place.names_alt) == {"Athirappilly Falls"}
-    assert 10.284 < place.lat < 10.286 and place.provenance["location"]["source"] == "google+osm"
+    assert 10.284 < place.lat < 10.286 and place.provenance["location"]["source"] == "osm"  # spec 11: our point, not an average
     assert place.entry_fee is None and place.booking is None  # no source with a URL gave one (P4)
     assert place.requires_verification is False and place.completeness >= 0.7
     for field in ("name", "phone", "website", "opening_hours", "rating", "category"):
@@ -295,3 +295,17 @@ def test_bbox_recursion_splits_full_boxes_and_stops_small():
     out = bbox_search(fetch, (10.0, 76.0, 10.08, 76.08), cap=20)
     assert len(calls) == 1 + 4 + 16 and len(out) == 1 + 20 * 5
     assert bbox_search(lambda b: [{"id": "a"}] * 20, (10.0, 76.0, 10.0001, 76.0001), cap=20) == [{"id": "a"}]
+
+
+def test_wikidata_sends_a_named_user_agent_with_the_library(monkeypatch):
+    """Wikimedia answers 403 to bare client names; the header names the project and httpx, and can be replaced."""
+    from backend.app.places.sources import Wikidata, wikidata_headers
+
+    monkeypatch.delenv("WIKIDATA_USER_AGENT", raising=False)
+    monkeypatch.delenv("FETCH_USER_AGENT", raising=False)
+    seen = {}
+    Wikidata(get=lambda url, headers: seen.update(headers) or {"entities": {}}).record("Q1", "2026-12-11T10:00:00")
+    assert seen["User-Agent"].startswith("OrbisTripPlanner/1.0 (") and " httpx/" in seen["User-Agent"]
+    assert seen["Accept"] == "application/json"
+    monkeypatch.setenv("WIKIDATA_USER_AGENT", "Mine/2.0 (https://example.org)")
+    assert wikidata_headers()["User-Agent"].startswith("Mine/2.0 (https://example.org) httpx/")

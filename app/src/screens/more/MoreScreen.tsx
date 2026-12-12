@@ -4,7 +4,7 @@ import { API_URL } from "@shared/api";
 import type { ResolvedCapabilities } from "@shared/capabilities";
 import { FEATURES } from "@shared/mockRuntime";
 import { ApiError } from "@shared/runtimeApi";
-import type { Health, LearningSummary, Results } from "@shared/types";
+import type { Health, LearningSummary, PlacesBudget, Results } from "@shared/types";
 import { isIos, promptInstall, useInstallState } from "../../pwa/install";
 import { PUSH_NOT_SET_UP, isSubscribed, pushSupported, subscribeToPush } from "../../pwa/push";
 import { serviceWorkerSupported } from "../../pwa/register";
@@ -408,6 +408,7 @@ function ServerInfo({ capabilities, loading, mock }: { capabilities: ResolvedCap
   const features = capabilities.capabilities.features;
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [budget, setBudget] = useState<PlacesBudget | null>(null);
   const sameOrigin = API_URL === "";
 
   useEffect(() => {
@@ -416,6 +417,15 @@ function ServerInfo({ capabilities, loading, mock }: { capabilities: ResolvedCap
       .then(setHealth)
       .catch((e: unknown) => setHealthError(e instanceof ApiError ? e.message : "Not reachable"));
   }, []);
+
+  useEffect(() => {
+    if (!features.places) return;
+    runtime
+      .getPlacesBudget()
+      .then(setBudget)
+      .catch(() => setBudget(null)); // an older server has no budget route: the line is simply not shown
+  }, [features.places]);
+  const high = budget?.tiers.find((t) => t.tier === "high");
 
   return (
     <section className="card" data-testid="server-info">
@@ -429,6 +439,14 @@ function ServerInfo({ capabilities, loading, mock }: { capabilities: ResolvedCap
           <>
             <dt>Trips stored in</dt>
             <dd data-testid="store">{health.itinerary_store}</dd>
+          </>
+        )}
+        {high && (
+          <>
+            <dt>Google lookups</dt>
+            <dd data-testid="places-budget">
+              This month: {high.used} / {high.cap} (high tier){budget?.paused ? " · paused, saved details shown" : ""}
+            </dd>
           </>
         )}
         <dt>Features</dt>
