@@ -36,6 +36,7 @@ from .schemas import (
 )
 from .service import ForecastUnavailable, MonitorService, ProposalStateError, conditions_hook
 from .store import ClosureNotFound, ProposalNotFound
+from .targets import fetch_targets, flatten
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +148,31 @@ def reset_thresholds(body: ThresholdResetIn, request: Request, x_monitor_token: 
         return {"reset": kinds, "at": now.replace(microsecond=0).isoformat(), **monitor.learning_status()}
     except Exception as e:
         return _error(e)
+
+
+@router.get("/api/monitor/targets")
+def monitor_targets(request: Request, itinerary_id: Optional[str] = Query(None, min_length=1, max_length=64),
+                    x_monitor_token: Optional[str] = Header(None)):
+    """The trips and places an outside weather fetcher (n8n) should watch: remaining dates and stops still ahead.
+
+    `fetches` has one row per place with Open-Meteo-ready parameters; what n8n finds goes to
+    POST /api/agent/environmental-update."""
+
+    denied = token_error(x_monitor_token, "the targets endpoint")
+
+    if denied is not None:
+        return denied
+
+    monitor = get_monitor(request)
+
+    try:
+        now = _now(monitor)
+        ids = [itinerary_id] if itinerary_id else get_loop(request).active_ids(now)
+        targets = fetch_targets(monitor.repository, ids, now)
+    except Exception as e:
+        return _error(e)
+
+    return {"now": now.replace(microsecond=0).isoformat(), "targets": targets, "fetches": flatten(targets)}
 
 
 @router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)
