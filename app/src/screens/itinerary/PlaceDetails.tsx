@@ -2,7 +2,7 @@
 // came from; unknown values say so instead of being filled in. Google content carries Google's attribution.
 import { useEffect, useState } from "react";
 import { ApiError } from "@shared/runtimeApi";
-import type { CuratedPlace, OpeningPeriod, PlaceDetails as Details, Provenance } from "@shared/types";
+import type { CuratedPlace, OpeningPeriod, PlaceDetails as Details, PlaceInsights, Provenance } from "@shared/types";
 import { runtime } from "../../services";
 import { Icon } from "../../shell/icons";
 import { Skeleton } from "../../ui/Brand";
@@ -12,6 +12,8 @@ const SOURCE_TEXT: Record<string, string> = {
   review: "Checked", demo: "Example", llm: "AI-tagged", rules: "Rules",
 };
 const DAYS: OpeningPeriod["day"][] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS_SHORT = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY_NAME: Record<OpeningPeriod["day"], string> = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
 const REASON_TEXT: Record<string, string> = {
   demo_data: "example data", ambiguous_match: "sources may be different places", hours_conflict: "sources disagree on opening days",
@@ -47,6 +49,7 @@ function host(url: string): string {
 
 export default function PlaceDetails({ poiId, date }: { poiId: string; date: string }) {
   const [details, setDetails] = useState<Details | null>(null);
+  const [insights, setInsights] = useState<PlaceInsights | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,6 +58,10 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
       .getPlace(poiId)
       .then((d) => alive && setDetails(d))
       .catch((e: unknown) => alive && setError(e instanceof ApiError ? e.message : "Place details are not available right now."));
+    runtime
+      .getPlaceInsights(poiId)
+      .then((ins) => alive && setInsights(ins))
+      .catch(() => alive && setInsights(null));
     return () => {
       alive = false;
     };
@@ -153,6 +160,73 @@ export default function PlaceDetails({ poiId, date }: { poiId: string; date: str
         <p className="small muted">Why: {p.verification_reasons.map((r) => REASON_TEXT[r] ?? r.replace(/_/g, " ")).join("; ")}.</p>
       )}
       {fromGoogle && <p className="small muted place-attribution">Some details from Google Maps.</p>}
+      <PlaceInsightsBlock insights={insights} date={date} />
     </section>
+  );
+}
+
+function PlaceInsightsBlock({ insights, date }: { insights: PlaceInsights | null; date: string }) {
+  if (!insights) return null;
+
+  const tripMonth = Number(date.slice(5, 7));
+  const seasonEntry =
+    insights.season?.find((s) => s.month === tripMonth) ?? insights.season?.[0];
+  const hazardEntry =
+    insights.hazard?.find((h) => h.month === tripMonth) ?? insights.hazard?.[0];
+  const hasVisits = typeof insights.learned_visits === "number";
+  const hasTrend = typeof insights.trend === "string" && insights.trend.length > 0;
+  const peaks = (insights.peak_hours ?? []).slice(0, 3);
+  const hasSeason = typeof seasonEntry?.demand_index === "number";
+  const hasHazard = typeof hazardEntry?.level === "string" && hazardEntry.level.length > 0;
+
+  if (!hasSeason && !hasHazard && !hasVisits && !hasTrend && peaks.length === 0) {
+    return null;
+  }
+
+  const hazardClass =
+    hazardEntry?.level === "high"
+      ? "badge badge-danger"
+      : hazardEntry?.level === "medium"
+        ? "badge badge-warn"
+        : "badge badge-ok";
+
+  return (
+    <div className="place-insights" data-testid="place-insights">
+      <p className="small place-insights-title">Place insights</p>
+      <div className="place-insights-chips">
+        {hasSeason && seasonEntry && (
+          <span className="badge" data-testid="insights-season">
+            {MONTHS_SHORT[seasonEntry.month] || `Month ${seasonEntry.month}`}:{" "}
+            {Math.round(seasonEntry.demand_index * 100)}% seasonal demand
+          </span>
+        )}
+        {hasHazard && hazardEntry && (
+          <span className={hazardClass} data-testid="insights-hazard">
+            {MONTHS_SHORT[hazardEntry.month] || `Month ${hazardEntry.month}`}: {hazardEntry.level} hazard
+          </span>
+        )}
+        {hasTrend && (
+          <span className="badge" data-testid="insights-trend">
+            Trend: {insights.trend}
+          </span>
+        )}
+        {hasVisits && (
+          <span className="badge" data-testid="insights-visits">
+            {insights.learned_visits} Orbis visits
+          </span>
+        )}
+      </div>
+      {peaks.length > 0 && (
+        <p className="small muted place-insights-peaks" data-testid="insights-peaks">
+          Peak hours:{" "}
+          {peaks
+            .map(
+              (p) =>
+                `${DAY_SHORT[p.weekday] ?? `Day ${p.weekday}`} ${String(p.hour).padStart(2, "0")}:00 (${p.level})`,
+            )
+            .join(", ")}
+        </p>
+      )}
+    </div>
   );
 }

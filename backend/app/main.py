@@ -7,6 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from agentic_ai.app.routes import router as agent_router
 
+from .api.discover import router as discover_router
+from .api.places_v3 import router as places_v3_router
 from .api.providers import router as providers_router
 from .api.routes import router
 from .capabilities import router as capabilities_router
@@ -40,7 +42,9 @@ from .runtime.mode import RuntimeState, set_runtime
 from .runtime.routes import router as runtime_router
 from .services.editing import EditService
 from .services.pg_store import make_repository
+from .services.places_v3 import PlacesV3Service, make_fetched_poi_store_with_status
 from .services.planner import PlannerService
+from .signals import make_signal_store
 from .static_serving import frontend_built, mount_frontends
 from .traffic.providers import make_provider
 
@@ -54,22 +58,33 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
-def _poi_lookup(settings):
-    """poi_id -> the stored POI (data/<region>_pois.json); the region is the id's prefix (munnar_012 -> munnar)."""
+def _poi_lookup(settings, fetched_store_getter=None):
+    """poi_id -> the stored POI (data/<region>_pois.json or imported provisional POI)."""
 
-    from .services.poi_repository import POIDataError, load_region_pois
+    from .services.poi_repository import (
+        POIDataError,
+        load_region_pois,
+        normalize_fetched_poi_for_recommender,
+    )
 
     def lookup(poi_id: str) -> dict:
         region = poi_id.rsplit("_", 1)[0] if "_" in poi_id else ""
-        if not region.replace("_", "").isalnum():
-            raise KeyError(poi_id)
-        try:
-            pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
-        except POIDataError:
-            raise KeyError(poi_id) from None
-        for poi in pois:
-            if poi.get("poi_id") == poi_id:
-                return poi
+        if region.replace("_", "").isalnum():
+            try:
+                pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
+                for poi in pois:
+                    if poi.get("poi_id") == poi_id:
+                        return poi
+            except POIDataError:
+                pass
+        if fetched_store_getter is not None:
+            store = fetched_store_getter()
+            if store is not None:
+                found = store.get_by_key(poi_id)
+                if found is not None:
+                    normalized = normalize_fetched_poi_for_recommender(found, settings.data_dir)
+                    if normalized is not None:
+                        return normalized
         raise KeyError(poi_id)
 
     return lookup
@@ -138,11 +153,31 @@ def create_app() -> FastAPI:
     app.state.reminders.push = app.state.push
     app.state.monitor_loop.after_step = lambda now: app.state.reminders.dispatch(now, sim=app.state.runtime.is_sim)
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
+    app.state.signals = make_signal_store(
+        store_kind,
+        os.getenv("DATABASE_URL"),
+        snapshot_path=settings.data_dir / "signals_snapshot.json",
+    )
+    app.state.planner.signal_store = app.state.signals
+    app.state.planner.place_stats_provider = lambda: app.state.events.stats().get("place_stats")
     app.state.places = PlaceDetailsService(
-        _poi_lookup(settings), usage_store,
+        _poi_lookup(settings, lambda: getattr(app.state, "fetched_pois", None)), usage_store,
         google=GooglePlaces(key) if (key := (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()) else None,
         llm=make_llm(),
         wikidata=Wikidata() if (os.getenv("PLACES_WIKIDATA") or "on").strip().lower() != "off" else None,
+    )
+    app.state.fetched_pois, _, app.state.fetched_pois_warning = make_fetched_poi_store_with_status(
+        store_kind,
+        os.getenv("DATABASE_URL"),
+        data_dir=settings.data_dir,
+    )
+    app.state.planner.fetched_store = app.state.fetched_pois
+    app.state.places_v3 = PlacesV3Service(
+        data_dir=settings.data_dir,
+        fetched_store=app.state.fetched_pois,
+        signal_store=app.state.signals,
+        event_store=app.state.events,
+        use_db=(store_kind == "postgres"),
     )
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
@@ -150,6 +185,7 @@ def create_app() -> FastAPI:
                        expose_headers=["X-Trace-Id"])
     app.add_middleware(TraceMiddleware)
     app.include_router(router)
+    app.include_router(discover_router)
     app.include_router(capabilities_router)
     app.include_router(monitor_router)
     app.include_router(providers_router)
@@ -160,6 +196,7 @@ def create_app() -> FastAPI:
     app.include_router(learning_router)
     app.include_router(reminders_router)
     app.include_router(push_router)
+    app.include_router(places_v3_router)
     app.include_router(places_router)
 
     if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead

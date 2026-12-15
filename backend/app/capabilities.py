@@ -35,6 +35,7 @@ FEATURE_PATHS = {
     "events": "/api/events",
     "learning": "/api/learning/summary",
     "discover": "/api/discover",  # proposed for Meenakshi's v3 work; off until that route exists
+    "place_search": "/api/places/search",  # M4.1: Google Places / local trigram search
     "places": "/api/places/{poi_id}",
     "navigation": "/api/reroute",  # spec 5: Start, turn-by-turn and in-place reroutes
     "alerts": "/api/alerts",  # spec 9: conditions touching the trip (Simulation's located events; Live: none yet)

@@ -1,4 +1,52 @@
 import json
+from typing import Any, Mapping, Optional
+
+CANDIDATE_FACT_FIELDS = (
+    "id",
+    "name",
+    "category",
+    "rating",
+    "rating_count",
+    "season_note",
+    "hazard",
+    "trend",
+    "learned_visits",
+)
+
+_CONTRACT_CONTEXT_FIELDS = (
+    "poi_id",
+    "description",
+    "latitude",
+    "longitude",
+    "visit_duration_minutes",
+    "entry_cost",
+    "indoor",
+    "outdoor",
+)
+
+
+def format_candidate_facts(poi: Mapping[str, Any], facts: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """Assemble factual candidate data for the LLM without inventing unavailable values."""
+
+    src_facts = facts or {}
+    candidate: dict[str, Any] = {
+        "id": src_facts.get("id") or poi.get("id") or poi.get("poi_id"),
+        "poi_id": poi.get("poi_id") or src_facts.get("poi_id") or src_facts.get("id"),
+        "name": poi.get("name"),
+        "category": poi.get("category"),
+        "rating": src_facts["rating"] if "rating" in src_facts else poi.get("rating"),
+        "rating_count": src_facts["rating_count"] if "rating_count" in src_facts else poi.get("rating_count"),
+        "season_note": src_facts["season_note"] if "season_note" in src_facts else poi.get("season_note"),
+        "hazard": src_facts["hazard"] if "hazard" in src_facts else poi.get("hazard"),
+        "trend": src_facts["trend"] if "trend" in src_facts else poi.get("trend"),
+        "learned_visits": (
+            src_facts["learned_visits"] if "learned_visits" in src_facts else poi.get("learned_visits")
+        ),
+    }
+    for field in _CONTRACT_CONTEXT_FIELDS:
+        if field in poi and field not in candidate:
+            candidate[field] = poi[field]
+    return candidate
 
 
 def _count_rule(min_results, max_results):
@@ -16,16 +64,27 @@ def _count_rule(min_results, max_results):
     )
 
 
-def build_recommendation_prompt(user_preferences, pois, min_results=None, max_results=None):
+def build_recommendation_prompt(
+    user_preferences,
+    pois,
+    min_results=None,
+    max_results=None,
+    candidate_facts=None,
+):
     user_json = json.dumps(
         user_preferences,
         indent=2,
-        ensure_ascii=False
+        ensure_ascii=False,
     )
 
+    facts_map = candidate_facts or {}
+    payload_pois = [
+        format_candidate_facts(poi, facts_map.get(poi.get("poi_id")))
+        for poi in pois
+    ]
     pois_json = "[\n" + ",\n".join(
         json.dumps(poi, ensure_ascii=False, separators=(",", ":"))
-        for poi in pois
+        for poi in payload_pois
     ) + "\n]"
 
     prompt = f"""
@@ -46,11 +105,18 @@ CANDIDATE POIs:
 TASK:
 1. Analyze user interests and preferred categories.
 2. Identify must-visit places.
-3. Recommend only relevant POIs.
+3. Recommend only relevant POIs from the supplied list.
 4. Preserve each POI's original ID and name.
-5. Give a short, honest reason for each recommendation.
+5. Explain each recommendation using the supplied candidate facts
+   (rating, rating_count, season_note, hazard, trend, learned_visits)
+   when those values are non-null.
 6. Set mandatory=true only for POIs explicitly listed
    in must_visit, using their original IDs or names.
+
+FACTS AND NULL HANDLING:
+- A null value means the fact is UNAVAILABLE; never treat null as 0.
+- Do NOT invent POIs, ratings, review counts, trends, visit counts, or statistics.
+- Quote numbers (such as rating or rating_count) ONLY when they appear in the candidate's JSON object.
 
 SCORING RULES:
 
@@ -78,6 +144,7 @@ RELEVANCE RULES:
 - A must-visit POI present in the candidates must be included.
 - If no suitable candidates exist and no must-visit POI
   needs to be included, return an empty list.
+- Select candidates ONLY from the supplied CANDIDATE POIs list.
 - Do not invent places or information.
 {_count_rule(min_results, max_results)}
 IMPORTANT SCORE RULES:
@@ -107,7 +174,7 @@ OUTPUT FORMAT:
         "must_visit": 2,
         "poi_relevance": 1
       }},
-      "reason": "Short explanation based on the input",
+      "reason": "Short explanation quoting supplied facts",
       "mandatory": true
     }}
   ]

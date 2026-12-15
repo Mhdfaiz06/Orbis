@@ -220,6 +220,42 @@ When planning a trip for multiple people, `merge_preferences(base, members)` com
 
 ---
 
+## Gem Score & LLM Re-ranking (`recommender/gem.py`, Phase II/III M2)
+
+Candidates in `recommender/shortlist.py` and `recommender/canned.py` are scored using the composite **Gem Score**:
+
+```
+G = w_r * R + w_p * P + w_s * S + w_f * F - w_d * D
+```
+
+- **Components (`0.0` to `1.0`):**
+  - `R` (**Bayesian rating**, `bayes_rating`): `adjusted = (count / (count + 50)) * rating + (50 / (count + 50)) * category_mean`, normalized by `5.0` (`PRIOR_COUNT = 50`). Returns `None` when rating or review count is missing/zero so low-sample 4.8 ratings cannot beat 4.5 with thousands of reviews.
+  - `P` (**Popularity**, `popularity`): Returns `None` when both Google review count (`count`) and learned popularity (`place_stats`) are missing. When Google review count is missing (`None`) and learned popularity is available, uses learned popularity directly instead of blending against a `0.0` prior. When Google review count is available, uses the logarithmic prior `min(1.0, log10(count + 1) / 5)` (or `0.0` when `count == 0`); when both sources are available, blends them via `(1 - w) * prior + w * learned` using `w = n_trips / (n_trips + 20)`.
+  - `S` (**Season demand**): Monthly `demand_index` (`0..1`) read offline from `SignalStore` (`data/signals_snapshot.json`).
+  - `F` (**User fit**, `calculate_fit_score` in `recommender/scoring.py`): Existing interest, category, budget (`calculate_budget_score`), accessibility, and weather suitability matching normalized to `0..1`.
+  - `D` (**Climate hazard**): Monthly hazard severity (`0..1`) from `SignalStore` / `climate_hazard.py`.
+- **Configurable weights (`data/gem_weights.json`):** Defaults are `r=0.30, p=0.20, s=0.15, f=0.35, d=0.30` with `hard_hazard_limit=0.85`. Edit `data/gem_weights.json` (or point `GEM_WEIGHTS_FILE` to another JSON file) to tune weights without modifying Python code.
+- **Missing-data handling:** Missing metrics stay `None` (never guessed as `0`). Positive weights across available `R, P, S, F` components are re-normalized automatically before subtracting `w_d * D`.
+- **Hazard hard-blocking:** Non-mandatory POIs with `hazard >= hard_hazard_limit` (`0.85`) are excluded before ranking rather than merely penalized; mandatory `must_visit` POIs are preserved.
+- **LLM facts & validator (`recommender/prompt.py`, `recommender/validator.py`):** Every shortlisted candidate passed to Gemini includes `{id, name, category, rating, rating_count, season_note, hazard, trend, learned_visits}` (`null` when unavailable). `validate_recommendations` still rejects unknown/invented POI IDs, and strips mismatched numerical claims (ratings, review counts, visit counts, entry fees) from explanations via `sanitize_explanation_claims` without dropping valid POIs.
+- **Offline fallback:** When `GEMINI_API_KEY`, ratings, or `place_stats` are unavailable, `RECOMMENDER_MODE=canned` / `RECOMMENDER_FALLBACK=canned` ranks using available Gem Score components with grounded template explanations and zero network calls.
+- **Commands:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m pytest tests/recommender/test_gem_m2.py -v
+  .\.venv\Scripts\python.exe scripts/evaluate_m2_gem.py
+  ```
+
+## Discover, Places V3 & MCP Additions (Phase II/III M3 & M4)
+
+- **`GET /api/discover` (`backend/app/api/discover.py`, `backend/app/services/discover.py`):** Offline ranked discovery feed (up to 12 cards) combining trending `place_stats`, Gem-scored snapshot places, and similar/`co_visits` matches with hazard/closure exclusions, deterministic MMR diversity, and every 5th card as an exploration slot.
+- **`GET /api/places/search` (`backend/app/api/places_v3.py`, `backend/app/services/places_v3.py`):** Queries Google Places Text Search (up to 8 results) when `GOOGLE_PLACES_API_KEY` is configured, or falls back offline to `pg_trgm` / local trigram search on `fetched_pois` (`source: "local"`). Exposed under `place_search` in `/api/capabilities`.
+- **`POST /api/places/import`:** Imports a `google_place_id` into `fetched_pois` with `confidence: "provisional"`, runs `fetch_engine.dedup` (merging existing OSM/Wikidata places rather than duplicating rows), `llm_categorize`, and `climate_hazard`, defaults missing `opening_hours` / `visit_duration_minutes` / `entry_cost` from `data/conditions/defaults.json`, lists defaulted keys in `defaulted`, is idempotent by `google_place_id`, and returns `503 unavailable` without a key.
+- **`GET /api/places/{poi_key}/insights`:** Returns available ratings, cached monthly `season` / `hazard`, `learned_visits`, `trend`, and `peak_hours`, omitting missing fields cleanly (never substituting `0`).
+- **MCP tools (`mcp_server/server.py`):** Added `discover_places` and `import_place` (explicit confirmation prompt in tool description), communicating strictly over HTTP via `_call`.
+- **`GET /api/results` (`evaluation/results.json`):** Includes a flat `learning` section recording real offline Munnar Gem Score evaluation metrics.
+
+---
+
 ## Changes log
 
 ### 2026-10-21 (later) — road routing, start point, demo settings

@@ -21,7 +21,11 @@ import type {
   DispatchResult,
   LearningSummary,
   PlaceDetails,
+  PlaceImportResponse,
+  PlaceInsights,
   PlaceReviewItem,
+  PlaceSearchItem,
+  PlaceSearchResponse,
   FeatureName,
   Health,
   Itinerary,
@@ -40,7 +44,7 @@ import type {
 
 export const FEATURES: FeatureName[] = [
   "mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent",
-  "events", "learning", "discover", "places", "navigation", "alerts",
+  "events", "learning", "discover", "place_search", "places", "navigation", "alerts",
 ];
 
 /** `?mock=1`: every feature on. */
@@ -136,6 +140,7 @@ export class MockRuntime implements RuntimeApi {
   private monitorTicks = 0;
   private readonly notifications: AppNotification[] = [];
   private readonly reminded = new Set<string>();
+  private readonly importedPlaces = new Map<string, PlaceImportResponse>();
 
   /** `backendOf` returns the MockBackend holding the current plan (the app makes a new one per plan). */
   constructor(
@@ -810,7 +815,17 @@ export class MockRuntime implements RuntimeApi {
       name: s.name,
       category: s.category,
       reasons: [s.reason, s.estimates.length ? "Some details are estimates." : ""].filter(Boolean),
-      badges: s.flags.map((f) => FLAG_TEXT[f.code]).filter((b): b is string => !!b).slice(0, 2),
+      badges: s.flags
+        .map((f) => {
+          const text = FLAG_TEXT[f.code];
+          if (!text) return null;
+          const level: "ok" | "warn" = f.code === "rain_risk" || f.code === "closes_soon" ? "warn" : "ok";
+          return { kind: f.code, text, level };
+        })
+        .filter((b): b is { kind: string; text: string; level: "ok" | "warn" } => b !== null)
+        .slice(0, 2),
+      source: (i % 5 === 4 ? "internet" : "similar") as "internet" | "similar",
+      in_trip: false,
       hidden_gem: i % 5 === 4,
       day: s.slot.day,
     }));
@@ -851,6 +866,101 @@ export class MockRuntime implements RuntimeApi {
     if (!token) throw new ApiError("unauthorized", "Missing or wrong X-Monitor-Token.", 401);
     const details = await this.getPlace(poiId);
     return { ...details, place: { ...details.place, ...(body.fields ?? {}), requires_verification: false, verification_reasons: [] } };
+  }
+
+  /** Demo place search: searches planned & suggested places plus a sample importable entry, capped at 8. */
+  async searchPlaces(q: string, _lat?: number, _lon?: number): Promise<PlaceSearchResponse> {
+    await this.wait();
+    const query = q.trim();
+    if (!query) throw new ApiError("validation", "Query parameter 'q' must not be empty.", 422);
+    const needle = query.toLowerCase();
+    const pool = await this.backendOf().suggestions(this.plan().itinerary_id, 1, 0, undefined, 12);
+    const candidates: PlaceSearchItem[] = [
+      ...this.plan().days.flatMap((d) =>
+        d.visits.map((v) => ({
+          google_place_id: null,
+          poi_key: v.poi_id,
+          name: v.name,
+          lat: v.lat,
+          lon: v.lon,
+          rating: null,
+          rating_count: null,
+          types: [v.category],
+        })),
+      ),
+      ...pool.map((s) => ({
+        google_place_id: `ChIJ_demo_${s.poi_id}`,
+        poi_key: s.poi_id,
+        name: s.name,
+        lat: null,
+        lon: null,
+        rating: null,
+        rating_count: null,
+        types: [s.category],
+      })),
+    ];
+    const seen = new Set<string>();
+    const results = candidates
+      .filter((item) => {
+        const key = item.poi_key ?? item.google_place_id ?? item.name;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return item.name.toLowerCase().includes(needle) || item.types.some((t) => t.toLowerCase().includes(needle));
+      })
+      .slice(0, 8);
+    return { results, source: "local" };
+  }
+
+  /** Demo provisional import: idempotent by google_place_id and lists defaulted fields. */
+  async importPlace(googlePlaceId: string, region = "munnar"): Promise<PlaceImportResponse> {
+    await this.wait();
+    const gpId = googlePlaceId.trim();
+    if (!gpId) throw new ApiError("validation", "google_place_id must not be empty.", 422);
+    const cached = this.importedPlaces.get(gpId);
+    if (cached) return cached;
+    const poiKey = `gp:${gpId}`;
+    const res: PlaceImportResponse = {
+      poi: {
+        poi_key: poiKey,
+        poi_id: poiKey,
+        region,
+        name: gpId.startsWith("ChIJ_demo_") ? `Imported ${gpId.replace("ChIJ_demo_", "")}` : "Demo Imported Place",
+        category: "nature",
+        latitude: 10.0889,
+        longitude: 77.0595,
+        google_place_id: gpId,
+        sources: ["google"],
+        opening_hours: "09:00-17:00",
+        visit_duration_minutes: 60,
+        entry_cost: 0,
+        confidence: "provisional",
+      },
+      confidence: "provisional",
+      defaulted: ["opening_hours", "visit_duration_minutes", "entry_cost"],
+    };
+    this.importedPlaces.set(gpId, res);
+    return res;
+  }
+
+  /** Demo insights: seasonal hazard/demand only; missing ratings and learned counts are omitted (never 0). */
+  async getPlaceInsights(poiKey: string): Promise<PlaceInsights> {
+    await this.wait();
+    const visit = this.plan().days.flatMap((d) => d.visits).find((v) => v.poi_id === poiKey);
+    const imported = [...this.importedPlaces.values()].find((x) => x.poi.poi_key === poiKey || x.poi.poi_id === poiKey);
+    if (!visit && !imported) throw new ApiError("not_found", `Place '${poiKey}' not found.`, 404);
+    const outdoor = visit ? visit.outdoor : true;
+    return {
+      source: "web",
+      fetched_at: `${this.plan().days[0]?.date ?? deviceNow().date}T08:00:00`,
+      season: [
+        { month: 7, demand_index: 0.25 },
+        { month: 12, demand_index: 0.95 },
+      ],
+      hazard: [
+        { month: 7, level: outdoor ? "high" : "low" },
+        { month: 12, level: "low" },
+      ],
+    };
   }
 
   async getLearningSummary(): Promise<LearningSummary> {

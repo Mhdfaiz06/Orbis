@@ -130,3 +130,26 @@ test("demo place details: only what the plan knows, unknowns stay null, flagged 
   await rejects(runtime.getPlace("nope"), (e) => equal((e as ApiError).status, 404, "unknown"), "404");
   await rejects(runtime.reviewPlace(visit.poi_id, { action: "approve" }, ""), (e) => equal((e as ApiError).status, 401, "no token"), "401");
 });
+
+test("demo M4 search, provisional idempotent import, and insights omitting missing values", async () => {
+  const { runtime } = setup();
+  await rejects(runtime.searchPlaces("   "), (e) => equal((e as ApiError).status, 422, "empty search"), "422 search");
+
+  const found = await runtime.searchPlaces("Tea");
+  equal(found.source, "local", "mock search source");
+  ok(found.results.length >= 1 && found.results.length <= 8, "search capped at 8");
+
+  const imp1 = await runtime.importPlace("ChIJ_demo_spot", "munnar");
+  const imp2 = await runtime.importPlace("ChIJ_demo_spot", "munnar");
+  equal(imp1.confidence, "provisional", "provisional import");
+  ok(imp1.defaulted.includes("opening_hours"), "defaulted fields listed");
+  equal(imp1.poi.poi_key, imp2.poi.poi_key, "idempotent repeat import");
+
+  const visit = MOCK_PLAN.itinerary.days[0].visits[0];
+  const ins = await runtime.getPlaceInsights(visit.poi_id);
+  ok(Array.isArray(ins.season) && ins.season.length > 0, "season returned");
+  ok(Array.isArray(ins.hazard) && ins.hazard.length > 0, "hazard returned");
+  equal("rating" in ins, false, "missing rating omitted");
+  equal("learned_visits" in ins, false, "missing learned_visits omitted");
+  await rejects(runtime.getPlaceInsights("missing_poi"), (e) => equal((e as ApiError).status, 404, "unknown insights"), "404 insights");
+});

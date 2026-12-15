@@ -15,13 +15,19 @@ def _no_live_call(**kwargs):
 @pytest.fixture(autouse=True)
 def offline_llm_client(monkeypatch):
     """Install a fake client so no test can reach Gemini or need a key."""
+    from recommender import service as recommender_service
+
+    monkeypatch.delenv("RECOMMENDER_CACHE", raising=False)
+    monkeypatch.delenv("RECOMMENDER_FALLBACK", raising=False)
+    recommender_service.clear_cache()
     fake = SimpleNamespace(
         chat=SimpleNamespace(
             completions=SimpleNamespace(create=_no_live_call)
         )
     )
     monkeypatch.setattr(recommendation, "_client", fake)
-    return fake
+    yield fake
+    recommender_service.clear_cache()
 
 
 def _no_live_routing(*args, **kwargs):
@@ -53,11 +59,12 @@ def offline_simulator_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def offline_places(monkeypatch):
+def offline_places(monkeypatch, tmp_path):
     """Place details never reach Google, Wikidata or Gemini in tests: no keys, no Wikidata client, no LLM."""
     monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
     monkeypatch.setenv("PLACES_LLM", "off")
     monkeypatch.setenv("PLACES_WIKIDATA", "off")
+    monkeypatch.setenv("PLACES_USAGE_FILE", str(tmp_path / "places_daily_usage.json"))
 
 
 # Hard rule 0 (spec 5): the planner rejects past start dates and starts today's trips no earlier than now. Most tests

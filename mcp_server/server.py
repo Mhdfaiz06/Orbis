@@ -158,3 +158,39 @@ def report_delay(itinerary_id: str, day: int, minutes: int, from_time: str) -> d
         f"/api/itineraries/{itinerary_id}/delay",
         json={"day": day, "minutes": minutes, "from_time": from_time, "commit": False},
     )
+
+
+@mcp.tool()
+def discover_places(
+    region: str = "munnar",
+    month: int | None = None,
+    interests: list[str] | str | None = None,
+    itinerary_id: str | None = None,
+) -> dict | list:
+    """Discover ranked, season-aware place recommendations for a region and month
+    through GET /api/discover."""
+    params: dict[str, str | int] = {"region": region}
+    if month is not None:
+        params["month"] = int(month)
+    if interests:
+        if isinstance(interests, str):
+            joined = interests.strip()
+        else:
+            joined = ",".join(str(item).strip() for item in interests if str(item).strip())
+        if joined:
+            params["interests"] = joined
+    if itinerary_id:
+        params["itinerary_id"] = itinerary_id
+    return _call("GET", "/api/discover", params=params)
+
+
+@mcp.tool()
+def import_place(google_place_id: str, region: str = "munnar") -> dict:
+    """Import a place from Google Places into the local Orbis catalog
+    (POST /api/places/import). Ask the user for explicit confirmation before
+    calling this tool."""
+    return _call(
+        "POST",
+        "/api/places/import",
+        json={"google_place_id": google_place_id, "region": region},
+    )

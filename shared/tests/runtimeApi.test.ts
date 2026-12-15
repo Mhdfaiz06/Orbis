@@ -129,3 +129,31 @@ test("client: place details, review list and review use the documented paths and
   equal(seen[2].headers["X-Monitor-Token"], "tok", "token header");
   equal(seen[2].body, JSON.stringify({ action: "approve" }), "body");
 });
+
+test("client: M4 search, import, 503 unavailable and place insights follow the contract", async () => {
+  const seen: { url: string; method: string; body: string | null }[] = [];
+  const api = createHttpRuntime(async (url, init) => {
+    seen.push({ url, method: init?.method ?? "GET", body: (init?.body as string) ?? null });
+    return json(200, {});
+  }, "http://test");
+
+  await api.searchPlaces("Tea Museum", 10.0889, 77.0595);
+  await api.importPlace("ChIJ_123", "munnar");
+  await api.getPlaceInsights("munnar_012");
+
+  equal(seen.map((s) => `${s.method} ${s.url.replace("http://test", "")}`), [
+    "GET /api/places/search?q=Tea+Museum&lat=10.0889&lon=77.0595",
+    "POST /api/places/import",
+    "GET /api/places/munnar_012/insights",
+  ], "M4 paths");
+  equal(seen[1].body, JSON.stringify({ google_place_id: "ChIJ_123", region: "munnar" }), "import body");
+
+  const unavailableApi = createHttpRuntime(
+    async () => json(503, { error: { code: "unavailable", message: "Place import is not set up on this server.", details: {} } }),
+    "http://test",
+  );
+  await rejects(unavailableApi.importPlace("ChIJ_123", "munnar"), (e) => {
+    const err = e as ApiError;
+    equal([err.code, err.status, err.message], ["unavailable", 503, "Place import is not set up on this server."], "503 envelope");
+  }, "import 503");
+});

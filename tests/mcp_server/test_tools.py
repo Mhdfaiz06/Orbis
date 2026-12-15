@@ -15,6 +15,8 @@ EXPECTED_TOOLS = {
     "list_proposals",
     "decide_proposal",
     "report_delay",
+    "discover_places",
+    "import_place",
 }
 
 
@@ -359,3 +361,53 @@ def test_get_itinerary_via_mcp_surfaces_unreachable_message(monkeypatch):
     message = str(exc_info.value)
     assert "ORBiS API is unreachable at" in message
     assert "Please check whether the backend is running." in message
+
+
+def test_discover_places_calls_http_endpoint(monkeypatch):
+    calls = []
+
+    def fake_call(method, path, **kw):
+        calls.append((method, path, kw))
+        return [{"poi": {"poi_id": "munnar_012", "name": "Eravikulam National Park"}}]
+
+    monkeypatch.setattr(server, "_call", fake_call)
+    res = server.discover_places(region="munnar", month=12, interests=["tea", "waterfalls"], itinerary_id="itn_1")
+
+    assert calls == [
+        (
+            "GET",
+            "/api/discover",
+            {"params": {"region": "munnar", "month": 12, "interests": "tea,waterfalls", "itinerary_id": "itn_1"}},
+        )
+    ]
+    assert res[0]["poi"]["poi_id"] == "munnar_012"
+
+
+def test_import_place_calls_http_endpoint_and_requires_confirmation_in_description(monkeypatch):
+    calls = []
+
+    def fake_call(method, path, **kw):
+        calls.append((method, path, kw))
+        return {"poi": {"poi_key": "gp:ChIJ_1"}, "confidence": "provisional", "defaulted": ["entry_cost"]}
+
+    monkeypatch.setattr(server, "_call", fake_call)
+    res = server.import_place(google_place_id="ChIJ_1", region="munnar")
+
+    assert calls == [
+        ("POST", "/api/places/import", {"json": {"google_place_id": "ChIJ_1", "region": "munnar"}})
+    ]
+    assert res["confidence"] == "provisional"
+
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    desc = (tools["import_place"].description or "").lower()
+    assert "confirmation" in desc
+
+
+def test_mcp_server_remains_http_only_without_backend_or_recommender_imports():
+    from pathlib import Path
+
+    source = Path(server.__file__).read_text(encoding="utf-8")
+    assert "from backend" not in source
+    assert "import backend" not in source
+    assert "from recommender" not in source
+    assert "import recommender" not in source
