@@ -129,6 +129,37 @@ class CategorizeTests(unittest.TestCase):
         poi = SimpleNamespace(name="St Jude church", hints=["leisure=garden"])
         self.assertEqual(llm_categorize.rule_category(poi), "worship_site")
 
+    def test_adventure_keywords_in_name_and_description(self):
+        cases = [
+            SimpleNamespace(name="Jeep Safari", hints=["tourism=attraction"], description=None),
+            SimpleNamespace(
+                name="Tiger Caves - Trekking to Nakshatrakuthu Waterfalls",
+                hints=["tourism=attraction"],
+                description=None,
+            ),
+            SimpleNamespace(name="Sunrise Trek Point", hints=["tourism=attraction"], description=None),
+            SimpleNamespace(
+                name="Pottas Fun Farm",
+                hints=["tourist attraction"],
+                description="Nature spot with fish spa and bamboo rafting.",
+            ),
+            SimpleNamespace(
+                name="Hilltop Hub",
+                hints=["tourism=attraction"],
+                description="Popular spot for outdoor adventure activities and kayaking.",
+            ),
+        ]
+        for poi in cases:
+            self.assertEqual(llm_categorize.rule_category(poi), "adventure_sports", poi.name)
+
+    def test_generic_attractions_without_adventure_evidence_stay_uncategorised(self):
+        for poi in (
+            SimpleNamespace(name="Mystery Spot", hints=["tourism=attraction"], description=None),
+            SimpleNamespace(name="Echo Point", hints=["tourism=attraction"], description="Scenic hill point."),
+            SimpleNamespace(name="Street Market Corner", hints=["tourism=attraction"], description="Busy area."),
+        ):
+            self.assertIsNone(llm_categorize.rule_category(poi), poi.name)
+
     def test_worship_subcategory_from_tag_then_name(self):
         def sub(name, hints):
             return llm_categorize.worship_subcategory(SimpleNamespace(name=name, hints=hints))
@@ -222,6 +253,44 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(set(row), expected)
         self.assertEqual(rows[0]["poi_id"], "munnar_001")
         self.assertEqual(len({r["poi_id"] for r in rows}), 2)
+
+    def test_recommender_json_preserves_optional_external_ids(self):
+        from fetch_engine.models import POI
+
+        pois = [
+            POI(
+                name="KDHP Tea Museum",
+                latitude=10.0889,
+                longitude=77.0595,
+                sources=["osm", "google"],
+                osm_id="node/3",
+                wikidata_id="Q123",
+                google_place_id="ChIJ_tea_1",
+                category="museum_gallery",
+            ),
+            POI(
+                name="Echo Point",
+                latitude=10.1200,
+                longitude=77.1900,
+                sources=["osm"],
+                osm_id="node/99",
+                category="viewpoint",
+            ),
+        ]
+
+        default_rows = {r["name"]: r for r in export.to_recommender_json(pois, "munnar")}
+        self.assertEqual(default_rows["KDHP Tea Museum"]["google_place_id"], "ChIJ_tea_1")
+        self.assertNotIn("osm_id", default_rows["KDHP Tea Museum"])
+        self.assertNotIn("poi_key", default_rows["Echo Point"])
+        self.assertNotIn("google_place_id", default_rows["Echo Point"])
+
+        with_ids = {r["name"]: r for r in export.to_recommender_json(pois, "munnar", include_ids=True)}
+        self.assertEqual(with_ids["KDHP Tea Museum"]["google_place_id"], "ChIJ_tea_1")
+        self.assertEqual(with_ids["KDHP Tea Museum"]["osm_id"], "node/3")
+        self.assertEqual(with_ids["KDHP Tea Museum"]["poi_key"], "osm:node/3")
+        self.assertEqual(with_ids["Echo Point"]["poi_key"], "osm:node/99")
+        self.assertEqual(with_ids["Echo Point"]["osm_id"], "node/99")
+        self.assertNotIn("google_place_id", with_ids["Echo Point"])
 
 
 class ConfigTests(unittest.TestCase):

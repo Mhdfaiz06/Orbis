@@ -169,3 +169,111 @@ def test_entry_cost_known_only_when_an_override_sets_it(poi_rows):
 
     assert known["fx_002"] is True
     assert known["fx_003"] is False and known["fx_001"] is False
+
+
+def test_load_region_pois_preserves_external_identifiers_and_legacy_rows(tmp_path):
+    rows = [
+        {
+            "poi_id": "munnar_001",
+            "poi_key": " osm:node/101 ",
+            "osm_id": "node/101",
+            "wikidata_id": "Q101",
+            "google_place_id": " ChIJ_abc101 ",
+            "name": "Tea Estate Viewpoint",
+            "category": "viewpoint",
+            "description": "Scenic valley viewpoint.",
+            "latitude": 10.0889,
+            "longitude": 77.0595,
+            "visit_duration_minutes": 45,
+            "entry_cost": 0,
+            "indoor": False,
+            "outdoor": True,
+        },
+        {
+            "poi_id": "munnar_002",
+            "name": "Legacy Shrine",
+            "category": "religious",
+            "subcategory": None,
+            "wikidata_id": None,
+            "google_place_id": "   ",
+            "description": "Old legacy entry without external IDs.",
+            "latitude": 10.0910,
+            "longitude": 77.0610,
+            "visit_duration_minutes": 30,
+            "entry_cost": 0,
+            "indoor": True,
+            "outdoor": False,
+        },
+    ]
+    (tmp_path / "munnar_pois.json").write_text(json.dumps(rows), encoding="utf-8")
+
+    loaded = {p["poi_id"]: p for p in load_region_pois("munnar", tmp_path)}
+    p1 = loaded["munnar_001"]
+    assert p1["poi_key"] == "osm:node/101"
+    assert p1["osm_id"] == "node/101"
+    assert p1["wikidata_id"] == "Q101"
+    assert p1["google_place_id"] == "ChIJ_abc101"
+    assert set(recommender_view(p1)) == {
+        "poi_id", "name", "category", "description", "latitude", "longitude",
+        "visit_duration_minutes", "entry_cost", "indoor", "outdoor",
+    }
+
+    p2 = loaded["munnar_002"]
+    assert "poi_key" not in p2
+    assert "osm_id" not in p2
+    assert "google_place_id" not in p2
+    assert "wikidata_id" not in p2
+
+
+def test_exporter_google_matcher_and_poi_repository_roundtrip(tmp_path):
+    from fetch_engine.export import to_recommender_json, write_json
+    from fetch_engine.models import POI
+    from fetch_engine.sources.google_match import match_pois_to_google
+
+    raw_pois = [
+        POI(
+            name="KDHP Tea Museum",
+            latitude=10.0889,
+            longitude=77.0595,
+            sources=["osm", "wikidata"],
+            osm_id="node/3",
+            wikidata_id="Q333",
+            category="museum_gallery",
+        ),
+        POI(
+            name="Temple",
+            latitude=10.0774,
+            longitude=77.0583,
+            sources=["osm"],
+            osm_id="node/4",
+            category="worship_site",
+        ),
+    ]
+    exported = to_recommender_json(raw_pois, "munnar", include_ids=True)
+    matched, report = match_pois_to_google(
+        exported,
+        search_fn=lambda poi: [
+            {
+                "id": "ChIJ_kdhp_tea",
+                "displayName": {"text": "KDHP Tea Museum"},
+                "location": {"latitude": poi["latitude"], "longitude": poi["longitude"]},
+            }
+        ],
+        dry_run=False,
+    )
+    assert len(report["proposed"]) == 1
+    assert len(report["skipped_generic"]) == 1
+
+    write_json(matched, tmp_path / "munnar_pois.json")
+    loaded = {p["name"]: p for p in load_region_pois("munnar", tmp_path)}
+
+    museum = loaded["KDHP Tea Museum"]
+    assert museum["poi_key"] == "osm:node/3"
+    assert museum["osm_id"] == "node/3"
+    assert museum["wikidata_id"] == "Q333"
+    assert museum["google_place_id"] == "ChIJ_kdhp_tea"
+
+    temple = loaded["Temple"]
+    assert temple["poi_key"] == "osm:node/4"
+    assert temple["osm_id"] == "node/4"
+    assert "google_place_id" not in temple

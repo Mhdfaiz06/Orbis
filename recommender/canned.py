@@ -1,6 +1,14 @@
 import re
 
-from .scoring import calculate_budget_score
+from .gem import (
+    _lookup_signal,
+    load_gem_config,
+    load_signal_index,
+    parse_trip_month,
+    score_candidate_gem,
+    summarize_place_stats,
+)
+from .scoring import calculate_budget_score, calculate_fit_score
 from .weather_scoring import calculate_weather_score
 
 INTEREST_CATEGORIES = {
@@ -138,8 +146,37 @@ def _validate_canned_inputs(user_preferences, pois):
             raise ValueError(f"POI {poi['poi_id']!r} is missing a valid 'category'.")
 
 
-def canned_recommendations(user_preferences, pois):
+def _fact_reasons(facts):
+    notes = []
+    if facts.get("rating") is not None and facts.get("rating_count") is not None:
+        notes.append(f"rated {facts['rating']:g} from {facts['rating_count']:,} reviews")
+    elif facts.get("rating") is not None:
+        notes.append(f"rated {facts['rating']:g}")
+    if facts.get("learned_visits") is not None and facts["learned_visits"] > 0:
+        notes.append(f"{int(round(facts['learned_visits']))} learned visits")
+    if facts.get("season_note"):
+        notes.append(facts["season_note"].rstrip("."))
+    if facts.get("hazard") is not None and facts["hazard"] >= 0.35:
+        level = facts.get("hazard_level") or "moderate"
+        notes.append(f"climate hazard {level}")
+    return notes
+
+
+def canned_recommendations(
+    user_preferences,
+    pois,
+    *,
+    signal_store=None,
+    place_stats=None,
+    config_path=None,
+    candidate_facts=None,
+):
     _validate_canned_inputs(user_preferences, pois)
+
+    cfg = load_gem_config(config_path)
+    month = parse_trip_month(user_preferences)
+    stats_map = summarize_place_stats(place_stats, month=month)
+    signal_index = load_signal_index(signal_store) if candidate_facts is None or signal_store is not None else {}
 
     interest_tokens = _interest_tokens(
         user_preferences.get("interests") or []
@@ -155,12 +192,31 @@ def canned_recommendations(user_preferences, pois):
     no_preferences = not interest_tokens and not preferred and not must_visit
 
     places = []
+    gem_map = {}
 
     for poi in pois:
+        pid = poi["poi_id"]
         mandatory = (
-            poi["poi_id"] in must_visit
+            pid in must_visit
             or poi["name"] in must_visit
         )
+
+        provided_facts = (candidate_facts or {}).get(pid)
+        sig = None if provided_facts is not None else _lookup_signal(poi, signal_store, signal_index)
+        learned = stats_map.get(poi.get("poi_key") or pid) or stats_map.get(pid)
+        fact_input = {**poi, **provided_facts} if provided_facts is not None else poi
+        fit = calculate_fit_score(user_preferences, poi)
+        evaluated = score_candidate_gem(
+            fact_input,
+            fit_score=fit,
+            signal_row=sig,
+            learned_row=learned,
+            month=month,
+            config=cfg,
+        )
+        if evaluated["hard_hazard_blocked"] and not mandatory:
+            continue
+        gem_map[pid] = evaluated["gem_score"]
 
         interest_match, matched = _interest_score(
             poi,
@@ -239,12 +295,14 @@ def canned_recommendations(user_preferences, pois):
         if accessibility_penalized:
             reasons.append("accessibility caution applied")
 
+        reasons.extend(_fact_reasons(evaluated["facts"]))
+
         if not reasons:
             reasons.append("general destination highlight")
 
         places.append(
             {
-                "poi_id": poi["poi_id"],
+                "poi_id": pid,
                 "name": poi["name"],
                 "score_breakdown": breakdown,
                 "recommendation_score": sum(breakdown.values()),
@@ -256,7 +314,11 @@ def canned_recommendations(user_preferences, pois):
         )
 
     places.sort(
-        key=lambda item: (-item["recommendation_score"], item["poi_id"])
+        key=lambda item: (
+            -item["recommendation_score"],
+            -gem_map.get(item["poi_id"], 0.0),
+            item["poi_id"],
+        )
     )
 
     return {"recommended_places": places}

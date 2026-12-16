@@ -51,3 +51,16 @@ Used only beyond the forecast horizon (or on live-forecast fallback), labelled `
   - `rain_mm`: Mean monthly total `precipitation_sum` (mm) averaged over 1991–2020.
   - `tmin` / `tmax`: Mean daily `temperature_2m_min` and `temperature_2m_max` (°C) across all days in each calendar month over 1991–2020.
 - **Fog-Day Availability (`fog_days`):** Genuine fog-day measurements are **not available** from the Open-Meteo Historical Weather Archive API response for this grid cell — daily `weather_code` across all 10,958 days contained only `[0, 1, 2, 3, 51, 53, 55, 61, 63, 65]`, yielding `0.00` days/month with WMO fog codes (`45`, `48`), and visibility is not an exact fog-day count. Existing placeholder `fog_days` estimates (`"fog_days_source": "estimate"`) are preserved unchanged because `backend/app/conditions/data.py` requires numeric `fog_days` for every month.
+
+## Munnar Place Signals Snapshot (`data/signals_snapshot.json`, V3 M1)
+
+Generated offline via `python scripts/fetch_signals.py --region munnar --season` and read by `JsonSignalStore` (`backend/app/signals/store.py`) with **zero network calls during planning**:
+
+- **External Google Signals (`rating`, `rating_count`, `price_level`):** Kept as `null` (never guessed) because offline `data/munnar_pois.json` currently has `0` entries with a `google_place_id` and no live `GOOGLE_PLACES_API_KEY` is used offline. Once POIs include `google_place_id` and a key is set in `.env`, running `python scripts/fetch_signals.py --region munnar --max 100` caches ratings/counts/price levels with a 30-day expiry (`expires_at`).
+- **Monthly Climate Hazard (`hazard`, `hazard_level`):** Derived deterministically in `fetch_engine/enrichment/climate_hazard.py` from Open-Meteo 1991–2020 rainfall normals (`rain_mm`, `rain_days` in `data/climate/munnar.json`) and POI indoor/outdoor attributes (`rain` preference). POI-specific closures (e.g., Eravikulam National Park Feb–Mar calving closure) set `closed: true` on those months per POI without lowering Munnar-wide demand.
+- **Monthly `demand_index` (`0` to `1`):** Explicitly labelled **qualitative estimates** (`demand_estimated: true`, `source: "web"`, **not** measured visitor statistics), derived from official seasonal descriptions and school break calendars:
+  - [Kerala Tourism — Seasons & Climate Overview](https://www.keralatourism.org/kerala-at-a-glance/)
+  - [Kerala Tourism — Munnar Destination Profile](https://www.keralatourism.org/destination/munnar/202/)
+  - [DTPC Idukki — Munnar Guide](https://www.dtpcidukki.com/destination/munnar)
+  - [Kerala Tourism Statistics](https://www.keralatourism.org/tourismstatistics/)
+  - Kerala school vacations & Open-Meteo precipitation normals (`data/conditions/defaults.json`, `data/climate/munnar.json`).

@@ -41,7 +41,7 @@ from .pipeline import (
     to_scheduler_pois,
     to_trip_request,
 )
-from .poi_repository import load_region_pois
+from .poi_repository import load_region_pois, load_region_pois_with_imports
 from .routing import START_ID, DayRoute, Point, Router, get_router
 
 logger = logging.getLogger(__name__)
@@ -312,6 +312,9 @@ class PlannerService:
         repository: ItineraryRepository,
         router: Optional[Router] = None,
         traffic_provider=None,
+        signal_store=None,
+        place_stats_provider: Optional[Callable[[], object]] = None,
+        fetched_store=None,
     ) -> None:
         self.settings = settings
         self.repository = repository
@@ -325,6 +328,21 @@ class PlannerService:
         self.clock: Callable[[], datetime] = datetime.now
         # What past trips taught (learning/affinity.LearnedPreferences, set by main.py): .bonuses() -> poi_id -> bonus
         self.learned = None
+        self.signal_store = signal_store
+        self.place_stats_provider = place_stats_provider
+        self.fetched_store = fetched_store
+
+    def _place_stats(self):
+        if self.place_stats_provider is None:
+            return None
+        try:
+            raw = self.place_stats_provider()
+        except Exception:
+            logger.warning("Failed reading place_stats; continuing without learned stats.", exc_info=True)
+            return None
+        if isinstance(raw, dict):
+            return raw.get("place_stats")
+        return raw
 
     def with_floor(self, request, strict: bool = False):
         """`request` with `not_before` = now rounded up to 5 minutes when the trip runs today (hard rule 0).
@@ -509,7 +527,12 @@ class PlannerService:
         )
 
     def _load_pois(self, region: str) -> list[dict]:
-        return load_region_pois(region, self.settings.data_dir, self.settings.poi_data_file)
+        return load_region_pois_with_imports(
+            region,
+            self.settings.data_dir,
+            self.settings.poi_data_file,
+            fetched_store=self.fetched_store,
+        )
 
     # Set by main.py to PlaceDetailsService.planning (spec 11); None = the data file only.
     place_facts = None
@@ -594,6 +617,8 @@ class PlannerService:
                     fallback=self.settings.recommender_fallback,
                     stage_hook=recommender_span,
                     use_cache=self.settings.recommender_cache,
+                    signal_store=self.signal_store,
+                    place_stats=self._place_stats(),
                 )
             except ValueError as e:
                 raise RecommendationRejected(str(e)) from e

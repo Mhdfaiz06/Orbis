@@ -1,0 +1,13 @@
+{
+  "weights": {
+    "r": 0.30,
+    "p": 0.20,
+    "s": 0.15,
+    "f": 0.35,
+    "d": 0.30
+  },
+  "prior_count": 50,
+  "popularity_blend_k": 20,
+  "hard_hazard_limit": 0.85,
+  "default_category_mean": 4.0
+}

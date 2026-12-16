@@ -33,28 +33,39 @@ _DEFAULTS = {
 }
 
 
-def to_recommender_json(pois: list[POI], region: str) -> list[dict]:
+def to_recommender_json(
+    pois: list[POI],
+    region: str,
+    *,
+    include_ids: bool = False,
+) -> list[dict]:
+    """Export categorized POIs to recommender JSON, preserving optional external IDs safely."""
     rows = []
     usable = sorted((p for p in pois if p.category), key=lambda p: (p.name.lower(), p.latitude))
     prefix = re.sub(r"\W+", "_", region.lower())
     for n, p in enumerate(usable, start=1):
         minutes, indoor = _DEFAULTS[p.category]
-        rows.append(
-            {
-                "poi_id": f"{prefix}_{n:03d}",
-                "name": p.name,
-                "category": RECOMMENDER_CATEGORY[p.category],
-                "subcategory": p.subcategory,
-                "wikidata_id": p.wikidata_id,
-                "description": p.description or f"{p.name} ({p.category.replace('_', ' ')}).",
-                "latitude": round(p.latitude, 6),
-                "longitude": round(p.longitude, 6),
-                "visit_duration_minutes": minutes,
-                "entry_cost": 0,
-                "indoor": indoor,
-                "outdoor": not indoor,
-            }
-        )
+        row = {
+            "poi_id": f"{prefix}_{n:03d}",
+            "name": p.name,
+            "category": RECOMMENDER_CATEGORY[p.category],
+            "subcategory": p.subcategory,
+            "wikidata_id": p.wikidata_id,
+            "description": p.description or f"{p.name} ({p.category.replace('_', ' ')}).",
+            "latitude": round(p.latitude, 6),
+            "longitude": round(p.longitude, 6),
+            "visit_duration_minutes": minutes,
+            "entry_cost": 0,
+            "indoor": indoor,
+            "outdoor": not indoor,
+        }
+        if include_ids:
+            row["poi_key"] = p.key
+            if p.osm_id:
+                row["osm_id"] = p.osm_id
+        if p.google_place_id:
+            row["google_place_id"] = p.google_place_id
+        rows.append(row)
     return rows
 
 

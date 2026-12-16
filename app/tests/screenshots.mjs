@@ -14,7 +14,7 @@ const MOCK = `${ORIGIN}?mock=1`;
 const ONLY = process.argv[2] ?? "";
 const SENTENCE = "3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives";
 // Every capability off (servers stubbed in the error and mode-warning pictures turn on what they need).
-const OFF = Object.fromEntries(["mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent", "events", "learning", "discover"].map((f) => [f, false]));
+const OFF = Object.fromEntries(["mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent", "events", "learning", "discover", "place_search"].map((f) => [f, false]));
 
 mkdirSync(OUT, { recursive: true });
 const server = await createServer({ root: APP, server: { port: PORT, strictPort: true }, logLevel: "error" });

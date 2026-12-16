@@ -11,8 +11,17 @@ from types import SimpleNamespace
 
 from . import recorded
 from .canned import canned_recommendations
+from .gem import (
+    _lookup_signal,
+    load_gem_config,
+    load_signal_index,
+    parse_trip_month,
+    score_candidate_gem,
+    summarize_place_stats,
+)
 from .models import POI, RecommendResponse
 from .recommendation import MODEL, get_recommendations
+from .scoring import calculate_fit_score
 from .shortlist import Shortlist, _env_float, _env_int, build_shortlist
 from .validator import validate_recommendations
 
@@ -120,18 +129,42 @@ def get_fallback(fallback=None):
     return resolved
 
 
-def generate(user_preferences, pois, mode=None, min_results=None, max_results=None, stats=None):
+def generate(
+    user_preferences,
+    pois,
+    mode=None,
+    min_results=None,
+    max_results=None,
+    stats=None,
+    *,
+    signal_store=None,
+    place_stats=None,
+    config_path=None,
+    candidate_facts=None,
+):
     """Return the unvalidated result dict for the selected mode."""
 
     if get_mode(mode) == "canned":
-        return canned_recommendations(user_preferences, pois)
+        return canned_recommendations(
+            user_preferences,
+            pois,
+            signal_store=signal_store,
+            place_stats=place_stats,
+            config_path=config_path,
+            candidate_facts=candidate_facts,
+        )
 
     saved = recorded.replay(user_preferences, pois)
     if saved is not None:
         return saved
 
     result = get_recommendations(
-        user_preferences, pois, min_results=min_results, max_results=max_results, stats=stats
+        user_preferences,
+        pois,
+        min_results=min_results,
+        max_results=max_results,
+        stats=stats,
+        candidate_facts=candidate_facts,
     )
     recorded.record(user_preferences, pois, result)
     return result
@@ -321,10 +354,10 @@ def _summary(raw):
     return {"returned": len(places), "ids": [r.get("poi_id") for r in places]}
 
 
-def _validated(raw, view, user_preferences, hook):
+def _validated(raw, view, user_preferences, hook, candidate_facts=None):
     with hook("recommend.validate", None) as s:
         try:
-            response = validate_recommendations(raw, view, user_preferences)
+            response = validate_recommendations(raw, view, user_preferences, candidate_facts=candidate_facts)
         except ValueError:
             s.meta["rejected"] = True
             raise
@@ -337,22 +370,73 @@ def _validated(raw, view, user_preferences, hook):
     return response
 
 
-def _canned(user_preferences, view, hook, fallback_reason=None):
+def _canned(
+    user_preferences,
+    view,
+    hook,
+    fallback_reason=None,
+    *,
+    signal_store=None,
+    place_stats=None,
+    config_path=None,
+    candidate_facts=None,
+):
     label = "canned_fallback" if fallback_reason else "canned"
 
     with hook("recommend.llm", {"mode": label, "candidates": len(view)}) as s:
-        raw = canned_recommendations(user_preferences, view)
+        raw = canned_recommendations(
+            user_preferences,
+            view,
+            signal_store=signal_store,
+            place_stats=place_stats,
+            config_path=config_path,
+            candidate_facts=candidate_facts,
+        )
         s.output = _summary(raw)
 
         if fallback_reason:
             s.meta["fallback"] = True
             s.meta["fallback_reason"] = fallback_reason
 
-    return _validated(raw, view, user_preferences, hook), label
+    return _validated(raw, view, user_preferences, hook, candidate_facts=candidate_facts), label
+
+
+def _facts_without_shortlist(user_preferences, pois, *, signal_store=None, place_stats=None, config_path=None):
+    cfg = load_gem_config(config_path)
+    month = parse_trip_month(user_preferences)
+    signal_index = load_signal_index(signal_store)
+    stats_map = summarize_place_stats(place_stats, month=month)
+    gem_scores = {}
+    facts = {}
+    for poi in pois:
+        pid = poi["poi_id"]
+        sig = _lookup_signal(poi, signal_store, signal_index)
+        learned = stats_map.get(poi.get("poi_key") or pid) or stats_map.get(pid)
+        evaluated = score_candidate_gem(
+            poi,
+            fit_score=calculate_fit_score(user_preferences, poi),
+            signal_row=sig,
+            learned_row=learned,
+            month=month,
+            config=cfg,
+        )
+        gem_scores[pid] = evaluated["gem_score"]
+        facts[pid] = evaluated["facts"]
+    return gem_scores, facts
 
 
 def select(
-    user_preferences, pois, mode=None, *, fallback=None, stage_hook=None, shortlist=True, use_cache=None
+    user_preferences,
+    pois,
+    mode=None,
+    *,
+    fallback=None,
+    stage_hook=None,
+    shortlist=True,
+    use_cache=None,
+    signal_store=None,
+    place_stats=None,
+    config_path=None,
 ) -> Selection:
     _validate_select_preferences(user_preferences)
     required = tuple(f for f in CONTRACT_FIELDS if f != "description")
@@ -364,15 +448,35 @@ def select(
 
     with hook("recommend.shortlist", {"candidates": len(pois)}) as s:
         if shortlist:
-            selected = build_shortlist(user_preferences, pois)
+            selected = build_shortlist(
+                user_preferences,
+                pois,
+                signal_store=signal_store,
+                place_stats=place_stats,
+                config_path=config_path,
+            )
         else:
-            selected = Shortlist(pois=list(pois), reserve_ids=[], stats={"input": len(pois), "output": len(pois)})
+            gem_scores, facts = _facts_without_shortlist(
+                user_preferences,
+                pois,
+                signal_store=signal_store,
+                place_stats=place_stats,
+                config_path=config_path,
+            )
+            selected = Shortlist(
+                pois=list(pois),
+                reserve_ids=[],
+                stats={"input": len(pois), "output": len(pois)},
+                gem_scores=gem_scores,
+                facts=facts,
+            )
 
         s.output = selected.stats
 
     view = [_contract_view(poi) for poi in selected.pois]
     minimum, maximum = result_limits(user_preferences, len(view), view)
     needed = visits_needed(user_preferences, view)
+    candidate_facts = selected.facts
 
     def done(response, label, attempts, cache_hit=False):
         diverse, capped = diversify(response, view, user_preferences)
@@ -390,7 +494,15 @@ def select(
         )
 
     if mode == "canned":
-        response, label = _canned(user_preferences, view, hook)
+        response, label = _canned(
+            user_preferences,
+            view,
+            hook,
+            signal_store=signal_store,
+            place_stats=place_stats,
+            config_path=config_path,
+            candidate_facts=candidate_facts,
+        )
         return done(response, label, 1)
 
     caching = cache_enabled(use_cache)
@@ -405,7 +517,12 @@ def select(
                 s.output = _summary(cached)
                 s.meta["cache_hit"] = True
 
-            return done(_validated(cached, view, user_preferences, hook), "live", 0, cache_hit=True)
+            return done(
+                _validated(cached, view, user_preferences, hook, candidate_facts=candidate_facts),
+                "live",
+                0,
+                cache_hit=True,
+            )
 
     last_error = None
     attempts = 0
@@ -422,7 +539,12 @@ def select(
             ) as s:
                 try:
                     raw = get_recommendations(
-                        user_preferences, view, min_results=minimum, max_results=maximum, stats=stats
+                        user_preferences,
+                        view,
+                        min_results=minimum,
+                        max_results=maximum,
+                        stats=stats,
+                        candidate_facts=candidate_facts,
                     )
                 except ValueError:
                     s.meta["rejected"] = True
@@ -435,7 +557,7 @@ def select(
                 if caching:
                     s.meta["cache_hit"] = False
 
-            response = _validated(raw, view, user_preferences, hook)
+            response = _validated(raw, view, user_preferences, hook, candidate_facts=candidate_facts)
 
             if caching:
                 with _CACHE_LOCK:
@@ -450,7 +572,16 @@ def select(
         return done(response, "live", attempts)
 
     if fallback == "canned":
-        response, label = _canned(user_preferences, view, hook, fallback_reason=str(last_error))
+        response, label = _canned(
+            user_preferences,
+            view,
+            hook,
+            fallback_reason=str(last_error),
+            signal_store=signal_store,
+            place_stats=place_stats,
+            config_path=config_path,
+            candidate_facts=candidate_facts,
+        )
         return done(response, label, attempts)
 
     raise RecommenderUnavailable(

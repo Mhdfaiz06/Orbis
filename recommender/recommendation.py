@@ -96,14 +96,22 @@ def call_llm(prompt, stats=None):
     return content
 
 
-def get_recommendations(user_preferences, pois, min_results=None, max_results=None, stats=None):
+def get_recommendations(
+    user_preferences,
+    pois,
+    min_results=None,
+    max_results=None,
+    stats=None,
+    candidate_facts=None,
+):
     """Live path: ask Gemini, then apply the Python-owned scores."""
 
     prompt = build_recommendation_prompt(
         user_preferences,
         pois,
         min_results=min_results,
-        max_results=max_results
+        max_results=max_results,
+        candidate_facts=candidate_facts,
     )
 
     content = call_llm(prompt, stats)

@@ -40,4 +40,5 @@ test("server answer is used as is for known flags; missing or non-boolean flags 
 
 test("normalise keeps the version and the shape of ALL_FEATURES_ON", () => {
   equal(normaliseCapabilities(ALL_FEATURES_ON), ALL_FEATURES_ON, "round trip");
+  equal(normaliseCapabilities({ version: 2, features: { place_search: true } }).features.place_search, true, "place_search recognised");
 });

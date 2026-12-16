@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from agentic_ai.app.routes import router as agent_router
 
+from .api.discover import router as discover_router
+from .api.places_v3 import router as places_v3_router
 from .api.providers import router as providers_router
 from .api.routes import router
 from .capabilities import router as capabilities_router
@@ -43,7 +45,9 @@ from .runtime.mode import RuntimeState, set_runtime
 from .runtime.routes import router as runtime_router
 from .services.editing import EditService
 from .services.pg_store import make_repository
+from .services.places_v3 import PlacesV3Service, make_fetched_poi_store_with_status
 from .services.planner import PlannerService
+from .signals import make_signal_store
 from .static_serving import frontend_built, mount_frontends
 from .traffic.providers import make_provider
 
@@ -57,11 +61,16 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
-def _poi_lookup(settings):
+def _poi_lookup(settings, fetched_store_getter=None):
     """poi_id -> the stored POI (data/<region>_pois.json) with its "region". The region is the id's prefix
-    (munnar_012 -> munnar); ids without one (fixtures) are looked for in every region file."""
+    (munnar_012 -> munnar); ids without one (fixtures) are looked for in every region file. A place imported
+    through /api/places/import (provisional, in the fetched-POI store) is found last."""
 
-    from .services.poi_repository import POIDataError, load_region_pois
+    from .services.poi_repository import (
+        POIDataError,
+        load_region_pois,
+        normalize_fetched_poi_for_recommender,
+    )
 
     def find(region: str, poi_id: str) -> dict | None:
         try:
@@ -75,17 +84,23 @@ def _poi_lookup(settings):
 
     def lookup(poi_id: str) -> dict:
         region = poi_id.rsplit("_", 1)[0] if "_" in poi_id else ""
-        if not region.replace("_", "").isalnum():
-            raise KeyError(poi_id)
-        found = find(region, poi_id)
-        if found is None:
-            for path in sorted(settings.data_dir.glob("*_pois.json")):
-                other = path.name[: -len("_pois.json")]
-                if other != region and (found := find(other, poi_id)) is not None:
-                    break
-        if found is None:
-            raise KeyError(poi_id)
-        return found
+        if region.replace("_", "").isalnum():
+            found = find(region, poi_id)
+            if found is None:
+                for path in sorted(settings.data_dir.glob("*_pois.json")):
+                    other = path.name[: -len("_pois.json")]
+                    if other != region and (found := find(other, poi_id)) is not None:
+                        break
+            if found is not None:
+                return found
+        store = fetched_store_getter() if fetched_store_getter is not None else None
+        if store is not None:
+            fetched = store.get_by_key(poi_id)
+            if fetched is not None:
+                normalized = normalize_fetched_poi_for_recommender(fetched, settings.data_dir)
+                if normalized is not None:
+                    return {**normalized, "region": normalized.get("region") or region}
+        raise KeyError(poi_id)
 
     return lookup
 
@@ -157,10 +172,18 @@ def create_app() -> FastAPI:
 
     app.state.monitor_loop.after_step = _after_step
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
-    # plans lean towards places past travellers kept visiting, away from ones they kept removing (learning/affinity.py)
+    app.state.signals = make_signal_store(
+        store_kind,
+        os.getenv("DATABASE_URL"),
+        snapshot_path=settings.data_dir / "signals_snapshot.json",
+    )
+    app.state.planner.signal_store = app.state.signals
+    # plans lean towards places past travellers kept visiting, away from ones they kept removing (learning/affinity.py);
+    # the Gem Score reads the same refreshed place_stats rows
     app.state.planner.learned = LearnedPreferences(app.state.events)
+    app.state.planner.place_stats_provider = app.state.planner.learned.rows
     app.state.places = PlaceDetailsService(
-        _poi_lookup(settings), usage_store,
+        _poi_lookup(settings, lambda: getattr(app.state, "fetched_pois", None)), usage_store,
         budget=Budget(make_ledger(store_kind, os.getenv("DATABASE_URL"))),
         google=GooglePlaces(key) if (key := (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()) else None,
         llm=make_llm(),
@@ -180,12 +203,26 @@ def create_app() -> FastAPI:
                                       "Google lists this place as permanently closed.", source="google_places")
 
     app.state.places.on_closed = _closed_for_good
+    app.state.fetched_pois, _, app.state.fetched_pois_warning = make_fetched_poi_store_with_status(
+        store_kind,
+        os.getenv("DATABASE_URL"),
+        data_dir=settings.data_dir,
+    )
+    app.state.planner.fetched_store = app.state.fetched_pois
+    app.state.places_v3 = PlacesV3Service(
+        data_dir=settings.data_dir,
+        fetched_store=app.state.fetched_pois,
+        signal_store=app.state.signals,
+        event_store=app.state.events,
+        use_db=(store_kind == "postgres"),
+    )
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization"],
                        expose_headers=["X-Trace-Id"])
     app.add_middleware(TraceMiddleware)
     app.include_router(router)
+    app.include_router(discover_router)
     app.include_router(capabilities_router)
     app.include_router(monitor_router)
     app.include_router(providers_router)
@@ -196,6 +233,7 @@ def create_app() -> FastAPI:
     app.include_router(learning_router)
     app.include_router(reminders_router)
     app.include_router(push_router)
+    app.include_router(places_v3_router)
     app.include_router(places_router)
 
     if not frontend_built(REPO_ROOT):  # with app/dist built, / serves the traveller app instead

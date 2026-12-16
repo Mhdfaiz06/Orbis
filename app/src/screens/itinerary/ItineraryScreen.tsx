@@ -85,10 +85,33 @@ export default function ItineraryScreen({ features }: { features?: Partial<Recor
     );
   }
 
-  return <ItineraryView itinerary={itinerary} editor={trip.editor} title={trip.entry?.title ?? null} discover={!!features?.discover} places={!!features?.places} />;
+  return (
+    <ItineraryView
+      itinerary={itinerary}
+      editor={trip.editor}
+      title={trip.entry?.title ?? null}
+      discover={!!features?.discover}
+      placeSearch={!!features?.place_search}
+      places={!!features?.places}
+    />
+  );
 }
 
-function ItineraryView({ itinerary, editor, title, discover, places }: { itinerary: Itinerary; editor: Editor; title: string | null; discover: boolean; places: boolean }) {
+function ItineraryView({
+  itinerary,
+  editor,
+  title,
+  discover,
+  placeSearch,
+  places,
+}: {
+  itinerary: Itinerary;
+  editor: Editor;
+  title: string | null;
+  discover: boolean;
+  placeSearch: boolean;
+  places: boolean;
+}) {
   const nowIso = useAppNow(60000); // the app clock: simulator time in Simulation
   const today = datePart(nowIso);
   // On the map home the day is shared with the map; on its own the screen keeps it.
@@ -229,7 +252,7 @@ function ItineraryView({ itinerary, editor, title, discover, places }: { itinera
         onActions={(visit, index) => setSheet({ visit, day: day.day, index })}
       />
 
-      {discover && !readOnly && <DiscoverCard itinerary={itinerary} editor={editor} day={day.day} />}
+      {discover && !readOnly && <DiscoverCard itinerary={itinerary} editor={editor} day={day.day} placeSearch={placeSearch} />}
 
       {sheet && (
         <StopSheet
