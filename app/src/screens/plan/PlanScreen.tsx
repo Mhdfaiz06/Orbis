@@ -12,6 +12,7 @@ import { ErrorLine, Spinner } from "../../ui/Feedback";
 import { Facts } from "../../ui/Facts";
 import { useHome } from "../../home/HomeContext";
 import {
+  DEFAULT_START,
   DESTINATIONS,
   INTERESTS,
   MAX_DAYS,
@@ -66,7 +67,11 @@ export default function PlanScreen({ features, onPlanned }: Props) {
   const dateTouched = useRef(false);
   const set = <K extends FieldName>(field: K, value: FormValues[K]) => {
     if (field === "start_date") dateTouched.current = true;
-    setValues((v) => ({ ...v, [field]: value }));
+    setValues((v) => {
+      // Leaving today: a start time that was "Now" (e.g. 16:00) must not become the start of a later day.
+      if (field === "start_date" && value !== today && v.start_date === today && v.start_now) return { ...v, start_date: value as string, daily_start_time: DEFAULT_START };
+      return { ...v, [field]: value };
+    });
     setAttention((a) => a.filter((f) => f !== field));
     setErrors((e) => ({ ...e, [field]: undefined }));
   };
@@ -98,7 +103,7 @@ export default function PlanScreen({ features, onPlanned }: Props) {
       const position = form.start_date === datePart(now) && !IS_MOCK ? await whereAmI(mode, simulator) : null;
       const centre = DESTINATIONS.find((d) => d.region === form.region)?.center;
       const here = position && centre && kmBetween(position, centre) <= NEAR_KM ? position : null; // far away: the default start
-      const response = await plan(toRequest(form, slot, here ?? undefined), controller.signal);
+      const response = await plan(toRequest(form, form.start_date === datePart(now) ? slot : null, here ?? undefined), controller.signal) // "Now" only means now on today's date;
       trip.adopt(response.itinerary, { kind: "solo", facts: { recommender_mode: response.recommender_mode, warnings: response.itinerary.warnings } });
       onPlanned();
     } catch (e) {

@@ -201,6 +201,32 @@ export function todayDay(itinerary: Itinerary, date: string): Day | null {
 
 export const isPlanned = (v: Visit): boolean => (v.status ?? "planned") === "planned";
 
+/** What the simulated vehicle reports, as far as passing a stop is concerned. */
+export interface VehicleStop {
+  state?: string;
+  poi_id: string | null;
+  next_poi_id: string | null;
+}
+
+/** The vehicle is past `target` (Simulation): it is at that stop, or it drives to a stop that comes LATER in the day
+ * (`order`: today's stops in plan order). A next stop that comes earlier, or that is unknown, is the car still
+ * finishing an earlier leg or a position read before the last reroute: never a pass (else every stop after it would
+ * be marked done in a few fixes and navigation would say the trip has ended). */
+export function vehiclePassed(sim: VehicleStop, target: string, order: string[]): boolean {
+  if (sim.poi_id === target) return true;
+  if (sim.state !== "driving" || !sim.next_poi_id || sim.next_poi_id === target) return false;
+  const at = order.indexOf(target);
+  const next = order.indexOf(sim.next_poi_id);
+  return at >= 0 && next > at;
+}
+
+/** The vehicle is still at (or still pulling into) the stop it arrived at: dwelling, parked or finished, or still
+ * driving its last metres towards that very stop. */
+export function vehicleStillAt(sim: VehicleStop, poiId: string): boolean {
+  if (sim.state === "dwelling" || sim.state === "parked" || sim.state === "finished") return true;
+  return sim.state === "driving" && sim.next_poi_id === poiId;
+}
+
 /** When to leave for the first planned stop today: its arrival minus the travel time to it ("HH:MM"). */
 export function departureOf(day: Day): string | null {
   const v = day.visits.find(isPlanned);

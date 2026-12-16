@@ -11,6 +11,8 @@ import {
   project,
   startState,
   straightLeg,
+  vehiclePassed,
+  vehicleStillAt,
   type LonLat,
   type NavLeg,
 } from "../navigation";
@@ -104,4 +106,22 @@ test("straight leg: depart and arrive, ~1.4 x the straight distance", () => {
   const leg = straightLeg({ lat: 10.0, lon: 77.0 }, { lat: 10.01, lon: 77.0 }, "Echo Point");
   equal(leg.steps.map((s) => s.instruction), ["Head north", "Arrive at Echo Point"], "two steps");
   ok(Math.abs(leg.distance_m - metres([77, 10], [77, 10.01]) * 1.4) < 1, "road factor");
+});
+
+test("vehicle passed a stop: only at it, or driving to a LATER stop (no cascade to 'trip finished')", () => {
+  const order = ["a", "b", "c", "d"];
+  ok(vehiclePassed({ state: "dwelling", poi_id: "b", next_poi_id: "c" }, "b", order), "dwelling at the target");
+  ok(vehiclePassed({ state: "driving", poi_id: null, next_poi_id: "c" }, "b", order), "already driving on to c");
+  // arrival seen by distance while the car still covers its last metres to a: b must not count as passed
+  ok(!vehiclePassed({ state: "driving", poi_id: null, next_poi_id: "a" }, "b", order), "still finishing the leg to a");
+  // a position read before a reroute to c (the car was still heading for b, which the replan dropped)
+  ok(!vehiclePassed({ state: "driving", poi_id: null, next_poi_id: "x" }, "c", order), "unknown next stop");
+  ok(!vehiclePassed({ state: "driving", poi_id: null, next_poi_id: "b" }, "b", order), "driving to the target");
+  ok(!vehiclePassed({ state: "parked", poi_id: null, next_poi_id: "d" }, "b", order), "parked is not a pass");
+});
+
+test("vehicle still at the stop it arrived at: dwelling, or still pulling in", () => {
+  ok(vehicleStillAt({ state: "dwelling", poi_id: "a", next_poi_id: "b" }, "a"), "dwelling");
+  ok(vehicleStillAt({ state: "driving", poi_id: null, next_poi_id: "a" }, "a"), "last metres to a");
+  ok(!vehicleStillAt({ state: "driving", poi_id: null, next_poi_id: "b" }, "a"), "left for b");
 });

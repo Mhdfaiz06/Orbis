@@ -82,8 +82,11 @@ export default function RouteOverview({ itinerary, day, nextId, onClose, onRerou
         const r = await editor.commit({ op: "insert_stop", day: day.day, poi_id: s.id, position: "best" });
         if (!r.ok) return setProblem(r.message ?? `${s.name} does not fit today.`);
       }
-      const behind = day.visits.filter((v) => !remaining.some((x) => x.poi_id === v.poi_id) && !removed.some((x) => x.poi_id === v.poi_id)).map((v) => v.poi_id);
-      const r = await editor.commit({ op: "reorder_day", day: day.day, order: [...behind, ...order.map((s) => s.id)] });
+      // Behind = every other stop of the day, from the staged list itself: the day can change while this is open (a
+      // stop just reached is marked done), and a stop must never be listed twice or left out.
+      const staged = order.map((s) => s.id);
+      const behind = day.visits.map((v) => v.poi_id).filter((id) => !staged.includes(id) && !removed.some((x) => x.poi_id === id));
+      const r = await editor.commit({ op: "reorder_day", day: day.day, order: [...behind, ...staged] });
       if (!r.ok) return setProblem(r.message ?? "This order does not fit today.");
       onRerouted(); // the map home says "Route changed" over the map (the snackbar is in the hidden sheet)
       onClose();

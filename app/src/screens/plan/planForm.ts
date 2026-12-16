@@ -77,7 +77,7 @@ function addDays(isoDate: string, days: number): string {
   return t.toISOString().slice(0, 10);
 }
 
-const DEFAULT_START = "09:00";
+export const DEFAULT_START = "09:00";
 const DEFAULT_END = "18:00";
 /** A trip today needs at least this much of the day left to be the default. */
 const MIN_DAY_LEFT_MINUTES = 120;
