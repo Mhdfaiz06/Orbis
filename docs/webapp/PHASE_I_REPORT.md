@@ -106,7 +106,8 @@ Ten files conflicted (the spec expected 7; the extra three come from this branch
 | `screens-mock.mjs` | 36/36 (35/36 once, at midnight: the simulator-drawer check timed out waiting for the search pill; passed on two reruns) |
 | `flow-mock` / `sim-panel` / `flow-sim` | 1/1, 4/4, 2/2 |
 | `flow-backend.mjs` (real backend, canned) | 3/3, including the learning check |
-| `nav-sim.mjs` quick day and closure (real backend + simulator) | 2/2 |
+| `nav-sim.mjs`, all six scenarios, one at a time (real backend + simulator) | 6/6: whole day in ask, plan and quick mode, remove a stop, swap two stops, closure. Plan mode reached 4/5 stops in its first run before the test's 240 s wall-clock limit (it dwells the full planned stays at 300x); 5/5 on the rerun |
+| `pwa.mjs` (production build served by the backend) | 8/8: service worker, installable, nothing from /api cached, offline reload, push notification |
 | Hard-coded colours | none added (the only hits are the Hallmark stamp comment in `app.css` and the existing brand mark constants in `Brand.tsx`) |
 
 Screens at 390 px, light and dark (T10): `docs/webapp/phase_i_screens/` (plan, Discover, stop sheet with place insights). No horizontal overflow and no page errors in either theme.
@@ -130,8 +131,7 @@ Screens at 390 px, light and dark (T10): `docs/webapp/phase_i_screens/` (plan, D
 
 - Live Google Places calls (no key in tests), live Gemini, real Open-Meteo, n8n itself, and the Postgres/Supabase stores (`orbis_place_*`, ledger, fetched POIs): code paths are tested with fakes only. `apply_orbis_schema.py` was not run against Supabase.
 - Real-GPS Live navigation on a phone.
-- The full `nav-sim.mjs` (only quick and closure were rerun after the merge; all seven passed before it).
-- The PWA suite (`pwa.mjs`) and `prod-check.mjs`.
+- `prod-check.mjs`.
 
 ## 9. Questions for the teammates
 
