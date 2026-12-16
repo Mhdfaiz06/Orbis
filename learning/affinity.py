@@ -93,6 +93,9 @@ class LearnedPreferences:
         """The place_stats rows, refreshed first when stale. The Gem Score (recommender/gem.py) reads these too, so
         the shortlist and the schedule learn from the same numbers. Raises when the store fails."""
 
+        if self._last is None and self.refresh_s > 0 and self.store.last_run() is not None:
+            self._last = self._clock()  # a run already stored (the nightly job, another server) counts as fresh at start
+
         if self._last is None or self._clock() - self._last >= self.refresh_s:
             self.refresh()
 
