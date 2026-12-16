@@ -45,6 +45,8 @@ class VisitOut(BaseModel):
     status: str
     recommendation_score: float
     reason: str
+    # past travellers kept visiting this place, so the plan gave it more weight (learning/affinity.py)
+    popular_with_travellers: bool = False
     # v1: planner | user | monitor
     added_by: str = "planner"
     notes: Optional[str] = None

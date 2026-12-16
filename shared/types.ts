@@ -46,6 +46,8 @@ export interface Visit {
   status: string;
   recommendation_score: number;
   reason: string;
+  /** Past travellers kept visiting this place, so the plan gave it more weight (learning/affinity.py). */
+  popular_with_travellers?: boolean;
   // v1 (V1_API_AND_DATA.md section 1). Optional so v0 responses still parse.
   added_by?: "planner" | "user" | "monitor";
   notes?: string | null;

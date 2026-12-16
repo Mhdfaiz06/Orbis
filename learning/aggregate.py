@@ -1,7 +1,8 @@
 """Recompute the learning tables from the EventStore. Every run rebuilds them in full, so running twice is harmless.
 
   place_stats  adds / removes / skips / visits per place per month; each event weighs 0.5 ** (age_days / 30), where
-               age_days is whole calendar days between the event and the run (30 days old counts half)
+               age_days is whole calendar days between the event and the run (30 days old counts half); a place
+               visited twice in one itinerary (the same arrival reported again) counts once
   co_visits    places visited in the same itinerary, per pair (poi_a < poi_b), counted once per itinerary
   leg_stats    observed leg minutes per (from, to, departure hour 0-23, weekday | weekend): median, p90 (nearest
                rank) and ratio = median / median routing estimate. Legs under 2 min or over 5x the routing estimate
@@ -45,10 +46,29 @@ def weight(ts: datetime, now: datetime) -> float:
     return 0.5 ** (age_days / HALF_LIFE_DAYS)
 
 
+def once_per_trip(events: list[dict]) -> list[dict]:
+    """Drop repeat stop_visited events for the same (itinerary, place): one arrival reported twice is one visit."""
+
+    seen, out = set(), []
+
+    for e in events:
+        if e["type"] == "stop_visited" and e.get("itinerary_id") and e.get("poi_key"):
+            key = (e["itinerary_id"], e["poi_key"])
+
+            if key in seen:
+                continue
+
+            seen.add(key)
+
+        out.append(e)
+
+    return out
+
+
 def place_stats(events: list[dict], now: datetime) -> list[dict]:
     rows: dict[tuple[str, str], dict] = {}
 
-    for e in events:
+    for e in once_per_trip(events):
         field = STAT_FIELD.get(e["type"])
 
         if field is None or not e.get("poi_key"):
@@ -136,7 +156,7 @@ def leg_stats(legs: list[dict]) -> list[dict]:
 def place_peak(events: list[dict]) -> list[dict]:
     counts: dict[str, dict[tuple[int, int], int]] = defaultdict(lambda: defaultdict(int))
 
-    for e in events:
+    for e in once_per_trip(events):
         if e["type"] == "stop_visited" and e.get("poi_key"):
             ts = _ts(e["ts"])
             counts[e["poi_key"]][(ts.weekday(), ts.hour)] += 1
