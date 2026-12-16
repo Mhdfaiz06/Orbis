@@ -10,6 +10,7 @@ from typing import Any, Mapping, Optional
 from fetch_engine.enrichment.climate_hazard import poi_closed_in_month
 from recommender.canned import INTEREST_CATEGORIES, _interest_score, _interest_tokens
 from recommender.gem import (
+    month_baseline_hazard,
     _lookup_signal,
     load_gem_config,
     load_signal_index,
@@ -325,6 +326,7 @@ def discover_places(
             learned_row=learned,
             month=resolved_month,
             config=cfg,
+            baseline_hazard=month_baseline_hazard(signal_index, resolved_month),
         )
         if evaluated["hard_hazard_blocked"] or evaluated["facts"].get("closed_in_month"):
             continue

@@ -337,7 +337,11 @@ def test_evaluate_m2_gem_metrics_and_simulated_learning():
     from scripts.evaluate_m2_gem import build_results_learning_section, run_evaluation
 
     report = run_evaluation()
-    assert report["dataset"]["total_munnar_pois"] == 175
+    import json
+    from pathlib import Path
+
+    committed = json.loads((Path(__file__).resolve().parents[2] / "data" / "munnar_pois.json").read_text(encoding="utf-8"))
+    assert report["dataset"]["total_munnar_pois"] == len(committed)  # the committed data, not a local copy
     assert report["dataset"]["real_place_stats_entries"] == 0
     assert len(report["scenarios"]) == 2
     for sc in report["scenarios"]:
@@ -356,7 +360,9 @@ def test_evaluate_m2_gem_metrics_and_simulated_learning():
         assert lc["spearman_rho"] is not None
 
     flat_learning = build_results_learning_section(report)
-    assert all(isinstance(v, (int, float, str)) for v in flat_learning.values())
+    # flat (no nested objects); a mean is None when no place in that top 10 has the data (a July top 10 can be all
+    # places without climate signals: see docs/webapp/PHASE_I_REPORT.md)
+    assert all(v is None or isinstance(v, (int, float, str)) for v in flat_learning.values())
     assert flat_learning["place_stats_entries"] == 0
     assert flat_learning["learning_data_source"] == "simulated_trips_offline"
 
@@ -457,3 +463,18 @@ def test_mocked_live_select_injects_signals_and_validates_claims(tmp_path, monke
     reason = sel.response.recommended_places[0].reason
     assert "4.6 from 12,400 reviews" in reason
     assert "4.9 rating" not in reason
+
+
+def test_a_place_without_hazard_data_is_ranked_with_the_region_month_median_not_zero():
+    from recommender.gem import month_baseline_hazard, score_candidate_gem
+
+    index = {k: {"season": [{"month": 7, "hazard": h}]} for k, h in (("a", 0.2), ("b", 0.3), ("c", 0.9))}
+    assert month_baseline_hazard(index, 7) == 0.3
+    assert month_baseline_hazard(index, 1) is None and month_baseline_hazard({}, 7) is None
+
+    poi = {"poi_id": "x", "name": "No data", "category": "nature"}
+    blind = score_candidate_gem(poi, fit_score=0.8, month=7)
+    fair = score_candidate_gem(poi, fit_score=0.8, month=7, baseline_hazard=0.3)
+    assert fair["gem_score"] < blind["gem_score"] and fair["d_source"] == "region_month_median"
+    assert fair["facts"]["hazard"] is None  # still shown as unknown
+    assert not score_candidate_gem(poi, fit_score=0.8, month=7, baseline_hazard=0.95)["hard_hazard_blocked"]

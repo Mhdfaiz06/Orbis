@@ -454,6 +454,29 @@ def extract_poi_facts(
     }
 
 
+def month_baseline_hazard(signal_index: Optional[Mapping[str, Any]], month: Optional[int]) -> Optional[float]:
+    """The region's median hazard for `month` across the places that have one (None when nothing is known).
+
+    Used as D for a place with no hazard of its own, so a place without climate data never outranks a place with
+    data just because its penalty is missing (in the monsoon the median is about 0.24, not 0). Never used for the hard
+    block, and the place's facts still say its hazard is unknown.
+    """
+
+    if month is None or not signal_index:
+        return None
+    values = sorted(
+        float(entry["hazard"])
+        for row in signal_index.values() if isinstance(row, Mapping)
+        for entry in (row.get("season") or []) if isinstance(entry, Mapping)
+        if entry.get("month") == month and isinstance(entry.get("hazard"), (int, float))
+        and not isinstance(entry.get("hazard"), bool)
+    )
+    if not values:
+        return None
+    mid = len(values) // 2
+    return round(values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2, 6)
+
+
 def score_candidate_gem(
     poi: Mapping[str, Any],
     *,
@@ -462,8 +485,12 @@ def score_candidate_gem(
     learned_row: Optional[Mapping[str, Any]] = None,
     month: Optional[int] = None,
     config: Optional[Mapping[str, Any]] = None,
+    baseline_hazard: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Evaluate Gem components, hard hazard status, composite Gem Score, and candidate facts."""
+    """Evaluate Gem components, hard hazard status, composite Gem Score, and candidate facts.
+
+    `baseline_hazard` (month_baseline_hazard): D for a place with no hazard of its own; never triggers the block.
+    """
 
     cfg = dict(config) if config is not None else load_gem_config()
     facts = extract_poi_facts(poi, month=month, signal_row=signal_row, learned_row=learned_row)
@@ -485,12 +512,14 @@ def score_candidate_gem(
     d_val = facts["hazard"]
 
     hard_blocked = d_val is not None and d_val >= cfg["hard_hazard_limit"]
-    parts = {"r": r_val, "p": p_val, "s": s_val, "f": f_val, "d": d_val}
+    d_source = "place" if d_val is not None else ("region_month_median" if baseline_hazard is not None else None)
+    parts = {"r": r_val, "p": p_val, "s": s_val, "f": f_val, "d": d_val if d_val is not None else baseline_hazard}
     score = 0.0 if hard_blocked else gem_score(parts, weights=cfg["weights"])
 
     return {
         "gem_score": score,
         "parts": parts,
+        "d_source": d_source,
         "hard_hazard_blocked": hard_blocked,
         "facts": facts,
     }
@@ -528,6 +557,7 @@ def rank_by_gem(
             learned_row=learned,
             month=month,
             config=cfg,
+            baseline_hazard=month_baseline_hazard(signal_index, month),
         )
         if evaluated["hard_hazard_blocked"] and not is_mandatory:
             continue

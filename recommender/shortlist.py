@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 
 from .canned import _category_score, _interest_score, _interest_tokens
 from .gem import (
+    month_baseline_hazard,
     _lookup_signal,
     load_gem_config,
     load_signal_index,
@@ -293,6 +294,7 @@ def build_shortlist(
             learned_row=learned,
             month=month,
             config=cfg,
+            baseline_hazard=month_baseline_hazard(signal_index, month),
         )
         gem_scores[pid] = evaluated["gem_score"]
         facts_by_id[pid] = evaluated["facts"]

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from . import recorded
 from .canned import canned_recommendations
 from .gem import (
+    month_baseline_hazard,
     _lookup_signal,
     load_gem_config,
     load_signal_index,
@@ -419,6 +420,7 @@ def _facts_without_shortlist(user_preferences, pois, *, signal_store=None, place
             learned_row=learned,
             month=month,
             config=cfg,
+            baseline_hazard=month_baseline_hazard(signal_index, month),
         )
         gem_scores[pid] = evaluated["gem_score"]
         facts[pid] = evaluated["facts"]
