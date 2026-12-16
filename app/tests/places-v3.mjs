@@ -124,6 +124,14 @@ function setupRoutes(page, { insightsBody, importHandler, searchHandler }) {
     if (path === "/api/capabilities") return route.fulfill({ json: { version: 2, features: FEATURES_ON } });
     if (path === "/api/health") return route.fulfill({ json: { status: "ok", itinerary_store: "memory" } });
     if (path === "/api/proposals") return route.fulfill({ json: [] });
+    // design-system endpoints the screens read: places budget (Refresh details) and the stop conditions report
+    if (path === "/api/places/budget")
+      return route.fulfill({ json: { month: "2026-12", days_left: 16, paused: false, reason: null, tiers: [] } });
+    if (path === "/api/itineraries/itn_m4_test/conditions")
+      return route.fulfill({ json: { generated_at: "2026-12-16T09:00:00", sources: {}, notes: [], days: [], stops: [] } });
+    // the weather chip and per-stop weather (design-system branch): one clear day
+    if (path === "/api/weather")
+      return route.fulfill({ json: { provider: "open-meteo", condition: "clear", hourly: Array.from({ length: 24 }, (_, h) => ({ at: `2026-12-16T${String(h).padStart(2, "0")}:00:00`, condition: "clear", precipitation_mm: 0, temp_c: 20 })) } });
     if (path === "/api/itineraries/itn_m4_test") return route.fulfill({ json: SAMPLE_ITINERARY });
     if (path === "/api/discover") {
       return route.fulfill({

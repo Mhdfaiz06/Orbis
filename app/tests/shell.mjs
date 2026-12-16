@@ -99,6 +99,8 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
+    // the server card renders after capabilities resolve: wait for it before counting (flaked at 390 px)
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^="feature-"][data-on="true"]').length >= 19, null, { timeout: 10000 }).catch(() => {});
     assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 19, "all 19 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1; alerts in sim-fixes-v1; place_search in M4)");
 
     // Layout (spec 5, U3): the map fills the screen; the sheet is at the bottom on phones, a left panel on wide screens.
