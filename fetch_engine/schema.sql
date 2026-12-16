@@ -38,7 +38,7 @@ CREATE INDEX IF NOT EXISTS fetched_pois_name_trgm_idx ON fetched_pois USING GIN 
 CREATE INDEX IF NOT EXISTS fetched_pois_region_cat_idx ON fetched_pois (region, category);
 
 -- Place signals (V3 M1: cached external ratings, review counts, price levels with expiry).
-CREATE TABLE IF NOT EXISTS place_signals (
+CREATE TABLE IF NOT EXISTS orbis_place_signals (
     poi_key      TEXT NOT NULL,
     source       TEXT NOT NULL, -- google | wikidata | osm | llm | web
     rating       DOUBLE PRECISION, -- 0-5, null when unknown
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS place_signals (
 );
 
 -- Monthly hazard and tourism demand signals per place (V3 M1).
-CREATE TABLE IF NOT EXISTS place_season (
+CREATE TABLE IF NOT EXISTS orbis_place_season (
     poi_key      TEXT NOT NULL,
     month        SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
     hazard       DOUBLE PRECISION,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS place_season (
     PRIMARY KEY (poi_key, month)
 );
 
-ALTER TABLE place_signals ENABLE ROW LEVEL SECURITY;
-ALTER TABLE place_season ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orbis_place_signals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orbis_place_season ENABLE ROW LEVEL SECURITY;
 
-CREATE INDEX IF NOT EXISTS place_signals_expires_idx ON place_signals (expires_at);
+CREATE INDEX IF NOT EXISTS place_signals_expires_idx ON orbis_place_signals (expires_at);

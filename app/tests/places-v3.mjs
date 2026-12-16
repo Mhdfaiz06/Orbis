@@ -325,8 +325,8 @@ try {
     await page.getByTestId("itinerary").waitFor();
     await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
     await page.getByTestId("place-insights").waitFor();
-    assert.match(await page.getByTestId("insights-season").textContent(), /95% seasonal demand/);
-    assert.match(await page.getByTestId("insights-hazard").textContent(), /low hazard/);
+    assert.match(await page.getByTestId("insights-season").textContent(), /95% seasonal demand \(estimated\)/);
+    assert.match(await page.getByTestId("insights-hazard").textContent(), /Low rain hazard, typical for Dec/);
     assert.match(await page.getByTestId("insights-trend").textContent(), /rising/);
     assert.match(await page.getByTestId("insights-visits").textContent(), /14 Orbis visits/);
     assert.match(await page.getByTestId("insights-peaks").textContent(), /Sat 10:00 \(high\)/);

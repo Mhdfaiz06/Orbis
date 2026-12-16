@@ -110,3 +110,83 @@ def test_match_google_places_is_a_dry_run_by_default():
     from scripts.match_google_places import run_match_cli
 
     assert inspect.signature(run_match_cli).parameters["dry_run"].default is True
+
+
+def test_one_bayesian_rating_the_gem_score_uses_the_planning_facts_average():
+    import inspect
+
+    from backend.app.places.planning_facts import smoothed_rating
+    from recommender import gem
+
+    assert "smoothed_rating(" in inspect.getsource(gem.bayes_rating)
+    for rating, count, mean in ((4.6, 4000, 4.0), (5.0, 3, 4.1), (3.2, 120, 4.3)):
+        assert gem.bayes_rating(rating, count, mean, prior_count=50) == round(smoothed_rating(rating, count, mean, 50) / 5, 6)
+
+
+def test_insights_take_rating_from_the_same_place_facts_as_the_facts_endpoint(tmp_path):
+    from types import SimpleNamespace
+
+    from backend.app.places.facts import FieldFact
+    from backend.app.config import REPO_ROOT
+    from backend.app.services.places_v3 import PlacesV3Service
+
+    facts = SimpleNamespace(fields={
+        "rating": FieldFact(4.4, "google", "2026-12-10T09:00:00+05:30"),
+        "rating_count": FieldFact(812, "google", "2026-12-10T09:00:00+05:30"),
+    })
+    svc = PlacesV3Service(data_dir=REPO_ROOT / "data", facts_provider=lambda poi_id: facts)
+    out = svc.get_insights("munnar_001")
+    assert (out["rating"], out["rating_count"], out["source"]) == (4.4, 812, "google")
+
+    unknown = PlacesV3Service(data_dir=REPO_ROOT / "data", facts_provider=lambda poi_id: (_ for _ in ()).throw(KeyError(poi_id)))
+    assert "rating" not in unknown.get_insights("munnar_001") or unknown.get_insights("munnar_001")["source"] != "google"
+
+
+def test_insights_and_facts_agree_through_the_api(client):
+    from backend.app.places.facts import FieldFact
+
+    real = client.app.state.places.facts
+
+    def with_rating(poi_id):
+        f = real(poi_id)
+        f.fields["rating"] = FieldFact(4.1, "google", "2026-12-10T09:00:00+05:30")
+        return f
+
+    client.app.state.places.facts = with_rating
+    client.app.state.places_v3.facts_provider = with_rating
+    pois = client.get("/api/pois", params={"region": "munnar"}).json()
+    poi_id = pois[0]["poi_id"]
+    insights = client.get(f"/api/places/{poi_id}/insights")
+    if insights.status_code == 404:
+        pytest.skip("fixture place has no insights row")
+    assert insights.json()["rating"] == with_rating(poi_id).fields["rating"].value
+
+
+def test_hazard_blocked_places_are_named_in_the_plan_notes():
+    from backend.app.services.planner import hazard_note
+
+    assert hazard_note(["Attukal Waterfalls"], "2026-07-10") == (
+        "Skipped because of the heavy rain season in July (typical for the month, not a forecast): Attukal Waterfalls.")
+    assert hazard_note(list("ABCDE"), "2026-07-10").endswith(": A, B, C and 2 more.")
+
+
+def test_a_july_plan_says_which_places_the_rain_season_left_out(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.app.config import REPO_ROOT
+    from backend.app.main import create_app
+
+    monkeypatch.setenv("RECOMMENDER_MODE", "canned")
+    monkeypatch.setenv("ORBIS_DATA_DIR", str(REPO_ROOT / "data"))
+    monkeypatch.delenv("POI_DATA_FILE", raising=False)
+    monkeypatch.setenv("ALNS_ITERATIONS", "20")
+    prefs = {"destination": "Munnar", "start_date": "2027-07-12", "number_of_days": 1, "budget": 5000, "currency": "INR",
+             "daily_start_time": "09:00", "daily_end_time": "17:00", "travel_mode": "driving",
+             "interests": ["nature", "waterfalls"], "preferred_categories": ["nature", "viewpoint"], "must_visit": [],
+             "group_size": 2, "accessibility_required": False, "weather_condition": "clear"}
+
+    with TestClient(create_app()) as client:
+        body = client.post("/api/plan", json={"region": "munnar", "preferences": prefs}).json()
+
+    notes = [w for w in body["itinerary"]["warnings"] if w.startswith("Skipped because of the heavy rain season in July")]
+    assert len(notes) == 1

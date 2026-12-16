@@ -159,7 +159,7 @@ def _fact_reasons(facts):
         notes.append(facts["season_note"].rstrip("."))
     if facts.get("hazard") is not None and facts["hazard"] >= 0.35:
         level = facts.get("hazard_level") or "moderate"
-        notes.append(f"climate hazard {level}")
+        notes.append(f"{level} rain hazard, typical for the month")
     return notes
 
 

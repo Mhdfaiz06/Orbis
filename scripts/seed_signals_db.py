@@ -25,7 +25,7 @@ from backend.app.signals import DEFAULT_SNAPSHOT_PATH, PgSignalStore, seed_snaps
 def main(argv: Optional[list[str]] = None) -> int:
     load_dotenv(REPO_ROOT / ".env", override=False)
 
-    parser = argparse.ArgumentParser(description="Seed data/signals_snapshot.json into PostgreSQL place_signals/place_season.")
+    parser = argparse.ArgumentParser(description="Seed data/signals_snapshot.json into PostgreSQL orbis_place_signals/orbis_place_season.")
     parser.add_argument("--snapshot", type=Path, default=DEFAULT_SNAPSHOT_PATH, help="path to signals_snapshot.json")
     parser.add_argument("--dry-run", action="store_true", help="inspect counts without writing to PostgreSQL")
     parser.add_argument(

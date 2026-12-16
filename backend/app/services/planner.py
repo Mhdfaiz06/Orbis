@@ -46,6 +46,16 @@ from .routing import START_ID, DayRoute, Point, Router, get_router
 
 logger = logging.getLogger(__name__)
 
+def hazard_note(names: list[str], start_date: str) -> str:
+    """The plan note for places the Gem Score's hard hazard block left out (recommender/gem.py, 0.85)."""
+    try:
+        month = date.fromisoformat(start_date).strftime("%B")
+    except ValueError:
+        month = "this month"
+    shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return f"Skipped because of the heavy rain season in {month} (typical for the month, not a forecast): {shown}."
+
+
 # A learned bonus this high (of +-2, learning/affinity.py) puts a shortlisted place in the schedule's candidates.
 LEARNED_CANDIDATE_MIN = 1.0
 # ...and this high marks it "Popular with travellers" in the app (a nudge of a quarter of the maximum or more).
@@ -632,6 +642,10 @@ class PlannerService:
 
             if selection.mode == "canned_fallback":
                 plan_warnings.append("Live recommender failed; the offline canned ranking was used.")
+
+            blocked = selection.shortlist.stats.get("hazard_blocked") or []
+            if blocked:
+                plan_warnings.append(hazard_note(blocked, preferences.start_date))
 
             with span("adapter") as s:
                 request = self.with_floor(to_trip_request(preferences), strict=True)

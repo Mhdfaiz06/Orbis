@@ -215,6 +215,7 @@ def create_app() -> FastAPI:
         signal_store=app.state.signals,
         event_store=app.state.events,
         use_db=(store_kind == "postgres"),
+        facts_provider=app.state.places.facts,  # insights and /facts read the same merged place facts
     )
     app.state.groups = GroupService(app.state.planner, make_trip_store(store_kind, os.getenv("DATABASE_URL")))
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]

@@ -119,18 +119,19 @@ def _build_badges(facts: Mapping[str, Any], month: int) -> list[dict[str, str]]:
 
     if demand is not None:
         if demand >= 0.65 and hazard_level in (None, "low"):
-            badges.append({"kind": "season", "text": f"Good in {m_name}", "level": "ok"})
+            badges.append({"kind": "season", "text": f"Good in {m_name} (estimated demand)", "level": "ok"})
         elif demand < 0.45:
-            badges.append({"kind": "season", "text": f"Off-peak in {m_name}", "level": "warn"})
+            badges.append({"kind": "season", "text": f"Off-peak in {m_name} (estimated demand)", "level": "warn"})
         else:
-            badges.append({"kind": "season", "text": f"Visit in {m_name}", "level": "ok"})
+            badges.append({"kind": "season", "text": f"Visit in {m_name} (estimated demand)", "level": "ok"})
 
     if hazard_level == "high":
-        badges.append({"kind": "hazard", "text": f"High weather hazard in {m_name}", "level": "danger"})
+        # climate normals: what is typical for the month, never a forecast (the weather chip and alerts are live)
+        badges.append({"kind": "hazard", "text": f"High rain hazard, typical for {m_name}", "level": "danger"})
     elif hazard_level == "medium":
-        badges.append({"kind": "hazard", "text": f"Rain/weather risk in {m_name}", "level": "warn"})
+        badges.append({"kind": "hazard", "text": f"Some rain risk, typical for {m_name}", "level": "warn"})
     elif hazard_level == "low":
-        badges.append({"kind": "hazard", "text": f"Low weather risk in {m_name}", "level": "ok"})
+        badges.append({"kind": "hazard", "text": f"Low rain risk, typical for {m_name}", "level": "ok"})
 
     return badges
 

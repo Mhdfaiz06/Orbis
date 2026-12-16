@@ -765,8 +765,11 @@ class PlacesV3Service:
         usage_path: Optional[Path] = None,
         use_db: bool = False,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        facts_provider: Optional[Callable[[str], Any]] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
+        # PlaceDetailsService.facts (GET /api/places/{id}/facts): insights take rating fields from there when stored
+        self.facts_provider = facts_provider
         self.fetched_store = fetched_store or LocalFetchedPoiStore(data_dir=self.data_dir)
         self.signal_store = signal_store
         self.event_store = event_store
@@ -1110,4 +1113,23 @@ class PlacesV3Service:
             if peaks:
                 out["peak_hours"] = peaks
 
+        self._apply_place_facts(target, out)
         return out
+
+    def _apply_place_facts(self, poi_key: str, out: dict[str, Any]) -> None:
+        """Rating, count, source and age from the same merged facts as /facts, so the two endpoints agree."""
+        if self.facts_provider is None:
+            return
+        try:
+            facts = self.facts_provider(poi_key)
+        except KeyError:
+            return
+        except Exception:
+            logger.warning("Place facts unavailable for insights of %s", poi_key, exc_info=True)
+            return
+        for name in ("rating", "rating_count"):
+            fact = facts.fields.get(name)
+            if fact is not None and fact.value is not None:
+                out[name] = fact.value
+                out["source"] = fact.source
+                out["fetched_at"] = fact.fetched_at

@@ -25,7 +25,7 @@ DEFAULT_TTL_DAYS = 30
 STORES = ("memory", "postgres")
 VALID_SOURCES = ("google", "wikidata", "osm", "llm", "web")
 SOURCE_PRIORITY = ("google", "wikidata", "osm", "web", "llm")
-REQUIRED_TABLES = ("place_signals",)
+REQUIRED_TABLES = ("orbis_place_signals",)
 
 _PRICE_LEVEL_MAP = {
     "PRICE_LEVEL_UNSPECIFIED": None,
@@ -445,7 +445,7 @@ class JsonSignalStore:
 
 
 class PgSignalStore:
-    """Postgres-backed signal store using ``place_signals`` (and optional ``place_season``)."""
+    """Postgres-backed signal store using ``orbis_place_signals`` (and optional ``orbis_place_season``)."""
 
     def __init__(
         self,
@@ -479,13 +479,13 @@ class PgSignalStore:
             if source is not None:
                 rows = conn.execute(
                     "SELECT poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at "
-                    "FROM place_signals WHERE poi_key = %s AND source = %s",
+                    "FROM orbis_place_signals WHERE poi_key = %s AND source = %s",
                     (key, source),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at "
-                    "FROM place_signals WHERE poi_key = %s",
+                    "FROM orbis_place_signals WHERE poi_key = %s",
                     (key,),
                 ).fetchall()
 
@@ -494,11 +494,11 @@ class PgSignalStore:
 
             chosen = min(rows, key=lambda r: _source_rank(str(r[1])))
             season_rows = []
-            has_season_table = conn.execute("SELECT to_regclass('public.place_season')").fetchone()
+            has_season_table = conn.execute("SELECT to_regclass('public.orbis_place_season')").fetchone()
             if has_season_table and has_season_table[0] is not None:
                 season_rows = conn.execute(
                     "SELECT month, hazard, hazard_level, demand_index, source, source_url "
-                    "FROM place_season WHERE poi_key = %s ORDER BY month",
+                    "FROM orbis_place_season WHERE poi_key = %s ORDER BY month",
                     (key,),
                 ).fetchall()
 
@@ -531,20 +531,20 @@ class PgSignalStore:
         return out
 
     def load_all(self, *, now: Optional[datetime] = None) -> dict[str, dict]:
-        """Load all rows from place_signals (and place_season) in bulk offline."""
+        """Load all rows from orbis_place_signals (and orbis_place_season) in bulk offline."""
 
         check_now = now or self._clock()
         with self._connect(self._dsn) as conn:
             sig_rows = conn.execute(
                 "SELECT poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at "
-                "FROM place_signals"
+                "FROM orbis_place_signals"
             ).fetchall()
             season_by_key: dict[str, list[dict]] = {}
-            has_season_table = conn.execute("SELECT to_regclass('public.place_season')").fetchone()
+            has_season_table = conn.execute("SELECT to_regclass('public.orbis_place_season')").fetchone()
             if has_season_table and has_season_table[0] is not None:
                 for s in conn.execute(
                     "SELECT poi_key, month, hazard, hazard_level, demand_index, source, source_url "
-                    "FROM place_season ORDER BY poi_key, month"
+                    "FROM orbis_place_season ORDER BY poi_key, month"
                 ).fetchall():
                     season_by_key.setdefault(s[0], []).append({
                         "month": int(s[1]),
@@ -584,7 +584,7 @@ class PgSignalStore:
         clean = normalize_signal_row(row, now=now)
         with self._connect(self._dsn) as conn:
             conn.execute(
-                "INSERT INTO place_signals (poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at) "
+                "INSERT INTO orbis_place_signals (poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (poi_key, source) DO UPDATE SET "
                 "rating = EXCLUDED.rating, rating_count = EXCLUDED.rating_count, "
@@ -604,7 +604,7 @@ class PgSignalStore:
             if clean.get("season"):
                 for item in clean["season"]:
                     conn.execute(
-                        "INSERT INTO place_season (poi_key, month, hazard, hazard_level, demand_index, source, source_url, updated_at) "
+                        "INSERT INTO orbis_place_season (poi_key, month, hazard, hazard_level, demand_index, source, source_url, updated_at) "
                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                         "ON CONFLICT (poi_key, month) DO UPDATE SET "
                         "hazard = EXCLUDED.hazard, hazard_level = EXCLUDED.hazard_level, "
@@ -653,7 +653,7 @@ def seed_snapshot_to_pg(
     with pg_store._connect(pg_store._dsn) as conn:
         missing = [
             t
-            for t in ("place_signals", "place_season")
+            for t in ("orbis_place_signals", "orbis_place_season")
             if (row := conn.execute("SELECT to_regclass(%s)", (f"public.{t}",)).fetchone()) is None or row[0] is None
         ]
         if missing and not dry_run:
@@ -662,15 +662,15 @@ def seed_snapshot_to_pg(
             )
 
         existing_signals: dict[tuple[str, str], datetime] = {}
-        if "place_signals" not in missing:
-            for row in conn.execute("SELECT poi_key, source, fetched_at FROM place_signals").fetchall():
+        if "orbis_place_signals" not in missing:
+            for row in conn.execute("SELECT poi_key, source, fetched_at FROM orbis_place_signals").fetchall():
                 existing_signals[(str(row[0]), str(row[1]))] = _parse_ts(row[2], "fetched_at")
 
         existing_seasons: set[tuple[str, int]] = set()
-        if "place_season" not in missing:
+        if "orbis_place_season" not in missing:
             existing_seasons = {
                 (str(row[0]), int(row[1]))
-                for row in conn.execute("SELECT poi_key, month FROM place_season").fetchall()
+                for row in conn.execute("SELECT poi_key, month FROM orbis_place_season").fetchall()
             }
 
         seen_snapshot_sig_pks: set[tuple[str, str]] = set()
@@ -756,7 +756,7 @@ def seed_snapshot_to_pg(
         if not dry_run:
             for clean in signal_writes:
                 conn.execute(
-                    "INSERT INTO place_signals (poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at) "
+                    "INSERT INTO orbis_place_signals (poi_key, source, rating, rating_count, price_level, season_note, fetched_at, expires_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (poi_key, source) DO UPDATE SET "
                     "rating = EXCLUDED.rating, rating_count = EXCLUDED.rating_count, "
@@ -775,7 +775,7 @@ def seed_snapshot_to_pg(
                 )
             for s_key, item, updated_at in season_writes:
                 conn.execute(
-                    "INSERT INTO place_season (poi_key, month, hazard, hazard_level, demand_index, source, source_url, updated_at) "
+                    "INSERT INTO orbis_place_season (poi_key, month, hazard, hazard_level, demand_index, source, source_url, updated_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (poi_key, month) DO UPDATE SET "
                     "hazard = EXCLUDED.hazard, hazard_level = EXCLUDED.hazard_level, "

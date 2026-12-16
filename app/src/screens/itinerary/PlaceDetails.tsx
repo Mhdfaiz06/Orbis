@@ -268,12 +268,13 @@ function PlaceInsightsBlock({ insights, date }: { insights: PlaceInsights | null
         {hasSeason && seasonEntry && (
           <span className="badge" data-testid="insights-season">
             {MONTHS_SHORT[seasonEntry.month] || `Month ${seasonEntry.month}`}:{" "}
-            {Math.round(seasonEntry.demand_index * 100)}% seasonal demand
+            {Math.round(seasonEntry.demand_index * 100)}% seasonal demand (estimated)
           </span>
         )}
         {hasHazard && hazardEntry && (
           <span className={hazardClass} data-testid="insights-hazard">
-            {MONTHS_SHORT[hazardEntry.month] || `Month ${hazardEntry.month}`}: {hazardEntry.level} hazard
+            {hazardEntry.level[0].toUpperCase() + hazardEntry.level.slice(1)} rain hazard, typical for{" "}
+            {MONTHS_SHORT[hazardEntry.month] || `month ${hazardEntry.month}`}
           </span>
         )}
         {hasTrend && (

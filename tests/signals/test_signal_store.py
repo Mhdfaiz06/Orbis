@@ -32,7 +32,7 @@ class _FakeResult:
 
 
 class _FakePG:
-    def __init__(self, tables=("place_signals", "place_season")):
+    def __init__(self, tables=("orbis_place_signals", "orbis_place_season")):
         self.tables = set(tables)
         self.signals: dict[tuple[str, str], tuple] = {}
         self.season: dict[tuple[str, int], tuple] = {}
@@ -54,43 +54,43 @@ class _FakeConn:
 
     def execute(self, sql: str, params=()):
         q = " ".join(sql.split())
-        if "SELECT to_regclass('public.place_season')" in q:
-            return _FakeResult([("place_season" if "place_season" in self.db.tables else None,)])
+        if "SELECT to_regclass('public.orbis_place_season')" in q:
+            return _FakeResult([("orbis_place_season" if "orbis_place_season" in self.db.tables else None,)])
         if "SELECT to_regclass(%s)" in q:
             name = params[0].split(".")[-1]
             return _FakeResult([(name if name in self.db.tables else None,)])
-        if "FROM place_signals WHERE poi_key = %s AND source = %s" in q:
+        if "FROM orbis_place_signals WHERE poi_key = %s AND source = %s" in q:
             row = self.db.signals.get((params[0], params[1]))
             return _FakeResult([row] if row else [])
-        if "FROM place_signals WHERE poi_key = %s" in q:
+        if "FROM orbis_place_signals WHERE poi_key = %s" in q:
             rows = [v for (k, _), v in self.db.signals.items() if k == params[0]]
             return _FakeResult(rows)
-        if "SELECT poi_key, source, fetched_at FROM place_signals" in q:
+        if "SELECT poi_key, source, fetched_at FROM orbis_place_signals" in q:
             rows = [(r[0], r[1], r[6]) for r in self.db.signals.values()]
             return _FakeResult(rows)
-        if "SELECT poi_key, month FROM place_season" in q:
+        if "SELECT poi_key, month FROM orbis_place_season" in q:
             rows = [(k, m) for (k, m) in self.db.season.keys()]
             return _FakeResult(rows)
-        if q.endswith("FROM place_signals"):
+        if q.endswith("FROM orbis_place_signals"):
             return _FakeResult(list(self.db.signals.values()))
-        if "FROM place_season WHERE poi_key = %s" in q:
+        if "FROM orbis_place_season WHERE poi_key = %s" in q:
             rows = [
                 (m, r[2], r[3], r[4], r[5], r[6])
                 for (k, m), r in sorted(self.db.season.items())
                 if k == params[0]
             ]
             return _FakeResult(rows)
-        if "FROM place_season ORDER BY poi_key, month" in q:
+        if "FROM orbis_place_season ORDER BY poi_key, month" in q:
             rows = [
                 (k, m, r[2], r[3], r[4], r[5], r[6])
                 for (k, m), r in sorted(self.db.season.items())
             ]
             return _FakeResult(rows)
-        if q.startswith("INSERT INTO place_signals"):
+        if q.startswith("INSERT INTO orbis_place_signals"):
             poi_key, source = params[0], params[1]
             self.db.signals[(poi_key, source)] = params
             return _FakeResult([])
-        if q.startswith("INSERT INTO place_season"):
+        if q.startswith("INSERT INTO orbis_place_season"):
             poi_key, month = params[0], params[1]
             self.db.season[(poi_key, month)] = params
             return _FakeResult([])
@@ -100,15 +100,15 @@ class _FakeConn:
 def test_schema_defines_place_signals_and_place_season():
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for required in (
-        "CREATE TABLE IF NOT EXISTS place_signals",
+        "CREATE TABLE IF NOT EXISTS orbis_place_signals",
         "poi_key      TEXT NOT NULL",
         "rating       DOUBLE PRECISION",
         "rating_count INTEGER",
         "price_level  SMALLINT",
         "season_note  TEXT",
         "PRIMARY KEY (poi_key, source)",
-        "CREATE TABLE IF NOT EXISTS place_season",
-        "ALTER TABLE place_signals ENABLE ROW LEVEL SECURITY",
+        "CREATE TABLE IF NOT EXISTS orbis_place_season",
+        "ALTER TABLE orbis_place_signals ENABLE ROW LEVEL SECURITY",
     ):
         assert required in sql
 
@@ -363,11 +363,11 @@ def test_seed_snapshot_to_pg_migrates_without_duplicates_and_preserves_existing(
     assert len(pg.signals) == 3
     assert len(pg.season) == 3
 
-    # Dry-run preflight works cleanly even before place_signals/place_season tables exist.
+    # Dry-run preflight works cleanly even before orbis_place_signals/orbis_place_season tables exist.
     unmigrated = _FakePG(tables=())
     unmigrated_store = PgSignalStore("postgresql://fake", connect=unmigrated.connect)
     preflight = seed_snapshot_to_pg(unmigrated_store, snapshot_path=snap_path, dry_run=True)
-    assert preflight["missing_tables"] == ["place_signals", "place_season"]
+    assert preflight["missing_tables"] == ["orbis_place_signals", "orbis_place_season"]
     assert preflight["signals_inserted"] == 3
     assert preflight["season_inserted"] == 3
     assert preflight["duplicates_or_conflicts"] == 0

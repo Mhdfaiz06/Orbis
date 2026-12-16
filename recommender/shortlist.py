@@ -281,6 +281,7 @@ def build_shortlist(
     must: list[dict] = []
     gem_scores: dict[str, float] = {}
     facts_by_id: dict[str, dict] = {}
+    hazard_blocked: list[tuple[float, str]] = []
 
     for poi in pois:
         pid = poi["poi_id"]
@@ -305,6 +306,8 @@ def build_shortlist(
 
         if evaluated["hard_hazard_blocked"]:
             dropped["hazard"] += 1
+            # the planner names the ones the traveller asked for in the plan notes (must-visits are never blocked)
+            hazard_blocked.append((fit or 0.0, poi["name"]))
             continue
 
         if not fits_trip_days(poi, user_preferences):
@@ -411,6 +414,7 @@ def build_shortlist(
         "topup": topup,
         "reserve": len(reserve_ids),
         "dropped": dropped,
+        "hazard_blocked": [name for _, name in sorted(hazard_blocked, key=lambda x: (-x[0], x[1]))],
         "per_category": dict(sorted(_count(selected).items())),
         "worship_cap": worship_cap,
     }

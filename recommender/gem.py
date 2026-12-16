@@ -16,6 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from backend.app.places.planning_facts import smoothed_rating
 from backend.app.signals.store import JsonSignalStore, SignalStore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -151,7 +152,8 @@ def bayes_rating(
     if isinstance(prior_count, bool) or not isinstance(prior_count, int) or prior_count <= 0:
         raise ValueError(f"prior_count must be a positive integer, got {prior_count!r}.")
 
-    adjusted = (count / (count + prior_count)) * r_val + (prior_count / (count + prior_count)) * mean_val
+    # the one Bayesian average in Orbis (planning_facts.smoothed_rating; the scheduler's rating_bonus uses it too)
+    adjusted = smoothed_rating(r_val, count, mean_val, prior_count)
     return round(adjusted / 5.0, 6)
 
 

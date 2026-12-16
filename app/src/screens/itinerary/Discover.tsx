@@ -349,7 +349,7 @@ function DiscoverSheet({
                   Defaulted fields: {imported.defaulted.join(", ")}.
                 </p>
               )}
-              {imported.poi.season_note && <p className="small muted">{imported.poi.season_note}</p>}
+              {imported.poi.season_note && <p className="small muted">Typical climate (not a forecast): {imported.poi.season_note}</p>}
             </div>
           )}
 

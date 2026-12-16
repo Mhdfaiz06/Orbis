@@ -3,6 +3,15 @@
 n8n only schedules and notifies. All decisions are made by the backend (`backend/app/monitor/`): it checks conditions,
 creates proposals and never changes an itinerary until the traveller accepts.
 
+**n8n is optional.** The backend's built-in monitor loop (`MONITOR_AUTORUN`, on by default) is the default trigger and
+needs nothing here; the backend also reruns the learning job itself when its results are older than `LEARN_REFRESH_S`.
+Use these workflows for Telegram notifications or an outside schedule.
+
+`GET /api/monitor/targets` lists each place with the same Open-Meteo fields (`hourly`, `timezone`) and the same
+place grid as the per-stop weather chip (`backend/app/conditions/weather.py`), so both read the same forecast cells.
+The weather workflow needs `WEATHER_MODE=mock` on the backend; in that mode the app's weather chip shows the mocked
+weather too, so do not run it against a server travellers use for live weather.
+
 | File | What it does |
 |---|---|
 | `orbis_monitor.json` | Every 15 min: `POST /api/monitor/tick` (header `X-Monitor-Token`) → if `proposals_created` is not empty, fetch the pending proposals, keep the new ones, send each `reason` and `explanation` on Telegram with a link to the app. |
