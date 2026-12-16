@@ -1,8 +1,13 @@
 """Fetch Google Place Details signals ahead of time and cache them with a 30-day expiry (M1).
 
+A manual tool: never run it from the app or a scheduler. Without --fetch it only lists what it would fetch.
+Each fetched place is one Place Details call at the Enterprise SKU (rating fields), counted in the shared Places
+ledger: PLACES_MONTHLY_CAP_HIGH (default 700 a month, Google's free quota is 1,000), PLACES_DAILY_CAP, and refused
+once the month passes PLACES_TIGHT_PCT. --max limits one run.
+
 Usage:
-    python scripts/fetch_signals.py --region munnar --max 100 --dry-run
-    python scripts/fetch_signals.py --region munnar --max 100
+    python scripts/fetch_signals.py --region munnar --max 100            # dry run (default)
+    python scripts/fetch_signals.py --region munnar --max 20 --fetch     # real calls, budgeted
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ from fetch_engine.sources.google_source import (  # noqa: E402
     parse_place_signal_payload,
 )
 from fetch_engine.sources.places_cap import make_places_daily_cap  # noqa: E402
+from fetch_engine.sources.google_source import SIGNAL_FIELD_MASK  # noqa: E402
+from backend.app.places.fields import tier_of  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +143,7 @@ def run_fetch_signals(
         raise ValueError("--sleep must be >= 0.")
 
     cap = daily_cap or make_places_daily_cap(
+        tier=tier_of(SIGNAL_FIELD_MASK.split(",")),  # rating fields bill at Enterprise, in the shared Places ledger
         usage_store=usage_store,
         usage_path=usage_path,
         limit=daily_cap_limit,
@@ -303,12 +311,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--max", dest="max_calls", type=int, default=100, help="max Google Place Details calls per run")
     parser.add_argument("--sleep", dest="sleep_s", type=float, default=0.2, help="delay in seconds between API calls")
     parser.add_argument("--ttl-days", type=int, default=DEFAULT_TTL_DAYS, help="signal expiry in days (default: 30)")
-    parser.add_argument("--dry-run", action="store_true", help="list POIs that would be fetched without calling APIs or writing files")
+    parser.add_argument("--dry-run", action="store_true", default=True,
+                        help="list POIs that would be fetched without calling APIs or writing files (the default)")
+    parser.add_argument("--fetch", action="store_true",
+                        help="really call Google Place Details (Enterprise SKU: each call counts against "
+                             "PLACES_MONTHLY_CAP_HIGH, default 700 a month, and PLACES_DAILY_CAP)")
     parser.add_argument("--season", action="store_true", help="also write monthly climate hazard and seasonal demand blocks")
     parser.add_argument("--db", action="store_true", help="read/write Postgres tables when DATABASE_URL is configured")
     parser.add_argument("--usage-file", type=Path, default=None, help="optional shared daily usage JSON path")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
+    args.dry_run = not args.fetch  # a manual tool: nothing is called unless --fetch is given
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,

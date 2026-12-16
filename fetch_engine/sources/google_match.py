@@ -18,6 +18,8 @@ import httpx
 
 from .. import config
 from ..dedup import haversine_m, normalise_name, similarity
+from backend.app.places.fields import search_tier_of
+
 from .places_cap import make_places_daily_cap
 
 logger = logging.getLogger(__name__)
@@ -336,7 +338,9 @@ def match_pois_to_google(
 
     working = [deepcopy(dict(poi)) for poi in pois]
     local_ambiguities = find_local_ambiguities(working) if include_local_ambiguities else {}
-    cap = daily_cap if daily_cap is not None else make_places_daily_cap(usage_path=usage_path)
+    # Text Search with id, display name and location bills at Pro; counted in the shared Places ledger
+    cap = daily_cap if daily_cap is not None else make_places_daily_cap(
+        usage_path=usage_path, tier=search_tier_of(SEARCH_FIELD_MASK.split(",")))
 
     existing_ids: dict[str, str] = {}
     for idx, poi in enumerate(working):

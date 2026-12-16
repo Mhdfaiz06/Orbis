@@ -28,7 +28,9 @@ from fetch_engine.sources.google_match import (  # noqa: E402
     match_pois_to_google,
     search_google_candidates,
 )
+from fetch_engine.sources.google_match import SEARCH_FIELD_MASK  # noqa: E402
 from fetch_engine.sources.places_cap import make_places_daily_cap  # noqa: E402
+from backend.app.places.fields import search_tier_of  # noqa: E402
 
 
 def run_match_cli(
@@ -71,6 +73,7 @@ def run_match_cli(
         )
 
     cap = daily_cap or make_places_daily_cap(
+        tier=search_tier_of(SEARCH_FIELD_MASK.split(",")),  # Text Search Pro, in the shared Places ledger
         usage_store=usage_store,
         usage_path=usage_path,
         limit=daily_cap_limit,

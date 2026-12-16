@@ -20,7 +20,10 @@ from fetch_engine.enrichment.climate_hazard import build_poi_season_rows
 from fetch_engine.enrichment.llm_categorize import categorize
 from fetch_engine.export import RECOMMENDER_CATEGORY, _DEFAULTS
 from fetch_engine.models import POI, RawPOI
-from fetch_engine.sources.places_cap import make_places_daily_cap
+from fetch_engine.sources.places_cap import DAILY_CAP_REFUSAL, make_places_daily_cap
+from backend.app.places.fields import search_tier_of, tier_of
+from backend.app.places.policy import USER_ADD
+from backend.app.places.sources import DETAIL_FIELDS
 from backend.app.signals.store import JsonSignalStore
 from recommender.gem import load_signal_index
 
@@ -30,12 +33,12 @@ from .poi_repository import POIDataError, load_region_pois
 
 SEARCH_LIMIT = 8
 SEARCH_LOCATION_RADIUS_M = 25_000.0
+# The cheapest Text Search mask that still gives a name, an id and a location (Text Search Pro). Rating and review
+# count would make every search Enterprise; they come with the import (Place Details) instead.
 SEARCH_MASK = (
     "places.id",
     "places.displayName",
     "places.location",
-    "places.rating",
-    "places.userRatingCount",
     "places.types",
 )
 
@@ -556,14 +559,16 @@ class GooglePlaceSearchAndDetailsClient:
             use_db=self._use_db,
         )
 
-    def _consume_quota(self) -> None:
+    def _consume_quota(self, tier: str) -> None:
+        """Count one Google call of `tier` in the shared Places ledger (user-started: trigger user_add), or refuse."""
         cap = self._resolve_cap()
-        if not cap.take():
-            status = cap.status()
-            raise PlaceQuotaExceededError(
-                f"Daily Google Places request limit reached ({status['used']}/{status['limit']}); try again tomorrow.",
-                details=status,
-            )
+        if not cap.take(tier=tier, trigger=USER_ADD):
+            status = {**cap.status(), "reason": getattr(cap, "last_refusal", None), "tier": tier}
+            if status["reason"] in (None, DAILY_CAP_REFUSAL):
+                message = f"Daily Google Places request limit reached ({status['used']}/{status['limit']}); try again tomorrow."
+            else:
+                message = f"Google Places lookups are paused by the monthly budget ({status['reason']}); showing saved data."
+            raise PlaceQuotaExceededError(message, details=status)
 
     def search_text(
         self,
@@ -580,7 +585,7 @@ class GooglePlaceSearchAndDetailsClient:
             raise ValueError("Latitude must be between -90 and 90.")
         if lon is not None and not (-180.0 <= lon <= 180.0):
             raise ValueError("Longitude must be between -180 and 180.")
-        self._consume_quota()
+        self._consume_quota(search_tier_of(SEARCH_MASK))
         headers = {
             "X-Goog-Api-Key": self._key,
             "X-Goog-FieldMask": ",".join(SEARCH_MASK),
@@ -604,7 +609,7 @@ class GooglePlaceSearchAndDetailsClient:
         cleaned = (place_id or "").strip()
         if not cleaned:
             raise ValueError("google_place_id must not be empty.")
-        self._consume_quota()
+        self._consume_quota(tier_of(DETAIL_FIELDS))
         return self._places.details(cleaned)
 
 

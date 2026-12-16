@@ -1,38 +1,30 @@
-"""Shared persistent daily API quota tracking for M1 Google Places scripts.
+"""Google Places quota for the M1/M4 tools (place search, import, signal fetch, Google matching): a thin wrapper over
+the one persisted Places budget (backend/app/places/budget.py), so every Google call in Orbis is counted in the same
+ledger and shows in GET /api/places/budget.
 
-Reuses ``DailyCap`` and the ``PLACES_DAILY_CAP`` / ``google_places`` counter convention
-from ``backend.app.places``. Persists counts in a local JSON file under ``.fetch_cache/``
-(overridable via ``PLACES_USAGE_FILE`` or explicit path) so repeated runs of
-``match_google_places.py`` and ``fetch_signals.py`` share the same daily budget.
+Each call is checked twice before it is made:
+  1. PLACES_DAILY_CAP (default 200): all Google Places calls counted today, from any part of Orbis.
+  2. The monthly per-tier cap of the ledger (PLACES_MONTHLY_CAP_HIGH / MID / LOW), its daily soft cap, and the
+     "tight" rule: past PLACES_TIGHT_PCT only active-trip triggers may call, so scripts and searches stop first.
+A refused call is not made and counts nothing; `last_refusal` says why. Calls made are logged in the ledger.
+
+`make_places_daily_cap()` keeps its old keyword arguments (usage_store, usage_path, ...) so callers do not break;
+they no longer pick a separate counter file.
 """
 
 from __future__ import annotations
 
-import json
-import logging
 import os
-import threading
-from datetime import date
-from pathlib import Path
+from datetime import date, datetime, time
 from typing import Any, Callable, Optional
 
-from backend.app.places.caps import DailyCap
-from backend.app.places.store import PostgresPlaceStore
-
-from .. import config
-
-logger = logging.getLogger(__name__)
+from backend.app.places.budget import KERALA, Budget, make_ledger
+from backend.app.places.fields import PRO
 
 PLACES_USAGE_COUNTER = "google_places"
 DEFAULT_PLACES_DAILY_CAP = 200
-USAGE_FILENAME = "places_daily_usage.json"
-
-
-def default_usage_path() -> Path:
-    env_file = (os.getenv("PLACES_USAGE_FILE") or "").strip()
-    if env_file:
-        return Path(env_file)
-    return Path(config.CACHE_DIR) / USAGE_FILENAME
+DAILY_CAP_REFUSAL = "places_daily_cap"
+SCRIPT_TRIGGER = "manual_script"  # not a priority trigger: refused once the month is tight
 
 
 def resolve_places_daily_cap(limit: Optional[int] = None) -> int:
@@ -52,98 +44,71 @@ def resolve_places_daily_cap(limit: Optional[int] = None) -> int:
     return parsed
 
 
-class JsonDailyUsageStore:
-    """Thread-safe, file-backed usage store implementing ``usage_take`` and ``usage_count``."""
+class LedgerCap:
+    """take() / used() / status() like the old DailyCap, counted in the shared Places ledger."""
 
-    def __init__(self, path: Optional[Path] = None) -> None:
-        self.path = Path(path) if path is not None else default_usage_path()
-        self._lock = threading.Lock()
+    counter = PLACES_USAGE_COUNTER
 
-    def _read_unlocked(self) -> dict[str, dict[str, int]]:
-        if not self.path.exists():
-            return {}
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Invalid daily usage file {self.path}: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise ValueError(f"Invalid daily usage file {self.path}: expected JSON object.")
-        raw_days = payload.get("days") if isinstance(payload.get("days"), dict) else {}
-        days: dict[str, dict[str, int]] = {}
-        for day, counters in raw_days.items():
-            if not isinstance(counters, dict):
-                continue
-            cleaned: dict[str, int] = {}
-            for k, v in counters.items():
-                if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
-                    cleaned[str(k)] = v
-            days[str(day)] = cleaned
-        return days
+    def __init__(self, budget: Budget, limit: int, tier: str = PRO, trigger: str = SCRIPT_TRIGGER) -> None:
+        self.budget = budget
+        self.limit = max(0, int(limit))
+        self.tier = tier
+        self.trigger = trigger
+        self.last_refusal: Optional[str] = None
 
-    def _write_unlocked(self, days: dict[str, dict[str, int]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        doc: dict[str, Any] = {"version": 1, "days": dict(sorted(days.items()))}
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.path)
+    def _today(self) -> str:
+        return self.budget.clock().strftime("%Y-%m-%d")
 
-    def usage_count(self, counter: str, day: str) -> int:
-        with self._lock:
-            days = self._read_unlocked()
-            return int(days.get(day, {}).get(counter, 0))
+    def used(self) -> int:
+        """Google Places calls counted today by any part of Orbis."""
+        return sum(self.budget.ledger.used_on(self._today()).values())
 
-    def usage_take(self, counter: str, day: str, limit: int) -> bool:
-        with self._lock:
-            days = self._read_unlocked()
-            day_map = days.setdefault(day, {})
-            current = int(day_map.get(counter, 0))
-            if current >= limit:
-                return False
-            day_map[counter] = current + 1
-            self._write_unlocked(days)
-            return True
+    def take(self, tier: Optional[str] = None, trigger: Optional[str] = None) -> bool:
+        """Count one call of `tier` (default: this cap's), or refuse it (nothing counted, `last_refusal` set)."""
+        tier, trigger = tier or self.tier, trigger or self.trigger
+        self.last_refusal = None
 
+        if self.used() >= self.limit:
+            self.last_refusal = DAILY_CAP_REFUSAL
+            self.budget.log(None, "", tier, trigger, DAILY_CAP_REFUSAL)
+            return False
 
-def _postgres_usage_store_available(dsn: str, connect: Optional[Callable] = None) -> Optional[PostgresPlaceStore]:
-    try:
-        if connect is None:
-            import psycopg
+        refused = self.budget.take(tier, trigger)
+        self.budget.log(None, "", tier, trigger, refused or "called")
 
-            conn_ctx = psycopg.connect(dsn)
-        else:
-            conn_ctx = connect(dsn)
-        with conn_ctx as conn:
-            row = conn.execute("select to_regclass('public.orbis_api_usage_daily')").fetchone()
-            if row and row[0] is not None:
-                return PostgresPlaceStore(dsn, connect=connect)
-    except Exception as exc:
-        logger.warning(
-            "Postgres daily usage counter unavailable (%s: %s); using local file store.",
-            type(exc).__name__,
-            exc,
-        )
-    return None
+        if refused:
+            self.last_refusal = refused
+            return False
+
+        return True
+
+    def status(self) -> dict:
+        used = self.used()
+        return {"counter": self.counter, "used": used, "limit": self.limit, "left": max(0, self.limit - used)}
 
 
 def make_places_daily_cap(
     *,
+    tier: str = PRO,
+    trigger: str = SCRIPT_TRIGGER,
+    budget: Optional[Budget] = None,
     usage_store: Any = None,
-    usage_path: Optional[Path] = None,
+    usage_path: Any = None,
     limit: Optional[int] = None,
-    today: Callable[[], date] = date.today,
+    today: Optional[Callable[[], date]] = None,
     use_db: bool = False,
     dsn: Optional[str] = None,
     connect: Optional[Callable] = None,
-) -> DailyCap:
-    """Create a ``DailyCap`` backed by Postgres (when enabled & migrated) or shared local JSON."""
+) -> LedgerCap:
+    """A LedgerCap over the shared ledger (Postgres when ITINERARY_STORE=postgres or use_db, else the SQLite file at
+    PLACES_LEDGER_PATH). `usage_store` and `usage_path` are accepted for old callers and ignored."""
 
-    cap_limit = resolve_places_daily_cap(limit)
-    store = usage_store
-    if store is None:
+    del usage_store, usage_path, connect
+
+    if budget is None:
         resolved_dsn = (dsn or os.getenv("DATABASE_URL") or "").strip()
         want_pg = use_db or (os.getenv("ITINERARY_STORE") or "").strip().lower() == "postgres"
-        if want_pg and resolved_dsn:
-            store = _postgres_usage_store_available(resolved_dsn, connect=connect)
-    if store is None:
-        store = JsonDailyUsageStore(usage_path)
-    return DailyCap(store, PLACES_USAGE_COUNTER, cap_limit, today=today)
+        ledger = make_ledger("postgres" if want_pg and resolved_dsn else "memory", resolved_dsn or None)
+        budget = Budget(ledger, clock=lambda: datetime.combine(today(), time(12), KERALA)) if today else Budget(ledger)
+
+    return LedgerCap(budget, resolve_places_daily_cap(limit), tier=tier, trigger=trigger)
