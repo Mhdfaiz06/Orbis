@@ -67,6 +67,24 @@ _WORSHIP_WORDS = (
     (re.compile(r"\b(church|cathedral|chapel|basilica|forane)\b", re.IGNORECASE), "church"),
     (re.compile(r"\b(temple|kshetram|kovil|ambalam|devasthanam|mandir)\b", re.IGNORECASE), "temple"),
 )
+_ADVENTURE_WORDS = re.compile(
+    r"\b("
+    r"jeep\s+safaris?|"
+    r"safaris?|"
+    r"trekking|"
+    r"treks?|"
+    r"rafting|"
+    r"kayaking|"
+    r"paragliding|"
+    r"ziplining|"
+    r"zip[\s-]?lines?|"
+    r"rock\s+climbing|"
+    r"rappel(?:ling|ing)|"
+    r"adventure\s+activit(?:y|ies)|"
+    r"adventure\s+(?:park|sports?|camp|zone|trail)"
+    r")\b",
+    re.IGNORECASE,
+)
 
 
 def worship_subcategory(poi: POI) -> Optional[str]:
@@ -84,12 +102,16 @@ SKIP = "skip"
 
 
 def rule_category(poi: POI) -> Optional[str]:
-    if any(pattern.search(poi.name) for pattern, _ in _WORSHIP_WORDS):
+    name = getattr(poi, "name", None) or ""
+    if any(pattern.search(name) for pattern, _ in _WORSHIP_WORDS):
         return "worship_site"
-    hints = [h.lower().replace(" ", "_") for h in poi.hints]
+    hints = [h.lower().replace(" ", "_") for h in (getattr(poi, "hints", None) or [])]
     for keyword, category in _RULES:
         if any(keyword in h for h in hints):
             return category
+    description = getattr(poi, "description", None) or ""
+    if _ADVENTURE_WORDS.search(f"{name} {description}"):
+        return "adventure_sports"
     return None
 
 

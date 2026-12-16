@@ -8,6 +8,16 @@ from typing import Optional
 from datetime import date, datetime, timedelta
 
 from .canned import _category_score, _interest_score, _interest_tokens
+from .gem import (
+    month_baseline_hazard,
+    _lookup_signal,
+    load_gem_config,
+    load_signal_index,
+    parse_trip_month,
+    score_candidate_gem,
+    summarize_place_stats,
+)
+from .scoring import calculate_fit_score
 from .weather_scoring import calculate_weather_score
 
 
@@ -76,6 +86,8 @@ class Shortlist:
     reserve_ids: list[str]
     stats: dict = field(default_factory=dict)
     relevance: dict[str, float] = field(default_factory=dict)
+    gem_scores: dict[str, float] = field(default_factory=dict)
+    facts: dict[str, dict] = field(default_factory=dict)
 
 
 def normalise_name(name: str) -> str:
@@ -235,8 +247,20 @@ def _same_place(a: dict, b: dict) -> bool:
     )
 
 
-def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
+def build_shortlist(
+    user_preferences: dict,
+    pois: list[dict],
+    *,
+    signal_store=None,
+    place_stats=None,
+    config_path=None,
+) -> Shortlist:
     """Return the shortlisted POI rows (input dicts, unchanged) and the indoor reserve ids."""
+
+    cfg = load_gem_config(config_path)
+    month = parse_trip_month(user_preferences)
+    signal_index = load_signal_index(signal_store)
+    stats_map = summarize_place_stats(place_stats, month=month)
 
     must_visit = set(user_preferences.get("must_visit", []))
     tokens = _interest_tokens(user_preferences.get("interests", []))
@@ -252,13 +276,38 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
 
     worship_cap = SHORTLIST_REQUESTED_CATEGORY_CAP if WORSHIP_CATEGORY in requested else SHORTLIST_WORSHIP_CAP
 
-    dropped = {"closed_or_too_short": 0, "over_budget": 0, "too_far": 0, "same_name": 0}
+    dropped = {"closed_or_too_short": 0, "over_budget": 0, "too_far": 0, "same_name": 0, "hazard": 0}
     scored: list[tuple[float, str, dict, int, int]] = []
     must: list[dict] = []
+    gem_scores: dict[str, float] = {}
+    facts_by_id: dict[str, dict] = {}
+    hazard_blocked: list[tuple[float, str]] = []
 
     for poi in pois:
+        pid = poi["poi_id"]
+        sig = _lookup_signal(poi, signal_store, signal_index)
+        learned = stats_map.get(poi.get("poi_key") or pid) or stats_map.get(pid)
+        fit = calculate_fit_score(user_preferences, poi)
+        evaluated = score_candidate_gem(
+            poi,
+            fit_score=fit,
+            signal_row=sig,
+            learned_row=learned,
+            month=month,
+            config=cfg,
+            baseline_hazard=month_baseline_hazard(signal_index, month),
+        )
+        gem_scores[pid] = evaluated["gem_score"]
+        facts_by_id[pid] = evaluated["facts"]
+
         if _is_must_visit(poi, must_visit):
             must.append(poi)
+            continue
+
+        if evaluated["hard_hazard_blocked"]:
+            dropped["hazard"] += 1
+            # the planner names the ones the traveller asked for in the plan notes (must-visits are never blocked)
+            hazard_blocked.append((fit or 0.0, poi["name"]))
             continue
 
         if not fits_trip_days(poi, user_preferences):
@@ -280,10 +329,12 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
         weather = calculate_weather_score(
             user_preferences["weather_condition"], poi["indoor"], poi["outdoor"]
         )
-        # learned_bonus: what past trips taught (learning/affinity.py); a place travellers keep visiting ranks up
-        pop = popularity(poi) + float(poi.get("learned_bonus", 0.0))
-        score = relevance + weather + pop - distance / SHORTLIST_DISTANCE_DECAY_KM
-        scored.append((score, poi["poi_id"], poi, relevance, pop))
+        # learned visits reach the shortlist through the Gem Score (gem.py, P); the scheduler adds the learned bonus
+        # (learning/affinity.py) instead, so each stage counts them once, like the rating (R here, rating_bonus there)
+        pop = popularity(poi)
+        gem = evaluated["gem_score"]
+        score = relevance + weather + pop + (gem * MAX_RELEVANCE) - distance / SHORTLIST_DISTANCE_DECAY_KM
+        scored.append((score, pid, poi, relevance, pop))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
 
@@ -363,6 +414,7 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
         "topup": topup,
         "reserve": len(reserve_ids),
         "dropped": dropped,
+        "hazard_blocked": [name for _, name in sorted(hazard_blocked, key=lambda x: (-x[0], x[1]))],
         "per_category": dict(sorted(_count(selected).items())),
         "worship_cap": worship_cap,
     }
@@ -370,8 +422,17 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
     relevance = {item[1]: item[3] / MAX_RELEVANCE for item in kept}
     relevance.update({poi["poi_id"]: 1.0 for poi in must})
     chosen_relevance = {p["poi_id"]: relevance.get(p["poi_id"], 0.0) for p in selected}
+    chosen_gems = {p["poi_id"]: gem_scores.get(p["poi_id"], 0.0) for p in selected}
+    chosen_facts = {p["poi_id"]: facts_by_id[p["poi_id"]] for p in selected if p["poi_id"] in facts_by_id}
 
-    return Shortlist(pois=selected, reserve_ids=reserve_ids, stats=stats, relevance=chosen_relevance)
+    return Shortlist(
+        pois=selected,
+        reserve_ids=reserve_ids,
+        stats=stats,
+        relevance=chosen_relevance,
+        gem_scores=chosen_gems,
+        facts=chosen_facts,
+    )
 
 
 def _alternate_worship(pois: list[dict]) -> list[dict]:

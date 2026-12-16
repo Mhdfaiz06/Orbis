@@ -81,8 +81,11 @@ def test_other_edits_record_nothing(op):
 
 
 class _Store:
-    def __init__(self, rows=None, fail=False):
-        self.rows, self.fail, self.runs = rows or [], fail, 0
+    def __init__(self, rows=None, fail=False, ran=False):
+        self.rows, self.fail, self.runs, self.ran = rows or [], fail, 0, ran
+
+    def last_run(self):
+        return {"ran_at": "2026-12-16T02:30:00"} if self.ran else None
 
     def stats(self):
         if self.fail:
@@ -104,6 +107,19 @@ def test_learned_preferences_rerun_the_job_only_when_stale():
     t[0] = 600
     learned.bonuses()
     assert store.runs == 2
+
+
+def test_a_stored_run_counts_as_fresh_at_start_so_nightly_stats_are_not_recomputed_at_once():
+    store, t = _Store([_row("a", visits=9)], ran=True), [0.0]
+
+    def fake_run(s):
+        s.runs += 1
+
+    learned = LearnedPreferences(store, refresh_s=600, clock=lambda: t[0], run=fake_run)
+    assert set(learned.bonuses()) == {"a"} and store.runs == 0
+    t[0] = 600
+    learned.bonuses()
+    assert store.runs == 1
 
 
 def test_a_failing_store_is_logged_and_planning_goes_on(caplog):

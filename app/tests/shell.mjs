@@ -18,12 +18,17 @@ const TABS = ["plan", "itinerary", "trip", "group", "more"];
 /** GET /api/weather: one clear day (the weather chip beside the search). */
 const WEATHER = { provider: "open-meteo", condition: "clear", hourly: Array.from({ length: 24 }, (_, h) => ({ at: `2026-12-19T${String(h).padStart(2, "0")}:00:00`, condition: "clear", precipitation_mm: 0, temp_c: 20 })) };
 
-const ALL_OFF = { version: 2, features: Object.fromEntries(["mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent"].map((f) => [f, false])) };
+const ALL_OFF = { version: 2, features: Object.fromEntries(["mode", "sim", "live", "reminders", "push", "checkup", "nl_parse", "results", "split", "traffic_google", "groups", "agent", "place_search"].map((f) => [f, false])) };
 
 mkdirSync(SCREENS, { recursive: true });
 const server = await createServer({ root: ROOT, server: { port: PORT, strictPort: true }, logLevel: "error" });
 await server.listen();
-const browser = await chromium.launch();
+let browser;
+try {
+  browser = await chromium.launch();
+} catch {
+  browser = await chromium.launch({ channel: "chrome" });
+}
 let passed = 0;
 let failed = 0;
 
@@ -94,7 +99,9 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
-    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 18, "all 18 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1; alerts in sim-fixes-v1)");
+    // the server card renders after capabilities resolve: wait for it before counting (flaked at 390 px)
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^="feature-"][data-on="true"]').length >= 19, null, { timeout: 10000 }).catch(() => {});
+    assert.equal(await page.locator('[data-testid^="feature-"][data-on="true"]').count(), 19, "all 19 features on in mock (events, learning, discover, places added in integration-v2; navigation in ux-maps-v1; alerts in sim-fixes-v1; place_search in M4)");
 
     // Layout (spec 5, U3): the map fills the screen; the sheet is at the bottom on phones, a left panel on wide screens.
     const map = await page.getByTestId("trip-map").boundingBox();

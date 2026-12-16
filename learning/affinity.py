@@ -89,14 +89,23 @@ class LearnedPreferences:
             self._run(self.store)
             self._last = self._clock()
 
+    def rows(self) -> list[dict]:
+        """The place_stats rows, refreshed first when stale. The Gem Score (recommender/gem.py) reads these too, so
+        the shortlist and the schedule learn from the same numbers. Raises when the store fails."""
+
+        if self._last is None and self.refresh_s > 0 and self.store.last_run() is not None:
+            self._last = self._clock()  # a run already stored (the nightly job, another server) counts as fresh at start
+
+        if self._last is None or self._clock() - self._last >= self.refresh_s:
+            self.refresh()
+
+        return self.store.stats().get("place_stats", [])
+
     def bonuses(self) -> dict[str, float]:
         """poi_id -> preference bonus. A failing store is logged and treated as nothing learned: planning goes on."""
 
         try:
-            if self._last is None or self._clock() - self._last >= self.refresh_s:
-                self.refresh()
-
-            return place_affinity(self.store.stats().get("place_stats", []))
+            return place_affinity(self.rows())
         except Exception:
             logger.exception("Learned preferences unavailable; planning without them")
             return {}

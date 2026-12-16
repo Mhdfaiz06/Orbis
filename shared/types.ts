@@ -411,7 +411,7 @@ export interface Proposal {
 
 export type FeatureName =
   | "mode" | "sim" | "live" | "reminders" | "push" | "checkup" | "nl_parse" | "results" | "split"
-  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "places" | "navigation" | "alerts";
+  | "traffic_google" | "groups" | "agent" | "events" | "learning" | "discover" | "place_search" | "places" | "navigation" | "alerts";
 
 /** GET /api/capabilities (section 2). */
 export interface Capabilities {
@@ -569,15 +569,30 @@ export interface Health {
   itinerary_store_warning?: string | null;
 }
 
-/** GET /api/discover?itinerary_id= (proposed for Meenakshi's v3 work, not on any branch yet; docs/API_V2.md section 7):
- * places worth adding to this trip, best first. `reasons` are plain sentences from the data, never invented numbers. */
+/** Structured season/hazard badge returned by GET /api/discover (Task Guide 4 v3, section 5). */
+export interface DiscoverBadge {
+  kind: string;
+  text: string;
+  level: "ok" | "warn" | "danger";
+}
+
+/** GET /api/discover (Task Guide 4 v3, section 5): ranked, diversified place suggestions with grounded reasons. */
 export interface DiscoverItem {
+  poi?: {
+    poi_id: string;
+    name: string;
+    category: string;
+    lat: number;
+    lon: number;
+  };
   poi_id: string;
   name: string;
   category: string;
+  score?: number;
   reasons: string[];
-  /** Short labels such as "Season: Oct to Mar" or "Steep path". */
-  badges: string[];
+  badges: DiscoverBadge[];
+  source?: "trending" | "internet" | "similar";
+  in_trip?: boolean;
   hidden_gem: boolean;
   /** The day it fits best, when known. */
   day: number | null;
@@ -678,4 +693,60 @@ export interface PlaceReviewItem extends PlaceDetails {
   poi_id: string;
   raw: { source: string; payload: unknown; fetched_at: string }[];
   reviews: { action: string; fields: Record<string, unknown>; note: string; at: string }[];
+}
+
+/** GET /api/places/search?q=&lat=&lon= */
+export interface PlaceSearchItem {
+  google_place_id: string | null;
+  poi_key?: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
+  rating: number | null;
+  rating_count: number | null;
+  types: string[];
+}
+
+export interface PlaceSearchResponse {
+  results: PlaceSearchItem[];
+  source: "google" | "local" | string;
+}
+
+/** POST /api/places/import */
+export interface ImportedPlace {
+  poi_key: string;
+  poi_id?: string;
+  region: string;
+  name: string;
+  category: string;
+  latitude: number;
+  longitude: number;
+  google_place_id?: string | null;
+  osm_id?: string | null;
+  wikidata_id?: string | null;
+  sources?: string[];
+  opening_hours?: unknown;
+  visit_duration_minutes?: number;
+  entry_cost?: number;
+  season_note?: string | null;
+  confidence: "provisional" | "curated" | string;
+}
+
+export interface PlaceImportResponse {
+  poi: ImportedPlace;
+  confidence: "provisional" | "curated" | string;
+  defaulted: string[];
+}
+
+/** GET /api/places/{poi_key}/insights — missing fields are omitted, never zero. */
+export interface PlaceInsights {
+  rating?: number;
+  rating_count?: number;
+  source?: string;
+  fetched_at?: string;
+  season?: { month: number; demand_index: number }[];
+  hazard?: { month: number; level: "low" | "medium" | "high" | string }[];
+  trend?: "rising" | "steady" | "falling" | string;
+  peak_hours?: { weekday: number; hour: number; level: "low" | "medium" | "high" | string }[];
+  learned_visits?: number;
 }

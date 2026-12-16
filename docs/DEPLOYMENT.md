@@ -70,8 +70,8 @@ SIM_BACKEND_URL=http://localhost:8000
 SIM_CORS_ORIGINS=https://orbis.<yourdomain>
 SIM_CONTROL_TOKEN=<another long random>      # required header X-Sim-Token on /sim/control/*
 ```
-Database tables, once: `python scripts/apply_orbis_schema.py` (applies `schema_orbis.sql` and the events/learning
-schema, drops nothing, never prints the URL; `start-real.ps1` runs it too when Postgres is configured). Then
+Database tables, once: `python scripts/apply_orbis_schema.py` (applies `schema_orbis.sql`, the events/learning
+schema and `fetch_engine/schema.sql`: `fetched_pois`, `orbis_place_signals`, `orbis_place_season`; drops nothing, never prints the URL; `start-real.ps1` runs it too when Postgres is configured). Then
 `GET /api/health` must say `itinerary_store: postgres`, not `memory_fallback`.
 
 What turns on by itself (`GET /api/capabilities`): `mode` always; `sim` when the simulator answers the backend;

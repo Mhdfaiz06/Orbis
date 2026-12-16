@@ -18,8 +18,11 @@ import type {
   DiscoverItem,
   LearningSummary,
   PlaceDetails,
+  PlaceImportResponse,
+  PlaceInsights,
   PlaceReviewItem,
   PlacesBudget,
+  PlaceSearchResponse,
   MonitorStatus,
   NlParseResult,
   OkResult,
@@ -121,6 +124,12 @@ export interface RuntimeApi {
   refreshPlace(poiId: string): Promise<PlaceDetails>;
   /** GET /api/places/budget (spec 11): Google lookups this month. */
   getPlacesBudget(): Promise<PlacesBudget>;
+  /** GET /api/places/search?q=&lat=&lon= (capability `place_search`). */
+  searchPlaces(q: string, lat?: number, lon?: number): Promise<PlaceSearchResponse>;
+  /** POST /api/places/import: import a place from Google Places with provisional confidence. */
+  importPlace(googlePlaceId: string, region?: string): Promise<PlaceImportResponse>;
+  /** GET /api/places/{poi_key}/insights: signals, seasonal hazard/demand and learned stats. */
+  getPlaceInsights(poiKey: string): Promise<PlaceInsights>;
   /** GET /api/places/review (console). */
   getPlaceReview(): Promise<PlaceReviewItem[]>;
   /** POST /api/places/{poi_id}/review with X-Monitor-Token (console). */
@@ -183,6 +192,15 @@ export function createHttpRuntime(fetchFn: FetchLike = (input, init) => fetch(in
     getPlace: (id) => request<PlaceDetails>(`/api/places/${enc(id)}`),
     refreshPlace: (id) => post<PlaceDetails>(`/api/places/${enc(id)}/refresh`, {}),
     getPlacesBudget: () => request<PlacesBudget>("/api/places/budget"),
+    searchPlaces: (q, lat, lon) => {
+      const params = new URLSearchParams({ q });
+      if (typeof lat === "number" && Number.isFinite(lat)) params.set("lat", String(lat));
+      if (typeof lon === "number" && Number.isFinite(lon)) params.set("lon", String(lon));
+      return request<PlaceSearchResponse>(`/api/places/search?${params}`);
+    },
+    importPlace: (googlePlaceId, region = "munnar") =>
+      post<PlaceImportResponse>("/api/places/import", { google_place_id: googlePlaceId, region }),
+    getPlaceInsights: (poiKey) => request<PlaceInsights>(`/api/places/${enc(poiKey)}/insights`),
     getPlaceReview: () => request<PlaceReviewItem[]>("/api/places/review"),
     reviewPlace: (id, body, token) =>
       request<PlaceDetails>(`/api/places/${enc(id)}/review`, { method: "POST", body, headers: { "X-Monitor-Token": token } }),
