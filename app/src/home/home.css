@@ -265,8 +265,11 @@
   }
 }
 
-/* a dialog over the sheet takes the screen: the dock steps back */
-body.sheet-open .dock {
+/* a dialog over the sheet takes the screen: the dock, the floating Start and the "Starts ..." chip step back
+   (the chip sat on the dialog's title and first rows) */
+body.sheet-open .dock,
+body.sheet-open .start-fab,
+body.sheet-open .start-chip {
   visibility: hidden;
 }
 
