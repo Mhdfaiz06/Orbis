@@ -117,3 +117,14 @@ def test_a_day_no_place_answered_for_is_left_out():
     places = [place("t1", "Tea Museum", dates=("2026-12-18", "2026-12-19"))]
     reply, _ = run(places, [forecast("2026-12-18", (), paired=0)])  # the answer covers the first day only
     assert rain_by_trip(reply) == {"t1": {"2026-12-18": []}}
+
+
+def test_stateless_every_run_returns_the_current_windows_and_keeps_no_memory():
+    places = [place("t1", "Tea Museum")]
+    answers = [forecast("2026-12-18", (10,), paired=0)]
+
+    first, memory = run(places, answers)
+    second, memory_after = run(places, answers, memory)
+
+    assert first == second and rain_by_trip(second) == {"t1": {"2026-12-18": [["10:00", "11:00"]]}}
+    assert memory_after == {}  # nothing recorded: a failed apply in the backend is simply sent again next run

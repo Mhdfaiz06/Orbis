@@ -155,7 +155,8 @@ def resolve_update(monitor: MonitorService, stored, data: dict) -> dict:
         if not start.date() <= parsed_day <= end.date():
             raise UpdateError(f"{day} is not a day of this trip ({start.date()} to {end.date()}).")
 
-    if rain and weather_mode() != "mock":
+    # a dry report ({"YYYY-MM-DD": []}, what a stateless n8n sends for a clear day) is accepted in live mode too
+    if any(rain.values()) and weather_mode() != "mock":
         raise UpdateError("Reported rain can only be applied with WEATHER_MODE=mock; in live mode the forecast is used.")
 
     delay = None
