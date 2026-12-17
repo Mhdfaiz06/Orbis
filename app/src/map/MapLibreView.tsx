@@ -5,7 +5,7 @@ import { tokens } from "@shared/tokens";
 import maplibregl, { type GeoJSONSource, type Map as MlMap, type Marker } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
-import { RASTER_STYLE, STYLE_TIMEOUT_MS, vectorStyleUrl } from "./style";
+import { RASTER_STYLE, STYLE_TIMEOUT_MS, vectorStyleOptions, vectorStyleUrl } from "./style";
 import { currentTheme, useTheme } from "../shell/theme";
 import { DEFAULT_CENTRE, lineOf, type LonLat, type MapViewProps } from "./types";
 
@@ -64,13 +64,14 @@ export default function MapLibreView(props: MapViewProps) {
     if (!host.current) return;
     const m = new maplibregl.Map({
       container: host.current,
-      style: vectorStyleUrl(currentTheme()),
       center: [DEFAULT_CENTRE.lon, DEFAULT_CENTRE.lat],
       zoom: 11,
       attributionControl: { compact: true },
       fadeDuration: latest.current.reducedMotion ? 0 : 300,
     });
     map.current = m;
+    // set here, not in the constructor: only setStyle() takes transformStyle (the softened light base)
+    m.setStyle(vectorStyleUrl(currentTheme()), vectorStyleOptions(currentTheme()));
     let fellBack = false;
     const fallBack = (why: string) => {
       if (fellBack || ready.current) return;
@@ -177,7 +178,7 @@ export default function MapLibreView(props: MapViewProps) {
     const m = map.current;
     if (!m || shownTheme.current === theme) return;
     shownTheme.current = theme;
-    if (ready.current) m.setStyle(vectorStyleUrl(theme));
+    if (ready.current) m.setStyle(vectorStyleUrl(theme), vectorStyleOptions(theme));
   }, [theme]);
 
   // route, stops, colours

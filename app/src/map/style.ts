@@ -1,17 +1,29 @@
-// Map styles. Vector: OpenFreeMap "positron" (light) or "fiord" (dark) (free, no key, OpenStreetMap data; attribution shown), or any style URL in
+// Map styles. Vector: OpenFreeMap "liberty", softened (light) or "fiord" (dark) (free, no key, OpenStreetMap data; attribution shown), or any style URL in
 // VITE_MAP_STYLE_URL (e.g. a MapTiler style with its key: the key lives in .env, never in the code). If the vector
 // style does not load, MapLibre falls back to plain OpenStreetMap raster tiles.
 import type { StyleSpecification } from "maplibre-gl";
+import { softenStyle } from "@shared/mapStyle";
+import { tokens } from "@shared/tokens";
 
-// app/design.md 6: a muted, desaturated base so the teal route and the markers are the loudest things: OpenFreeMap
-// "positron" in light, "fiord" (navy) in dark. VITE_MAP_STYLE_URL / VITE_MAP_STYLE_URL_DARK override them.
-export const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
+// app/design.md 6: a muted, desaturated base so the teal route and the markers are the loudest things. Light: OpenFreeMap
+// "liberty" (parks, forest, tea estates, water, buildings) softened toward the page cream by softenStyle(); dark:
+// "fiord" (navy). VITE_MAP_STYLE_URL / VITE_MAP_STYLE_URL_DARK override them (a configured style is not softened).
+export const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 export const OPENFREEMAP_STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord";
 
 export function vectorStyleUrl(theme: "light" | "dark" = "light"): string {
   const env = import.meta.env as Record<string, string | undefined>;
   const configured = (theme === "dark" ? env.VITE_MAP_STYLE_URL_DARK : env.VITE_MAP_STYLE_URL)?.trim();
   return configured || (theme === "dark" ? OPENFREEMAP_STYLE_DARK : OPENFREEMAP_STYLE);
+}
+
+/** setStyle() options for the light base: liberty's colours softened once fetched, before the map draws them. */
+export function vectorStyleOptions(theme: "light" | "dark" = "light") {
+  if (theme === "dark" || vectorStyleUrl(theme) !== OPENFREEMAP_STYLE) return {};
+  return {
+    transformStyle: (_prev: StyleSpecification | undefined, next: StyleSpecification) =>
+      softenStyle(next as StyleSpecification & { layers: { id: string; type: string }[] }, { toward: tokens.color.page }),
+  };
 }
 
 export const RASTER_STYLE: StyleSpecification = {
