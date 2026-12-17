@@ -17,7 +17,7 @@ from .groups.store import make_trip_store
 from .live import LiveService
 from .monitor import config as monitor_config
 from .monitor.graph import run_check
-from .monitor.routes import router as monitor_router
+from .monitor.routes import _now as monitor_now, router as monitor_router
 from .monitor.service import MonitorService
 from .monitor.store import make_monitor_store
 from .config import REPO_ROOT, get_settings
@@ -26,6 +26,7 @@ from .events.routes import router as events_router
 from .events.store import make_event_store
 from learning.affinity import LearnedPreferences
 from .monitor.loop import MonitorLoop
+from .monitor.n8n_bridge import N8nSync
 from .reminders.routes import ReminderDispatcher
 from .reminders.routes import router as reminders_router
 from .places.routes import router as places_router
@@ -102,9 +103,11 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.monitor_loop.start()  # MONITOR_AUTORUN=false leaves it off
+        app.state.n8n_sync.start()  # only when N8N_WEBHOOK_URL is set
         try:
             yield
         finally:
+            app.state.n8n_sync.stop()
             app.state.monitor_loop.stop()
 
     app = FastAPI(
@@ -156,6 +159,8 @@ def create_app() -> FastAPI:
         app.state.places.sweep_daily()  # delete Google content past the terms maximum
 
     app.state.monitor_loop.after_step = _after_step
+    # backend -> n8n Cloud webhook every N8N_SYNC_MINUTES (outbound only, no tunnel); n8n replies with rain windows
+    app.state.n8n_sync = N8nSync(app.state.monitor, app.state.monitor_loop, lambda: monitor_now(app.state.monitor))
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
     # plans lean towards places past travellers kept visiting, away from ones they kept removing (learning/affinity.py)
     app.state.planner.learned = LearnedPreferences(app.state.events)

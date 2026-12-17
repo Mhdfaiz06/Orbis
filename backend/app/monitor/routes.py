@@ -175,6 +175,44 @@ def monitor_targets(request: Request, itinerary_id: Optional[str] = Query(None, 
     return {"now": now.replace(microsecond=0).isoformat(), "targets": targets, "fetches": flatten(targets)}
 
 
+def get_n8n_sync(request: Request):
+    from .n8n_bridge import N8nSync
+
+    syncer = getattr(request.app.state, "n8n_sync", None)
+
+    if syncer is None:
+        monitor = get_monitor(request)
+        syncer = request.app.state.n8n_sync = N8nSync(monitor, get_loop(request), lambda: _now(monitor))
+
+    return syncer
+
+
+@router.post("/api/monitor/n8n-sync")
+def n8n_sync_now(request: Request, x_monitor_token: Optional[str] = Header(None)):
+    """Send the watched places to the n8n Cloud webhook now and hand its rain windows to the agent.
+
+    Returns {sent, results, agent: [{trip_id, status}], error} (or {sent: 0, results: 0, skipped} with no trips)."""
+
+    denied = token_error(x_monitor_token, "the n8n sync")
+
+    if denied is not None:
+        return denied
+
+    return get_n8n_sync(request).run()
+
+
+@router.get("/api/monitor/n8n-sync/last")
+def n8n_sync_last(request: Request, x_monitor_token: Optional[str] = Header(None)):
+    """The last n8n sync result and when it ran (wall time)."""
+
+    denied = token_error(x_monitor_token, "the n8n sync")
+
+    if denied is not None:
+        return denied
+
+    return get_n8n_sync(request).last()
+
+
 @router.post("/api/itineraries/{itinerary_id}/check", response_model=CheckOut)
 def check_itinerary_now(itinerary_id: str, monitor: MonitorService = Depends(get_monitor)):
     try:

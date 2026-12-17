@@ -87,6 +87,7 @@ export const STAGES: [string, string, string][] = [
   ["monitor.notify", "Store proposal", "The proposal waits for the traveller's Accept or Decline."],
   ["monitor.accept", "Accept proposal", "The previewed plan becomes a new version from the monitor."],
   ["monitor.decline", "Decline proposal", "The proposal is closed and not made again."],
+  ["n8n.sync", "n8n weather sync", "The backend sends the watched places to the n8n Cloud webhook; its rain windows go to the agent."],
   ["agent.update", "Environmental update", "An outside report (closure, rain, delay) sent to the agent."],
   ["agent.impact", "Impact analyzer", "Which stops of the trip the report touches, by place and time."],
   ["agent.constraints", "Constraint generator", "Remove, avoid, reopen, avoid rain or shift for a delay."],
