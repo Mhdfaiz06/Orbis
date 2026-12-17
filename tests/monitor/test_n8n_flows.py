@@ -8,7 +8,7 @@ import pytest
 
 N8N = Path(__file__).resolve().parents[2] / "monitor" / "n8n"
 FLOWS = sorted(N8N.glob("*.json"))
-TRIGGERS = ("n8n-nodes-base.scheduleTrigger", "n8n-nodes-base.manualTrigger")
+TRIGGERS = ("n8n-nodes-base.scheduleTrigger", "n8n-nodes-base.manualTrigger", "n8n-nodes-base.webhook")
 
 
 def load(name):

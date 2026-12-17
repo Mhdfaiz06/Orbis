@@ -4,7 +4,7 @@
     {
       "parameters": {
         "httpMethod": "POST",
-        "path": "1c9e1c01-f7f8-419b-9618-82f5e6f6d51a",
+        "path": "orbis-weather",
         "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
@@ -17,11 +17,11 @@
         0
       ],
       "id": "f623d80a-5d5e-46b7-932b-974c0fca9458",
-      "webhookId": "1c9e1c01-f7f8-419b-9618-82f5e6f6d51a",
+      "webhookId": "orbis-weather",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "MqbMF2phYcDabO4d",
-          "name": "Header Auth account"
+          "id": "",
+          "name": "Orbis monitor token"
         }
       }
     },
@@ -111,7 +111,6 @@
       "id": "9bf41817-4015-45f0-bf53-1832fc6adcef"
     }
   ],
-  "pinData": {},
   "connections": {
     "From backend": {
       "main": [
@@ -158,16 +157,9 @@
       ]
     }
   },
-  "active": true,
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "timezone": "Asia/Kolkata"
   },
-  "versionId": "374e351b-dde7-4a44-aca4-e023e44c1475",
-  "meta": {
-    "instanceId": "e267cefa5fa91a80dad9ec21bbefc89d40bdb21d6eb754c52ca8138637730cc2"
-  },
-  "nodeGroups": [],
-  "id": "tnxPkSQN8INHWtQJ",
-  "tags": []
+  "active": false
 }
