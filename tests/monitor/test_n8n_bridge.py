@@ -122,3 +122,14 @@ def test_sync_thread_starts_only_with_a_webhook_url(client, monkeypatch):
     assert syncer.start() is True and syncer.running
     syncer.stop()
     assert not syncer.running
+
+
+def test_live_weather_mode_skips_the_sync_without_calling_n8n(client, trip, monkeypatch):
+    fake = use(monkeypatch, FakeWebhook({"results": []}))
+    monkeypatch.setenv("WEATHER_MODE", "live")
+
+    body = client.post(URL, headers=AUTH).json()
+
+    assert body == {"sent": 0, "results": 0, "skipped": n8n_bridge.LIVE_SKIP}
+    assert fake.calls == []
+    assert n8n_bridge.N8nSync(None, None, lambda: None).start() is False  # no thread in live mode

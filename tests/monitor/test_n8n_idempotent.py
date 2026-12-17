@@ -62,14 +62,16 @@ def test_a_dry_day_clears_rain_reported_earlier(client, monitor, trip, monkeypat
     assert monitor.mock_rain[day] == []
 
 
-def test_a_dry_report_is_accepted_in_live_weather_mode_but_rain_is_not(client, trip, monkeypatch):
+def test_the_agent_accepts_a_dry_report_in_live_weather_mode_but_not_rain(client, trip, monkeypatch):
+    # the bridge itself skips in live mode (test_n8n_bridge); an outside caller may still send a dry day
     iid = trip["itinerary_id"]
     day = trip["days"][0]["date"]
     monkeypatch.setenv("WEATHER_MODE", "live")
 
-    dry = {"trip_id": iid, "environmental_data": {"weather": {"rain": {day: []}}}}
-    assert sync(client, monkeypatch, [dry])["agent"][0]["status"] != "error"
+    def send(windows):
+        return client.post("/api/agent/environmental-update", headers=AUTH,
+                           json={"trip_id": iid, "environmental_data": {"weather": {"rain": {day: windows}}}})
 
-    wet = {"trip_id": iid, "environmental_data": {"weather": {"rain": {day: [["10:00", "12:00"]]}}}}
-    out = sync(client, monkeypatch, [wet])["agent"][0]
-    assert out["status"] == "error" and "WEATHER_MODE=mock" in out["error"]
+    assert send([]).status_code == 200
+    wet = send([["10:00", "12:00"]])
+    assert wet.status_code == 422 and "WEATHER_MODE=mock" in wet.json()["error"]["message"]

@@ -98,6 +98,17 @@ powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -QuickTunnel   # 
 It opens one window per program and prints `/api/health`, `/api/capabilities` and `/api/mode`. Bash: `bash scripts/start-all.sh [--demo] [--no-tunnel] [--quick-tunnel]` (logs in `logs/`).
 Offline fallback (no internet): `start-all.ps1 -Demo -NoTunnel`, then open `http://localhost:8000/` on the laptop.
 
+### n8n weather: a demo feature, mock weather only
+
+The n8n weather webhook (`monitor/n8n/orbis_weather_webhook.json`) is for the **demo**, not for real use:
+- It needs `WEATHER_MODE=mock` on the backend. The agent writes n8n's rain into the *mock* forecast the monitor reads.
+- In mock mode the app's **weather chip shows mock weather**: `/api/weather` answers `MOCK_WEATHER` (default `clear`)
+  for every place and hour. It does not show the rain n8n reported; the rain shows as the monitor's proposal banner.
+  Do not run mock mode on a server travellers use for live weather.
+- With `WEATHER_MODE=live` (real use, section 3) the backend skips the n8n sync without calling n8n (the sync thread
+  does not start) because the monitor already reads the same Open-Meteo forecast cells itself. Leave
+  `N8N_WEBHOOK_URL` unset there.
+
 ## 6. Security
 
 - `SIM_CONTROL_TOKEN` set in real use; the app's drawer and the simulator panel ask for the key once and keep it on

@@ -9,8 +9,11 @@ Use these workflows for Telegram notifications or an outside schedule.
 
 `GET /api/monitor/targets` lists each place with the same Open-Meteo fields (`hourly`, `timezone`) and the same
 place grid as the per-stop weather chip (`backend/app/conditions/weather.py`), so both read the same forecast cells.
-The weather workflow needs `WEATHER_MODE=mock` on the backend; in that mode the app's weather chip shows the mocked
-weather too, so do not run it against a server travellers use for live weather.
+**The weather workflows are demo features and need `WEATHER_MODE=mock` on the backend.** The agent writes n8n's rain
+into the mock forecast the monitor reads. In mock mode the app's weather chip shows mock weather (`MOCK_WEATHER`,
+default `clear`, for every place and hour), not the rain n8n reported; that rain shows as the proposal banner. Do not
+run mock mode on a server travellers use for live weather. With `WEATHER_MODE=live` the backend skips the webhook sync
+without calling n8n: the monitor already reads the same Open-Meteo forecast itself.
 
 | File | What it does |
 |---|---|

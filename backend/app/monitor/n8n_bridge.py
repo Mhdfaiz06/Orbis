@@ -9,6 +9,10 @@ rain windows per trip:
 Each result goes through the same function as POST /api/agent/environmental-update (called directly, no HTTP), so
 the agent proposes a replan and nothing changes until the traveller accepts. An empty `results` means no change.
 `sync()` never raises: a network error or a non-2xx reply comes back as `error`.
+
+Mock weather only. The agent applies reported rain only with WEATHER_MODE=mock (it is written into the mock forecast
+the monitor reads). With WEATHER_MODE=live the monitor already reads the same Open-Meteo cells itself, so the sync is
+skipped without calling n8n and the thread does not start.
 """
 
 from __future__ import annotations
@@ -23,12 +27,14 @@ import httpx
 
 from ..observability import span, trace
 from . import config
+from ..conditions.weather import weather_mode
 from .targets import fetch_targets, flatten
 
 logger = logging.getLogger(__name__)
 
 TIMEOUT_S = 90.0
 FIRST_RUN_DELAY_S = 30.0
+LIVE_SKIP = "WEATHER_MODE is live: the monitor reads the Open-Meteo forecast itself; n8n rain is for mock mode."
 
 
 def webhook_url() -> str:
@@ -81,6 +87,11 @@ def sync(monitor, loop, now: datetime, *, url: Optional[str] = None, token: Opti
 
     with trace():
         with span("n8n.sync", component="monitor", input={"now": _iso(now)}) as s:
+            if weather_mode() != "mock":
+                result = {"sent": 0, "results": 0, "skipped": LIVE_SKIP}
+                s.output = result
+                return result
+
             try:
                 ids = loop.active_ids(now)
                 targets = fetch_targets(monitor.repository, ids, now)
@@ -180,6 +191,9 @@ class N8nSync:
 
     def start(self) -> bool:
         if not webhook_url():
+            return False
+        if weather_mode() != "mock":
+            logger.info("n8n sync not started: %s", LIVE_SKIP)
             return False
         if self.running:
             return True
