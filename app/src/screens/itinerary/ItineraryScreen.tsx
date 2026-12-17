@@ -377,7 +377,11 @@ function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, on
           />
           <Facts
             className="stop-meta small muted"
-            items={[visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known", visit.locked && "Locked"]}
+            items={[
+              visit.entry_cost_known ? (visit.entry_cost > 0 ? `${rupees(visit.entry_cost)} entry` : "Free entry") : "Entry fee not known",
+              visit.popular_with_travellers && <span data-testid="stop-popular">Popular with travellers</span>,
+              visit.locked && "Locked",
+            ]}
           />
         </div>
         {!readOnly && (

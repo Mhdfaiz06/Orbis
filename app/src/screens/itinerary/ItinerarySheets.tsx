@@ -46,6 +46,11 @@ export function StopSheet({ editor, itinerary, visit, day, onClose, showPlace = 
             items={[`Day ${day}`, <span className="mono">{visit.arrival} to {visit.departure}</span>, categoryLabel(visit.category)]}
           />
           {showPlace && <PlaceDetails poiId={visit.poi_id} date={itinerary.days.find((d) => d.day === day)?.date ?? itinerary.days[0].date} />}
+          {visit.popular_with_travellers && (
+            <p className="small" data-testid="stop-popular-why">
+              Popular with travellers: people on past Orbis trips kept visiting {visit.name}, so the plan gave it a little more weight.
+            </p>
+          )}
           {visit.locked && <p className="small">This stop is locked, so it cannot be moved or removed.</p>}
           <button type="button" className="menu-item" onClick={() => remove(true)} disabled={visit.locked} data-testid="action-replace">
             Replace with another place

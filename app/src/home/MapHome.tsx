@@ -1,7 +1,7 @@
 // The home screen IS the map (docs/webapp/5_MAPS_UX_PROMPT.md "Screen model"): the trip's day drawn full screen, a
 // floating top bar (Where to? / clock / Live-Simulation / More) and a bottom sheet whose sections are the old screens
 // (Plan, Itinerary, Trip, Group, More). Old routes (#/plan, #/trip, ...) open the matching section and become #/.
-import { useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { tokens } from "@shared/tokens";
 import { datePart, timePart } from "@shared/clock";
 import type { FeatureName } from "@shared/types";
@@ -86,7 +86,15 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   const clockSpeed = mode === "sim" && simClock ? simClock.clock.speed : 1;
   const today = itinerary?.days.find((d) => d.date === datePart(now)) ?? null;
   const [stopMode, setStopMode] = useStopMode();
-  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed, stopMode });
+  const markVisited = useCallback(
+    (poiId: string, dayNo: number) => {
+      void editor.commit({ op: "mark_status", day: dayNo, poi_id: poiId, status: "completed" }, { showDiff: false }).then((r) => {
+        if (!r.ok) console.warn(`Could not record the visit to ${poiId}: ${r.message ?? "unknown error"}`);
+      });
+    },
+    [editor],
+  );
+  const nav = useNavigation({ itinerary, day: today, mode, simulator, clockSpeed, stopMode, onArrived: markVisited });
   // Simulation: the parked or driving vehicle is "you are here" on the map (spec 8)
   const simCar = useSimVehicle(mode === "sim" && !nav.active ? simulator : null);
   const [homeNote, setHomeNote] = useState<string | null>(null);
@@ -257,7 +265,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           onOverview={today && itinerary ? () => setOverview(true) : undefined}
         />
       )}
-      {nav.active && nav.arrival && !nav.leg && (
+      {nav.active && nav.arrival && !nav.leg && !overview && ( /* the route overview, once opened, has the bottom of the screen */
         <ArrivalCard
           arrival={nav.arrival}
           now={timePart(now)}
@@ -275,6 +283,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           onNext={() => void nav.next()}
           onStay={() => void nav.stay(15)}
           onEnd={nav.end}
+          onOverview={today && itinerary ? () => setOverview(true) : undefined}
         />
       )}
       {nav.active && overview && today && itinerary && (
@@ -284,7 +293,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           nextId={nav.leg?.to_poi_id ?? null}
           onClose={() => setOverview(false)}
           onRerouted={() => {
-            void nav.resend();
+            nav.resendAfterChange(); // once the new day has rendered: the car must not get the old order
             setRouteNote("Route changed. The drive follows the new order.");
           }}
           onPreview={setOverviewStops}

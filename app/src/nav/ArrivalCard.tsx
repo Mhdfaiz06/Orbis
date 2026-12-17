@@ -18,9 +18,11 @@ interface Props {
   onNext: () => void;
   onStay: () => void;
   onEnd: () => void;
+  /** Open the route overview (the card covers the bottom bar and its button while at a stop). */
+  onOverview?: () => void;
 }
 
-export default function ArrivalCard({ arrival, now, summary, simulated, stopMode, onStopMode, onNext, onStay, onEnd }: Props) {
+export default function ArrivalCard({ arrival, now, summary, simulated, stopMode, onStopMode, onNext, onStay, onEnd, onOverview }: Props) {
   if (!arrival.next) {
     return (
       <section className="arrival-card" role="status" data-testid="arrival-card" data-last="true">
@@ -65,6 +67,11 @@ export default function ArrivalCard({ arrival, now, summary, simulated, stopMode
         <button type="button" className="button" onClick={onEnd} data-testid="arrival-end">
           End trip
         </button>
+        {onOverview && (
+          <button type="button" className="button button-text" onClick={onOverview} data-testid="arrival-overview">
+            Rest of today
+          </button>
+        )}
       </div>
       {simulated && onStopMode && (
         <label className="small arrival-mode">

@@ -280,7 +280,8 @@ def build_shortlist(user_preferences: dict, pois: list[dict]) -> Shortlist:
         weather = calculate_weather_score(
             user_preferences["weather_condition"], poi["indoor"], poi["outdoor"]
         )
-        pop = popularity(poi)
+        # learned_bonus: what past trips taught (learning/affinity.py); a place travellers keep visiting ranks up
+        pop = popularity(poi) + float(poi.get("learned_bonus", 0.0))
         score = relevance + weather + pop - distance / SHORTLIST_DISTANCE_DECAY_KM
         scored.append((score, poi["poi_id"], poi, relevance, pop))
 

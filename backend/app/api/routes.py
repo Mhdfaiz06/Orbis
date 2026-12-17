@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ from recommender.group import fits
 from recommender.nl_preferences import gemini_nl, parse_preferences
 
 from ..config import REPO_ROOT, get_settings
+from ..events.from_edits import events_for_edit
 from ..live import LiveService, LiveSimConflictError
 from ..observability import get_trace_store, record_span, span, trace
 from ..scheduling.group_split import MAX_WANTED, ORIGIN, Subgroup, plan_split_and_meet
@@ -135,6 +136,7 @@ def itinerary_out(
                 status=v.status.value,
                 recommendation_score=scores.get(v.poi.id, 0.0),
                 reason=stored.reasons.get(v.poi.id, ""),
+                popular_with_travellers=v.poi.id in stored.popular,
                 added_by=v.added_by,
                 notes=stored.notes.get(v.poi.id),
                 place_data=((stored.selection or {}).get("place_data") or {}).get(v.poi.id),
@@ -302,13 +304,17 @@ def _v1_error(e: Exception) -> JSONResponse:
 
 
 @router.post("/api/itineraries/{itinerary_id}/edit", response_model=EditResponse, response_model_by_alias=True)
-def edit_itinerary(itinerary_id: str, body: EditRequest, editor: EditService = Depends(get_editor)):
+def edit_itinerary(itinerary_id: str, body: EditRequest, request: Request, editor: EditService = Depends(get_editor),
+                   x_install_id: Optional[str] = Header(None)):
     op = body.model_dump(exclude={"base_version", "commit"}, exclude_none=True)
 
     try:
         result = editor.edit(itinerary_id, op, body.base_version, body.commit)
     except Exception as e:
         return _v1_error(e)
+
+    if result.status == "applied":
+        _record_edit_events(request, itinerary_id, op, x_install_id)
 
     stored = result.stored
     return EditResponse(
@@ -322,6 +328,26 @@ def edit_itinerary(itinerary_id: str, body: EditRequest, editor: EditService = D
         suggestions=result.suggestions,
         trace_id=result.trace_id,
     )
+
+
+def _record_edit_events(request: Request, itinerary_id: str, op: dict, install_id: Optional[str]) -> None:
+    """Feed the learning job (learning/aggregate.py) from an applied edit. The edit has already been saved, so a store
+    failure is logged, not returned: the traveller's change must not fail because statistics could not be written."""
+
+    store = getattr(request.app.state, "events", None)
+    runtime = getattr(request.app.state, "runtime", None)
+
+    if store is None:
+        return
+
+    try:
+        now = runtime.now() if runtime is not None else datetime.now()
+        events = events_for_edit(op, itinerary_id, now, bool(runtime and runtime.is_sim), install_id)
+
+        if events:
+            store.add_events(events, [])
+    except Exception:
+        logger.exception("Could not record trip events for an edit of %s", itinerary_id)
 
 
 @router.get("/api/itineraries/{itinerary_id}/suggestions", response_model=SuggestionsResponse)

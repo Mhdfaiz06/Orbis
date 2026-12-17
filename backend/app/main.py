@@ -24,6 +24,7 @@ from .config import REPO_ROOT, get_settings
 from .events.learning_routes import router as learning_router
 from .events.routes import router as events_router
 from .events.store import make_event_store
+from learning.affinity import LearnedPreferences
 from .monitor.loop import MonitorLoop
 from .reminders.routes import ReminderDispatcher
 from .reminders.routes import router as reminders_router
@@ -156,6 +157,8 @@ def create_app() -> FastAPI:
 
     app.state.monitor_loop.after_step = _after_step
     app.state.events = make_event_store(store_kind, os.getenv("DATABASE_URL"))
+    # plans lean towards places past travellers kept visiting, away from ones they kept removing (learning/affinity.py)
+    app.state.planner.learned = LearnedPreferences(app.state.events)
     app.state.places = PlaceDetailsService(
         _poi_lookup(settings), usage_store,
         budget=Budget(make_ledger(store_kind, os.getenv("DATABASE_URL"))),

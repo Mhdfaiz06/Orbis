@@ -46,6 +46,12 @@ from .routing import START_ID, DayRoute, Point, Router, get_router
 
 logger = logging.getLogger(__name__)
 
+# A learned bonus this high (of +-2, learning/affinity.py) puts a shortlisted place in the schedule's candidates.
+LEARNED_CANDIDATE_MIN = 1.0
+# ...and this high marks it "Popular with travellers" in the app (a nudge of a quarter of the maximum or more).
+POPULAR_MIN_BONUS = 0.5
+POPULAR_REASON = "Popular with travellers: often visited on past Orbis trips."
+
 SNAPSHOT_KEYS = ("windows", "closed_weekdays", "hours_source", "hours_verified", "hours_fetched_at", "status",
                  "status_source", "rating", "rating_count", "tags")
 
@@ -317,6 +323,8 @@ class PlannerService:
         )
         # Hard rule 0: the one clock (RuntimeState.now in the app: Kerala time in Live, simulator time in Simulation).
         self.clock: Callable[[], datetime] = datetime.now
+        # What past trips taught (learning/affinity.LearnedPreferences, set by main.py): .bonuses() -> poi_id -> bonus
+        self.learned = None
 
     def with_floor(self, request, strict: bool = False):
         """`request` with `not_before` = now rounded up to 5 minutes when the trip runs today (hard rule 0).
@@ -506,6 +514,21 @@ class PlannerService:
     # Set by main.py to PlaceDetailsService.planning (spec 11); None = the data file only.
     place_facts = None
 
+    def _with_learned(self, pois: list[dict]) -> tuple[list[dict], dict[str, float]]:
+        """Copies of `pois` with `learned_bonus` set where past trips taught something, and that poi_id -> bonus map."""
+
+        if self.learned is None:
+            return pois, {}
+
+        bonuses = self.learned.bonuses()
+        present = {p["poi_id"] for p in pois}
+        learned = {k: v for k, v in sorted(bonuses.items()) if k in present}
+
+        if not learned:
+            return pois, {}
+
+        return [{**p, "learned_bonus": learned[p["poi_id"]]} if p["poi_id"] in learned else p for p in pois], learned
+
     def _with_place_facts(self, pois: list[dict]) -> tuple[list[dict], dict[str, str], dict[str, dict]]:
         if self.place_facts is None:
             return pois, {}, {}
@@ -551,11 +574,13 @@ class PlannerService:
                 poi_data = [p for p in self._load_pois(region) if p["poi_id"] not in exclude_ids]
                 # spec 11: stored place facts (hours, status, rating) shape the candidates; never a Google call here
                 poi_data, closed_ids, place_facts = self._with_place_facts(poi_data)
+                poi_data, learned = self._with_learned(poi_data)
                 s.output = {
                     "count": len(poi_data),
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
                     "excluded": sorted(exclude_ids),
                     "closed": closed_ids,
+                    "learned": learned,
                 }
 
             def recommender_span(name, input):
@@ -606,6 +631,25 @@ class PlannerService:
                             )
                         )
 
+                # A shortlisted place past travellers clearly favour competes in the schedule even when the
+                # recommender did not rank it; its preference score carries the learned bonus (to_scheduler_poi).
+                ranked_ids = {p.id for p in pois}
+                learned_added = []
+
+                for row in selection.shortlist.pois:
+                    poi_id = row["poi_id"]
+
+                    if learned.get(poi_id, 0.0) >= LEARNED_CANDIDATE_MIN and poi_id not in ranked_ids:
+                        pois.append(
+                            to_scheduler_poi(
+                                lookup[poi_id],
+                                reserve_recommendation(lookup[poi_id], preferences.budget),
+                                start_date=request.start_date,
+                                number_of_days=request.number_of_days,
+                            )
+                        )
+                        learned_added.append(poi_id)
+
                 for p in pois:
                     if p.id in boosts:
                         p.preference_score += boosts[p.id] * 10  # recommendation scores are 0-10
@@ -638,6 +682,7 @@ class PlannerService:
                     "category_capped": selection.capped_ids,
                     "per_day_budget": request.budget,
                     "boosted": boosts,
+                    "learned_added": learned_added,
                 }
 
             origin = Point(START_ID, *(start or self.settings.start_location))
@@ -710,7 +755,9 @@ class PlannerService:
                     **{p.id: reserve_recommendation(lookup[p.id], preferences.budget).reason for p in reserve},
                     **{pid: "Added so every member of the group has a stop they like." for pid in boosts},
                     **{r.poi_id: r.reason for r in recommendations.recommended_places},
+                    **{pid: POPULAR_REASON for pid in learned_added},
                 },
+                popular={pid for pid, bonus in learned.items() if bonus >= POPULAR_MIN_BONUS},
                 trip_budget=preferences.budget,
                 violations=violations,
                 warnings=plan_warnings + list(result.warnings),

@@ -16,7 +16,7 @@ if (!existsSync(`${APP}dist/index.html`)) {
   process.exit(0);
 }
 
-const backend = await startBackend(PORT);
+const backend = await startBackend(PORT, { LEARN_REFRESH_S: "0" }); // plans read new trip events at once
 if (!backend.base) {
   console.log(`SKIP  ${backend.reason}`);
   process.exit(0);
@@ -117,6 +117,30 @@ try {
     },
     { allowFailedLoads: true }, // the two expected 404 loads; script errors still fail the check
   );
+
+  // Last: it teaches the server that travellers visit every Munnar place, which changes later plans.
+  await check("learning: places past travellers kept visiting say \"Popular with travellers\" on the card and in the sheet", async (page, context) => {
+    await stubTiles(context);
+    const pois = await (await fetch(`${backend.base}/api/pois?region=munnar`)).json();
+    const ts = new Date().toISOString();
+    const events = pois.flatMap((p) => [0, 1, 2, 3, 4].map((n) => ({ install_id: `e2e-${n}`, type: "stop_visited", itinerary_id: `e2e-${n}`, poi_key: p.poi_id, ts })));
+    for (let i = 0; i < events.length; i += 50) {
+      const r = await fetch(`${backend.base}/api/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ events: events.slice(i, i + 50) }) });
+      assert.equal(r.status, 202, "events accepted");
+    }
+
+    await page.goto(`${backend.base}/`);
+    await page.getByTestId("plan-submit").click();
+    await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+    await raiseItinerary(page);
+    await page.getByTestId("itinerary").waitFor();
+    const first = page.getByTestId("day-list-1").locator(".stop-card").first();
+    await first.getByTestId("stop-popular").waitFor();
+    assert.equal((await first.getByTestId("stop-popular").textContent()).trim(), "Popular with travellers");
+    await first.getByTestId("stop-actions").click();
+    await page.getByTestId("stop-sheet").getByTestId("stop-popular-why").waitFor();
+    await noOverflow(page);
+  });
 } finally {
   await browser.close();
   backend.stop();

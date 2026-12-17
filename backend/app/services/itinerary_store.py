@@ -59,6 +59,8 @@ class StoredItinerary:
     session_prefs: dict = field(default_factory=dict)
     rejected: set[str] = field(default_factory=set)
     trip_code: Optional[str] = None
+    # places past travellers favour (learning/affinity.py) at plan time: the app says "Popular with travellers"
+    popular: set[str] = field(default_factory=set)
 
 
 # serialisation
@@ -89,6 +91,7 @@ def payload_to_dict(stored: StoredItinerary) -> dict:
         "session_prefs": stored.session_prefs,
         "rejected": sorted(stored.rejected),
         "trip_code": stored.trip_code,
+        "popular": sorted(stored.popular),
     }
 
 
@@ -112,6 +115,7 @@ def from_dicts(payload: dict, assets: Optional[dict] = None) -> StoredItinerary:
         itinerary=ser.itinerary_from_dict(payload["itinerary"]),
         pois=[ser.poi_from_dict(p) for p in payload["pois"]],
         reasons=dict(payload["reasons"]),
+        popular=set(payload.get("popular") or ()),
         trip_budget=payload["trip_budget"],
         violations=list(payload["violations"]),
         warnings=list(payload["warnings"]),
