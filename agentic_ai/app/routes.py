@@ -1,18 +1,24 @@
 """Agent routes: send an environmental update, get the agent's run back.
 
-POST /api/agent/environmental-update   (also /environmental-update, the prototype's path)
+POST /api/agent/environmental-update   (also /environmental-update, the prototype's path); X-Monitor-Token required
+POST /api/itineraries/{id}/report-closure   the traveller reports one of their own stops closed; no token
 GET  /api/agent/graph                  nodes and edges, for the docs and the Pipeline page
+
+Outside reports (n8n, scripts) can change what the monitor believes about any trip (closures, rain, delays), so they
+need the monitor token: 503 when MONITOR_TOKEN is not set on the server, 401 when it is missing or wrong. The n8n
+webhook bridge (backend/app/monitor/n8n_bridge.py) calls `environmental_update()` in-process and needs no header.
+The traveller's own report is narrower: a closure of a stop in that trip only, like "I'm running late".
 """
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
 
 from backend.app.api.routes import _error_body
-from backend.app.monitor.routes import _error, _now, proposal_out
+from backend.app.monitor.routes import _error, _now, proposal_out, token_error
 from backend.app.monitor.service import MonitorService
 from backend.app.observability import span, trace
 
@@ -82,10 +88,45 @@ def environmental_update(body: EnvironmentalUpdateIn, monitor: MonitorService = 
         return _error(e)
 
 
-router.add_api_route("/api/agent/environmental-update", environmental_update, methods=["POST"],
-                     summary="Apply an environmental update and propose a replan (consent-gated)")
-router.add_api_route("/environmental-update", environmental_update, methods=["POST"],
-                     summary="Prototype path; same as /api/agent/environmental-update")
+def environmental_update_route(body: EnvironmentalUpdateIn, monitor: MonitorService = Depends(get_monitor),
+                               x_monitor_token: Optional[str] = Header(None)):
+    """An outside report (n8n, a script): needs X-Monitor-Token. The token is compared, never logged or echoed."""
+
+    denied = token_error(x_monitor_token, "the environmental-update agent")
+
+    if denied is not None:
+        return denied
+
+    return environmental_update(body, monitor)
+
+
+router.add_api_route("/api/agent/environmental-update", environmental_update_route, methods=["POST"],
+                     summary="Apply an environmental update and propose a replan (consent-gated; X-Monitor-Token)")
+router.add_api_route("/environmental-update", environmental_update_route, methods=["POST"],
+                     summary="Prototype path; same as /api/agent/environmental-update (X-Monitor-Token)")
+
+
+class ClosureReportIn(BaseModel):
+    poi_id: str = Field(..., description="A stop of this trip (head version)")
+    reason: Optional[str] = Field(None, max_length=200, description="What the traveller saw, e.g. 'Closed for repairs'")
+
+
+@router.post("/api/itineraries/{itinerary_id}/report-closure")
+def report_closure(itinerary_id: str, body: ClosureReportIn, monitor: MonitorService = Depends(get_monitor)):
+    """The traveller reports one of their own stops closed: the same agent, limited to that one closure. No token,
+    like POST /api/itineraries/{id}/delay; a proposal still changes nothing until the traveller accepts it."""
+
+    try:
+        stops = {a["id"] for a in summarise(monitor.repository.get(itinerary_id))["activities"]}
+    except Exception as e:
+        return _error(e)
+
+    if body.poi_id not in stops:
+        return _error_body(422, "validation", f"{body.poi_id} is not a stop of this trip.")
+
+    closure = {"poi_id": body.poi_id, "status": "closed", "reason": (body.reason or "").strip() or "Reported closed"}
+    return environmental_update(EnvironmentalUpdateIn(trip_id=itinerary_id,
+                                                      environmental_data={"closures": [closure]}), monitor)
 
 
 @router.get("/api/agent/graph")

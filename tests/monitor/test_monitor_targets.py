@@ -57,7 +57,7 @@ def test_rain_sent_like_n8n_is_detected_by_the_agent(client, monitor, trip):
     (start, end), _ = rain_over_two(monitor, iid)
     monitor.mock_rain = {}
 
-    response = client.post("/api/agent/environmental-update", json={
+    response = client.post("/api/agent/environmental-update", headers=AUTH, json={
         "trip_id": iid,
         "environmental_data": {"weather": {"rain": {start.date().isoformat(): [[start.strftime("%H:%M"),
                                                                                   end.strftime("%H:%M")]]}}},

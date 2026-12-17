@@ -3,13 +3,14 @@
 from datetime import datetime
 
 from agentic_ai.app.validator import validate_itinerary
-from tests.monitor.conftest import rain_over_two
+from tests.monitor.conftest import TOKEN, rain_over_two
 
 URL = "/api/agent/environmental-update"
+AUTH = {"X-Monitor-Token": TOKEN}
 
 
 def update(client, trip_id, **data):
-    response = client.post(URL, json={"trip_id": trip_id, "environmental_data": data})
+    response = client.post(URL, headers=AUTH, json={"trip_id": trip_id, "environmental_data": data})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -68,7 +69,7 @@ def test_the_same_update_twice_gives_the_same_proposal_and_one_closure(client, t
 
 
 def test_unknown_place_is_refused_and_nothing_is_registered(client, trip):
-    response = client.post(URL, json={"trip_id": trip["itinerary_id"],
+    response = client.post(URL, headers=AUTH, json={"trip_id": trip["itinerary_id"],
                                       "environmental_data": {"closures": [{"location": "Tea Garden Visit"}]}})
 
     assert response.status_code == 422
@@ -77,7 +78,7 @@ def test_unknown_place_is_refused_and_nothing_is_registered(client, trip):
 
 
 def test_unknown_trip_is_404(client):
-    response = client.post(URL, json={"trip_id": "nope", "environmental_data": {}})
+    response = client.post(URL, headers=AUTH, json={"trip_id": "nope", "environmental_data": {}})
     assert response.status_code == 404
 
 
@@ -126,7 +127,7 @@ def test_delay_proposes_a_shift(client, monitor, trip):
 
 
 def test_bad_delay_day_is_refused(client, trip):
-    response = client.post(URL, json={"trip_id": trip["itinerary_id"],
+    response = client.post(URL, headers=AUTH, json={"trip_id": trip["itinerary_id"],
                                       "environmental_data": {"delay": {"day": 9, "minutes": 30}}})
     assert response.status_code == 422
 
@@ -143,7 +144,7 @@ def test_the_whole_trip_is_checked_not_only_the_monitor_lookahead(client, monkey
 
 def test_prototype_path_still_works(client, trip):
     stop = trip["days"][0]["visits"][1]
-    response = client.post("/environmental-update", json={
+    response = client.post("/environmental-update", headers=AUTH, json={
         "trip_id": trip["itinerary_id"], "environmental_data": {"closures": [{"location": stop["name"]}]}})
 
     assert response.status_code == 200, response.text

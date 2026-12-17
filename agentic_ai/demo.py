@@ -9,17 +9,21 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
+from datetime import date, timedelta
 
 os.environ.setdefault("RECOMMENDER_MODE", "canned")
 os.environ.setdefault("WEATHER_MODE", "mock")
+# the agent route needs X-Monitor-Token; without one set, this in-process run makes a throwaway token (never printed)
+os.environ.setdefault("MONITOR_TOKEN", secrets.token_urlsafe(24))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.app.main import create_app  # noqa: E402
 
 PREFS = {
-    "destination": "Munnar", "start_date": "2026-12-10", "number_of_days": 2, "budget": 5000, "currency": "INR",
+    "destination": "Munnar", "start_date": (date.today() + timedelta(days=1)).isoformat(), "number_of_days": 2, "budget": 5000, "currency": "INR",
     "daily_start_time": "09:00", "daily_end_time": "18:00", "travel_mode": "driving",
     "interests": ["nature", "tea", "wildlife"], "preferred_categories": ["nature", "wildlife", "viewpoint"],
     "must_visit": [], "group_size": 2, "accessibility_required": False, "weather_condition": "clear",
@@ -47,7 +51,8 @@ def main() -> int:
         print("ENVIRONMENTAL UPDATE:", json.dumps(update))
 
         response = client.post("/api/agent/environmental-update",
-                               json={"trip_id": trip["itinerary_id"], "environmental_data": update})
+                               json={"trip_id": trip["itinerary_id"], "environmental_data": update},
+                               headers={"X-Monitor-Token": os.environ["MONITOR_TOKEN"]})
         body = response.json()
         if response.status_code != 200:
             print("Agent refused the update:", body)

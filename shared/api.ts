@@ -122,7 +122,7 @@ export interface EditBackend {
   declineProposal(proposalId: string, note?: string): Promise<void>;
   /** "I'm running late" (POST /api/itineraries/{id}/delay): a user_delay proposal when the rest of the day no longer fits. */
   reportDelay?(itineraryId: string, delay: DelayReport): Promise<DelayResult>;
-  /** The agent (POST /api/agent/environmental-update): report a stop closed. Live backend only. */
+  /** The traveller reports a stop closed (POST /api/itineraries/{id}/report-closure, the agent, no token). Live backend only. */
   reportClosure?(itineraryId: string, poiId: string, reason: string): Promise<AgentResult>;
   /** Hourly weather at a place for one day (GET /api/weather): Open-Meteo in Live, the simulator in Simulation. */
   weatherAt?(lat: number, lon: number, day: string): Promise<WeatherReply>;
@@ -245,8 +245,5 @@ export const httpBackend: EditBackend = {
   reportDelay: (id, delay) => editCall<DelayResult>(`/api/itineraries/${enc(id)}/delay`, post(delay)),
 
   reportClosure: (id, poiId, reason) =>
-    editCall<AgentResult>(
-      "/api/agent/environmental-update",
-      post({ trip_id: id, environmental_data: { closures: [{ poi_id: poiId, status: "closed", reason }] } }),
-    ),
+    editCall<AgentResult>(`/api/itineraries/${enc(id)}/report-closure`, post({ poi_id: poiId, reason })),
 };
