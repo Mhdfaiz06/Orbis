@@ -109,6 +109,14 @@ The n8n weather webhook (`monitor/n8n/orbis_weather_webhook.json`) is for the **
   does not start) because the monitor already reads the same Open-Meteo forecast cells itself. Leave
   `N8N_WEBHOOK_URL` unset there.
 
+Setup for the demo (details in `monitor/n8n/README.md`, "Weather webhook setup"). **No tunnel is needed for n8n**: the
+backend calls n8n Cloud, n8n never calls the backend.
+1. Import `monitor/n8n/orbis_weather_webhook.json` into n8n Cloud and give its "From backend" node a Header Auth
+   credential: header `X-Monitor-Token`, value = the backend's `MONITOR_TOKEN`.
+2. **Activate** the workflow, then copy the Webhook node's **Production URL** (not the Test URL).
+3. Backend `.env`: `WEATHER_MODE=mock`, `MONITOR_TOKEN=<same value>`, `N8N_WEBHOOK_URL=<Production URL>`,
+   optionally `N8N_SYNC_MINUTES=30`. Restart; check with `POST /api/monitor/n8n-sync` (header `X-Monitor-Token`).
+
 ## 6. Security
 
 - `SIM_CONTROL_TOKEN` set in real use; the app's drawer and the simulator panel ask for the key once and keep it on
@@ -117,7 +125,10 @@ The n8n weather webhook (`monitor/n8n/orbis_weather_webhook.json`) is for the **
 - WAF rate limit on `api.<yourdomain>/api/plan` (for example 20 per minute per IP).
 - Secrets only in `.env` and the terminal; the only Pages variable is `VITE_API_URL` (public).
 - `CORS_ORIGINS` and `SIM_CORS_ORIGINS` list only the real app origin(s), never `*`.
-- `MONITOR_TOKEN` set: `/api/monitor/tick`, learning run and reminders dispatch need it.
+- `MONITOR_TOKEN` set: `/api/monitor/tick`, `/api/monitor/n8n-sync`, the agent's outside reports
+  (`/api/agent/environmental-update`, `/environmental-update`), learning run and reminders dispatch need it (503
+  without it on the server, 401 when missing or wrong). Travellers report their own stop closed through
+  `/api/itineraries/{id}/report-closure`, which needs no token and takes only that trip's stops.
 - Google key restricted to Routes/Places with a daily quota and budget alert. Rotate anything ever pasted in chat; the
   OAuth secret in `lakshmi-new` history must be revoked.
 
