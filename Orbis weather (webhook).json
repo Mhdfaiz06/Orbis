@@ -1,0 +1,173 @@
+{
+  "name": "Orbis weather (webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "1c9e1c01-f7f8-419b-9618-82f5e6f6d51a",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "From backend",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f623d80a-5d5e-46b7-932b-974c0fca9458",
+      "webhookId": "1c9e1c01-f7f8-419b-9618-82f5e6f6d51a",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "MqbMF2phYcDabO4d",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "body.fetches",
+        "options": {}
+      },
+      "name": "One row per place",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "eee418f9-3d16-4431-8eb9-8192de97c819"
+    },
+    {
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "latitude",
+              "value": "={{ $json.lat }}"
+            },
+            {
+              "name": "longitude",
+              "value": "={{ $json.lon }}"
+            },
+            {
+              "name": "hourly",
+              "value": "={{ $json.hourly }}"
+            },
+            {
+              "name": "timezone",
+              "value": "={{ $json.timezone }}"
+            },
+            {
+              "name": "start_date",
+              "value": "={{ $json.start_date }}"
+            },
+            {
+              "name": "end_date",
+              "value": "={{ $json.end_date }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Weather API (Open-Meteo)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "dcb4e2a0-f097-4071-96f5-f3dd7613d1c5"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Detect changes: turn Open-Meteo hours into rain windows per trip day, and pass on only the trips whose rain changed.\nconst RAIN_POP = 60;   // % chance of rain in the hour ...\nconst RAIN_MM = 0.1;   // ... with at least this much rain, or\nconst HEAVY_MM = 0.5;  // this much rain whatever the chance\nconst RAIN_CODES = new Set([61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]); // rain, showers, thunderstorm\nconst TEST_RAIN_HOURS = []; // testing only: e.g. [10, 11, 12] pretends rain 10:00-13:00 on every trip day\n\nconst places = $('One row per place').all();   // what we asked for (same order as the answers)\nconst answers = $input.all();                  // what Open-Meteo answered\nconst memory = $getWorkflowStaticData('global');\nmemory.last = memory.last || {};\n\nconst trips = {};\nanswers.forEach((answer, i) => {\n  const place = places[i].json;\n  const trip = trips[place.itinerary_id] ??= { trip_id: place.itinerary_id, version: place.version, dates: place.dates, rainy: {} };\n  const h = answer.json.hourly || {};\n  (h.time || []).forEach((t, k) => {\n    const day = t.slice(0, 10);\n    if (!trip.dates.includes(day)) return;\n    const pop = h.precipitation_probability?.[k] ?? 0;\n    const mm = h.precipitation?.[k] ?? 0;\n    const code = h.weather_code?.[k];\n    const hour = Number(t.slice(11, 13));\n    if ((pop >= RAIN_POP && mm >= RAIN_MM) || mm >= HEAVY_MM || RAIN_CODES.has(code) || TEST_RAIN_HOURS.includes(hour)) {\n      (trip.rainy[day] ??= new Set()).add(hour);\n    }\n  });\n});\n\nconst pad = (n) => String(n).padStart(2, '0');\nconst out = [];\nfor (const trip of Object.values(trips)) {\n  const rain = {};\n  for (const day of trip.dates) {        // every trip day is sent; [] clears rain reported earlier\n    const windows = [];\n    for (const hour of [...(trip.rainy[day] || [])].sort((a, b) => a - b)) {\n      const last = windows[windows.length - 1];\n      if (last && last[1] === hour) last[1] = hour + 1; else windows.push([hour, hour + 1]);\n    }\n    rain[day] = windows.map(([a, b]) => [`${pad(a)}:00`, b >= 24 ? '23:59' : `${pad(b)}:00`]);\n  }\n  const fingerprint = JSON.stringify(rain);\n  const key = `${trip.trip_id}@${trip.version}`;\n  const changed = memory.last[key] !== fingerprint;\n  memory.last[key] = fingerprint;\n  if (changed) {\n    out.push({ json: { trip_id: trip.trip_id, environmental_data: { weather: { rain } } } });\n  }\n}\nreturn [{ json: { results: out.map((o) => o.json) } }];   // always reply; results [] = nothing changed\n"
+      },
+      "name": "Detect changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        0
+      ],
+      "id": "496f652b-03ca-4d52-bfa2-5138f6e7c88b"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "Reply to backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ],
+      "id": "9bf41817-4015-45f0-bf53-1832fc6adcef"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "From backend": {
+      "main": [
+        [
+          {
+            "node": "One row per place",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One row per place": {
+      "main": [
+        [
+          {
+            "node": "Weather API (Open-Meteo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weather API (Open-Meteo)": {
+      "main": [
+        [
+          {
+            "node": "Detect changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect changes": {
+      "main": [
+        [
+          {
+            "node": "Reply to backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "374e351b-dde7-4a44-aca4-e023e44c1475",
+  "meta": {
+    "instanceId": "e267cefa5fa91a80dad9ec21bbefc89d40bdb21d6eb754c52ca8138637730cc2"
+  },
+  "nodeGroups": [],
+  "id": "tnxPkSQN8INHWtQJ",
+  "tags": []
+}
