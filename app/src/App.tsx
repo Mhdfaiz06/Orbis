@@ -108,11 +108,16 @@ function Router({ route, caps }: { route: AppRoute; caps: ReturnType<typeof useC
   const readNow = useAppNowReader();
   const today = datePart(now);
 
+  // a new wizard starts today when enough of the day is left (by the app clock: the simulator's in Simulation)
+  const freshWizard = () => {
+    const n = readNow();
+    return initialWizard(datePart(n), earliestStart(datePart(n), n) || null);
+  };
   // the wizard store: one reducer for all steps, saved to this device on every change (spec 15 section 4)
   const [draftExists, setDraftExists] = useState(() => isWizardState(readDraft(deviceStorage())));
   const [wizard, dispatch] = useReducer(wizardReducer, null, () => {
     const saved = readDraft<WizardState>(deviceStorage());
-    return isWizardState(saved) ? saved : initialWizard(today);
+    return isWizardState(saved) ? saved : freshWizard();
   });
   const touched = useRef(false);
   useEffect(() => {
@@ -216,7 +221,7 @@ function Router({ route, caps }: { route: AppRoute; caps: ReturnType<typeof useC
           onPlan={() => {
             if (!draftExists) {
               touched.current = true;
-              dispatch({ type: "restore", state: initialWizard(today) });
+              dispatch({ type: "restore", state: freshWizard() });
             }
             go(stepHash(draftExists ? wizard.step : "where"));
           }}
@@ -225,13 +230,13 @@ function Router({ route, caps }: { route: AppRoute; caps: ReturnType<typeof useC
             writeDraft(deviceStorage(), null);
             writePlanId(null);
             touched.current = false;
-            dispatch({ type: "restore", state: initialWizard(today) });
+            dispatch({ type: "restore", state: freshWizard() });
             setDraftExists(false);
           }}
           onOpen={(id) => go(tripHash(id))}
           onNavigate={(id) => void trip.open(id).then(() => go("#/nav"))}
           onDuplicate={(t: TripEntry) => {
-            const fresh = initialWizard(today);
+            const fresh = freshWizard();
             touched.current = true;
             dispatch({ type: "restore", state: { ...fresh, where: { mode: "districts", district: t.region ?? null, area: null } } });
             go(stepHash("where"));
@@ -292,7 +297,7 @@ function Router({ route, caps }: { route: AppRoute; caps: ReturnType<typeof useC
             writePlanId(null);
             setDraftExists(false);
             touched.current = false;
-            dispatch({ type: "restore", state: initialWizard(today) });
+            dispatch({ type: "restore", state: freshWizard() });
             setPlanned(null);
             replaceHash(MAP_HASH);
           }}

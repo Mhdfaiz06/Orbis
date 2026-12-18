@@ -84,6 +84,9 @@ test("trip lists: status, day N of M, trash for 30 days, drafts", () => {
 test("wizard: Back keeps values, reasons for Next, group size, suggestions", () => {
   let s: WizardState = initialWizard("2026-12-18");
   equal(s.start_date, "2026-12-19", "starts tomorrow");
+  equal(initialWizard("2026-12-18", "07:05").start_date, "2026-12-18", "starts today with the day ahead (as the old Plan form)");
+  equal(initialWizard("2026-12-18", "16:00").start_date, "2026-12-18", "two hours left: still today");
+  equal(initialWizard("2026-12-18", "16:05").start_date, "2026-12-19", "less than two hours left: tomorrow");
   equal(blockReason(s, "where", "2026-12-18"), "Pick a district or a place.", "where needs a place");
   s = wizardReducer(s, { type: "patch", patch: { where: { mode: "districts", district: "idukki", area: "munnar" } } });
   equal(blockReason(s, "where", "2026-12-18"), null, "now fine");

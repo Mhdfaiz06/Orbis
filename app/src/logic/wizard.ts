@@ -44,7 +44,15 @@ export function addDays(iso: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-export function initialWizard(today: string): WizardState {
+/** Default day end, and how much of today must be left for the trip to start today (as the old Plan form did). */
+const DEFAULT_DAY_END = "18:00";
+const MIN_DAY_LEFT_MINUTES = 120;
+const minutesOf = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** `earliest`: the next start slot today (shared/clock earliestStart), or null when today is over. The trip starts
+ * today when at least two hours of the day are left, otherwise tomorrow. */
+export function initialWizard(today: string, earliest: string | null = null): WizardState {
+  const startToday = earliest !== null && minutesOf(DEFAULT_DAY_END) - minutesOf(earliest) >= MIN_DAY_LEFT_MINUTES;
   return {
     version: 1,
     step: "where",
@@ -53,7 +61,7 @@ export function initialWizard(today: string): WizardState {
     members: { adults: 2, elders: 0, children: 0, infants: 0 },
     group_type: null,
     step_free: false,
-    start_date: addDays(today, 1),
+    start_date: startToday ? today : addDays(today, 1),
     days: 2,
     same_every_day: true,
     windows: [PRESETS.full.windows],
