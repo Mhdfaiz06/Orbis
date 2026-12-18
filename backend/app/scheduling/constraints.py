@@ -5,7 +5,9 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 from .models import (
+    day_end_at,
     day_start_at,
+    windows_on,
     Itinerary,
     POI,
     Route,
@@ -146,14 +148,20 @@ def lunch_window(day: date, request: TripRequest) -> Optional[tuple[datetime, da
     return begin, begin + timedelta(minutes=minutes)
 
 
-def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: TripRequest) -> datetime:
+def blocked_intervals(day: date, request: TripRequest) -> list[tuple[datetime, datetime]]:
+    """Times of `day` with no visit and no travel: the lunch break and the gaps between the day's windows."""
+    out = []
+    lunch = lunch_window(day, request)
+    if lunch is not None:
+        out.append(lunch)
+    windows = windows_on(request, day)
+    for (_, end), (start, _) in zip(windows, windows[1:]):
+        out.append((combine_date_time(day, end), combine_date_time(day, start)))
+    return sorted(out)
+
+
+def _clear_of(depart: datetime, travel_minutes: int, duration: int, begin: datetime, end: datetime) -> datetime:
     arrival = depart + timedelta(minutes=travel_minutes)
-    window = lunch_window(depart.date(), request)
-
-    if window is None:
-        return arrival
-
-    begin, end = window
 
     if travel_minutes and depart < end and arrival > begin:
         return end + timedelta(minutes=travel_minutes)
@@ -161,6 +169,29 @@ def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: T
     if arrival < end and arrival + timedelta(minutes=duration) > begin:
         return max(arrival, end)
 
+    return arrival
+
+
+def after_lunch(depart: datetime, travel_minutes: int, duration: int, request: TripRequest) -> datetime:
+    """Arrival after leaving at `depart` and driving `travel_minutes`, pushed past the lunch break and the gaps
+    between day windows, plus the pace's rest after a drive (`buffer_minutes`)."""
+    if travel_minutes:
+        travel_minutes += int(getattr(request, "buffer_minutes", 0) or 0)
+    blocked = blocked_intervals(depart.date(), request)
+
+    if not blocked:
+        return depart + timedelta(minutes=travel_minutes)
+
+    arrival = depart + timedelta(minutes=travel_minutes)
+    for begin, end in blocked:  # the drive itself may not cross a break
+        arrival = max(arrival, _clear_of(depart, travel_minutes, duration, begin, end))
+    for _ in range(len(blocked) + 1):  # then the visit, once arrived, may not overlap one
+        settled = arrival
+        for begin, end in blocked:
+            settled = max(settled, _clear_of(settled, 0, duration, begin, end))
+        if settled == arrival:
+            break
+        arrival = settled
     return arrival
 
 
@@ -200,10 +231,7 @@ def check_visit_time_feasibility(
         + timedelta(minutes=poi.visit_duration_minutes)
     )
 
-    trip_end = combine_date_time(
-        feasible_arrival.date(),
-        request.daily_end_time,
-    )
+    trip_end = day_end_at(request, feasible_arrival.date())
 
     if departure_time > trip_end:
         return (
@@ -511,6 +539,13 @@ def check_candidate(
     if not valid:
         violations.append(reason)
 
+    # pace: stops a day
+
+    cap = getattr(request, "max_visits_per_day", None)
+
+    if cap is not None and len(route.visits) >= cap and not candidate.is_mandatory:
+        violations.append(f"The day already has {cap} stops (the most for this pace).")
+
     # reservation / capacity
 
     valid, reason = check_reservation_constraint(
@@ -562,6 +597,14 @@ def validate_route(
             violations.append(
                 "Route exceeds the trip budget."
             )
+
+    # pace: stops a day (must-visit places may go over)
+
+    cap = getattr(request, "max_visits_per_day", None)
+    optional = [v for v in route.visits if not v.poi.is_mandatory]
+
+    if cap is not None and len(optional) > cap:
+        violations.append(f"The day has {len(optional)} stops; this pace allows {cap}.")
 
     # duplicate pois
 

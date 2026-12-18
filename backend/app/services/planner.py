@@ -27,6 +27,7 @@ from ..scheduling import (
     validate_itinerary,
 )
 from ..scheduling.constraints import after_lunch
+from . import profile_plan
 from ..scheduling.models import day_start_at
 from ..scheduling.phase1.insertion import place_visit, rebuild_route, update_route_totals
 from ..scheduling.phase2.alns import ALNSConfig
@@ -583,6 +584,7 @@ class PlannerService:
         boosts: Optional[dict[str, float]] = None,
         trip_code: Optional[str] = None,
         save: bool = True,
+        profile=None,
     ) -> PlanOutcome:
         """`exclude_ids`: places nobody may visit (a group's "avoid"). `boosts`: poi_id -> preference boost on a 0-1
         scale (a group's fairness re-plan); a boosted place the recommender did not rank is added as a candidate.
@@ -595,7 +597,10 @@ class PlannerService:
                 raise
             # a malformed date is reported by the adapter below
         mode = get_mode(self.settings.recommender_mode)
+        if profile is not None:  # spec 16: interests, party size, step-free and the day span reach the recommender
+            preferences = profile_plan.prepare(preferences, profile)
         user = preferences.model_dump()
+        profile_notes: list[str] = []
         exclude_ids = set(exclude_ids or ())
         boosts = {k: v for k, v in (boosts or {}).items() if k not in exclude_ids}
 
@@ -608,6 +613,12 @@ class PlannerService:
                 # spec 11: stored place facts (hours, status, rating) shape the candidates; never a Google call here
                 poi_data, closed_ids, place_facts = self._with_place_facts(poi_data)
                 poi_data, learned = self._with_learned(poi_data)
+                if profile is not None:
+                    first = date.fromisoformat(preferences.start_date)
+                    poi_data, profile_notes = profile_plan.filter_rows(
+                        poi_data, profile, set(preferences.must_visit), first,
+                        profile.day_windows.get(first) or [(parse_hhmm(preferences.daily_start_time),
+                                                            parse_hhmm(preferences.daily_end_time))])
                 s.output = {
                     "count": len(poi_data),
                     "with_overrides": sum(1 for p in poi_data if "override_source" in p),
@@ -693,6 +704,15 @@ class PlannerService:
                     if p.id in boosts:
                         p.preference_score += boosts[p.id] * 10  # recommendation scores are 0-10
 
+                quotas: dict[str, int] = {}
+                if profile is not None:
+                    pois, quotas, notes = profile_plan.shape_candidates(
+                        pois, lookup, profile, replace(request, day_windows=dict(profile.day_windows)),
+                        lambda row: to_scheduler_poi(row, reserve_recommendation(row, preferences.budget),
+                                                     start_date=request.start_date,
+                                                     number_of_days=request.number_of_days))
+                    profile_notes += notes
+
                 recommended_ids = {p.id for p in pois}
                 reserve = [
                     to_scheduler_poi(
@@ -755,13 +775,23 @@ class PlannerService:
             if include_lunch:
                 request = with_lunch(request, self.settings.lunch_start, self.settings.lunch_minutes)
 
+            weights = scoring_config = None
+            if profile is not None:  # spec 16: pace, members, day windows, quiet times
+                hook = profile_plan.crowd_hook(poi_data) if profile.crowd_policy == "quiet_times" else None
+                _, request, weights, scoring_config = profile_plan.tune(pois + reserve, request, profile, hook)
+
             result = schedule_trip(
                 pois,
                 request,
                 travel_matrix=routed.matrix,
+                weights=weights,
+                scoring_config=scoring_config,
                 alns_config=self._alns_config(),
                 stage_hook=stage_hook,
             )
+
+            if profile is not None:  # spec 16: a day the trip-wide pass left empty is planned on its own
+                self._fill_empty_days(result, pois, request, routed.matrix, weights, scoring_config)
 
             refresh = getattr(self.traffic_provider, "refresh", None)  # sim mode: re-read the simulator's windows
             if refresh is not None:
@@ -799,7 +829,7 @@ class PlannerService:
                 popular={pid for pid, bonus in learned.items() if bonus >= POPULAR_MIN_BONUS},
                 trip_budget=preferences.budget,
                 violations=violations,
-                warnings=plan_warnings + list(result.warnings),
+                warnings=plan_warnings + profile_notes + list(result.warnings),
                 travel_matrix=routed.matrix,
                 routing={"source": routed.source, "warning": routed.warning},
                 day_routes=day_routes,
@@ -812,6 +842,7 @@ class PlannerService:
                     "relevance": dict(selection.shortlist.relevance),
                     # spec 11: the facts used per stop (source, fetched_at), kept with the plan for replans
                     "place_data": plan_snapshot(result.itinerary, place_facts),
+                    **({"profile": profile_plan.profile_to_dict(profile), "quotas": quotas} if profile is not None else {}),
                 },
                 candidates=candidates,
                 points=points,
@@ -846,6 +877,36 @@ class PlannerService:
             warnings=stored.warnings,
             unmet_must_visit=list(result.unmet_must_visit),
         )
+
+    def _fill_empty_days(self, result, pois, request, matrix, weights, scoring_config) -> None:
+        """A day with no stop while unused candidates remain (seen with small profile pools: the trip-wide pass put
+        every reachable place on the other days) is scheduled alone from the unused places, with the same rules."""
+        itinerary = result.itinerary
+        used = {v.poi.id for r in itinerary.daily_routes.values() for v in r.visits}
+        filled = False
+        for day in range(1, request.number_of_days + 1):
+            route = itinerary.daily_routes.get(day)
+            if route is not None and route.visits:
+                continue
+            left = [p for p in pois if p.id not in used and not p.is_mandatory]
+            if not left:
+                break
+            day_request = replace(request, start_date=request.start_date + timedelta(days=day - 1), number_of_days=1,
+                                  must_visit=[])
+            single = schedule_trip(left, day_request, travel_matrix=matrix, weights=weights,
+                                   scoring_config=scoring_config, alns_config=self._alns_config())
+            new_route = single.itinerary.daily_routes.get(1)
+            if new_route is not None and new_route.visits:
+                itinerary.daily_routes[day] = new_route
+                used |= {v.poi.id for v in new_route.visits}
+                filled = True
+        if filled:
+            _recalculate_totals(itinerary)
+        for day in range(1, request.number_of_days + 1):
+            route = itinerary.daily_routes.get(day)
+            if route is None or not route.visits:
+                result.warnings.append(f"Day {day} has no stop that fits these choices: add a place, widen the hours "
+                                       "or pick more interests.")
 
     # replan
 

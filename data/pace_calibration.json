@@ -1,0 +1,357 @@
+{
+ "paces": {
+  "fast": {
+   "avg_stops_per_day": 6.29,
+   "avg_stay_minutes": 46.5,
+   "avg_travel_minutes_per_stop": 12.9,
+   "days": 14,
+   "stops": 88
+  },
+  "moderate": {
+   "avg_stops_per_day": 4.43,
+   "avg_stay_minutes": 62.4,
+   "avg_travel_minutes_per_stop": 13.4,
+   "days": 14,
+   "stops": 62
+  },
+  "relaxed": {
+   "avg_stops_per_day": 3.0,
+   "avg_stay_minutes": 85.2,
+   "avg_travel_minutes_per_stop": 15.2,
+   "days": 14,
+   "stops": 42
+  }
+ },
+ "trips": [
+  {
+   "region": "munnar",
+   "days": 1,
+   "pace": "fast",
+   "stops_per_day": [
+    7
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 2,
+   "pace": "fast",
+   "stops_per_day": [
+    7,
+    8
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 3,
+   "pace": "fast",
+   "stops_per_day": [
+    7,
+    6,
+    6
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 1,
+   "pace": "fast",
+   "stops_per_day": [
+    7
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 2,
+   "pace": "fast",
+   "stops_per_day": [
+    4,
+    7
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "kochi",
+   "days": 2,
+   "pace": "fast",
+   "stops_per_day": [
+    7,
+    7
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "alleppey",
+   "days": 1,
+   "pace": "fast",
+   "stops_per_day": [
+    7
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "wayanad",
+   "days": 2,
+   "pace": "fast",
+   "stops_per_day": [
+    3,
+    5
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 1,
+   "pace": "moderate",
+   "stops_per_day": [
+    5
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 2,
+   "pace": "moderate",
+   "stops_per_day": [
+    3,
+    6
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 3,
+   "pace": "moderate",
+   "stops_per_day": [
+    4,
+    4,
+    6
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 1,
+   "pace": "moderate",
+   "stops_per_day": [
+    5
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 2,
+   "pace": "moderate",
+   "stops_per_day": [
+    4,
+    4
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "kochi",
+   "days": 2,
+   "pace": "moderate",
+   "stops_per_day": [
+    4,
+    5
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "alleppey",
+   "days": 1,
+   "pace": "moderate",
+   "stops_per_day": [
+    6
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "wayanad",
+   "days": 2,
+   "pace": "moderate",
+   "stops_per_day": [
+    3,
+    3
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 1,
+   "pace": "relaxed",
+   "stops_per_day": [
+    3
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 2,
+   "pace": "relaxed",
+   "stops_per_day": [
+    2,
+    4
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "munnar",
+   "days": 3,
+   "pace": "relaxed",
+   "stops_per_day": [
+    4,
+    4,
+    3
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 1,
+   "pace": "relaxed",
+   "stops_per_day": [
+    3
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "thekkady",
+   "days": 2,
+   "pace": "relaxed",
+   "stops_per_day": [
+    2,
+    2
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "kochi",
+   "days": 2,
+   "pace": "relaxed",
+   "stops_per_day": [
+    4,
+    3
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "alleppey",
+   "days": 1,
+   "pace": "relaxed",
+   "stops_per_day": [
+    4
+   ],
+   "window_minutes": 540
+  },
+  {
+   "region": "wayanad",
+   "days": 2,
+   "pace": "relaxed",
+   "stops_per_day": [
+    2,
+    2
+   ],
+   "window_minutes": 540
+  }
+ ],
+ "sample": [
+  {
+   "region": "munnar",
+   "days": 1,
+   "members": {
+    "adults": 2
+   },
+   "interests": {
+    "nature": 60,
+    "viewpoints": 40
+   }
+  },
+  {
+   "region": "munnar",
+   "days": 2,
+   "members": {
+    "adults": 2,
+    "children": 1
+   },
+   "interests": {
+    "nature": 50,
+    "devotional": 50
+   }
+  },
+  {
+   "region": "munnar",
+   "days": 3,
+   "members": {
+    "adults": 4
+   },
+   "interests": {
+    "viewpoints": 50,
+    "nature": 30,
+    "wildlife": 20
+   }
+  },
+  {
+   "region": "thekkady",
+   "days": 1,
+   "members": {
+    "adults": 2,
+    "elders": 1
+   },
+   "interests": {
+    "devotional": 50,
+    "nature": 50
+   }
+  },
+  {
+   "region": "thekkady",
+   "days": 2,
+   "members": {
+    "adults": 3
+   },
+   "interests": {
+    "wildlife": 40,
+    "nature": 60
+   }
+  },
+  {
+   "region": "kochi",
+   "days": 2,
+   "members": {
+    "adults": 2,
+    "children": 2
+   },
+   "interests": {
+    "historic": 50,
+    "museums": 50
+   }
+  },
+  {
+   "region": "alleppey",
+   "days": 1,
+   "members": {
+    "adults": 2
+   },
+   "interests": {
+    "beaches": 50,
+    "devotional": 50
+   }
+  },
+  {
+   "region": "wayanad",
+   "days": 2,
+   "members": {
+    "adults": 4
+   },
+   "interests": {
+    "nature": 50,
+    "waterfalls": 50
+   }
+  }
+ ],
+ "generated_at": "2026-12-18T04:50:23",
+ "method": "in-process plans: canned recommender, straight-line travel times, crowd policy ignore, 09:00-18:00"
+}

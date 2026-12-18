@@ -227,7 +227,7 @@ try {
       },
     });
 
-    await page.goto(BASE);
+    await page.goto(`${BASE}#/map`); // spec 15: "#/" is the Launch page; the map home is #/map
     await tab(page, "more");
     await page.locator('[data-testid="feature-place_search"][data-on="true"]').waitFor();
 
@@ -284,7 +284,7 @@ try {
         }),
     });
 
-    await page.goto(BASE);
+    await page.goto(`${BASE}#/map`); // spec 15: "#/" is the Launch page; the map home is #/map
     await tab(page, "itinerary");
     await page.getByTestId("itinerary").waitFor();
     await page.getByTestId("discover-open").click();
@@ -328,7 +328,7 @@ try {
       });
     });
 
-    await page.goto(BASE);
+    await page.goto(`${BASE}#/map`); // spec 15: "#/" is the Launch page; the map home is #/map
     await tab(page, "itinerary");
     await page.getByTestId("itinerary").waitFor();
     await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
@@ -401,7 +401,7 @@ try {
       });
     });
 
-    await page.goto(BASE);
+    await page.goto(`${BASE}#/map`); // spec 15: "#/" is the Launch page; the map home is #/map
     await tab(page, "itinerary");
     await page.getByTestId("itinerary").waitFor();
     await page.getByTestId("discover-open").click();

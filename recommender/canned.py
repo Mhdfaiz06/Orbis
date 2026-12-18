@@ -1,6 +1,7 @@
 import re
 
-from .gem import (
+from .gem import (  # noqa: I001
+    _baseline_once,
     month_baseline_hazard,
     _lookup_signal,
     load_gem_config,
@@ -214,7 +215,7 @@ def canned_recommendations(
             learned_row=learned,
             month=month,
             config=cfg,
-            baseline_hazard=month_baseline_hazard(signal_index, month),
+            baseline_hazard=_baseline_once(signal_index, month),
         )
         if evaluated["hard_hazard_blocked"] and not mandatory:
             continue

@@ -14,7 +14,8 @@ const PORT = 5184;
 const BASE = `http://localhost:${PORT}/`;
 const PHONE = { width: 390, height: 844 };
 const LAPTOP = { width: 1280, height: 800 };
-const TABS = ["plan", "itinerary", "trip", "group", "more"];
+// spec 15: the dock shows inside a trip (#/map); Plan opens the wizard, the others are sheet sections
+const TABS = ["itinerary", "trip", "group", "more"];
 /** GET /api/weather: one clear day (the weather chip beside the search). */
 const WEATHER = { provider: "open-meteo", condition: "clear", hourly: Array.from({ length: 24 }, (_, h) => ({ at: `2026-12-19T${String(h).padStart(2, "0")}:00:00`, condition: "clear", precipitation_mm: 0, temp_c: 20 })) };
 
@@ -74,18 +75,18 @@ async function waitActive(page, tab) {
 
 for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
   await check(`mock shell at ${label} px: five tabs switch, mode toggle, empty states`, viewport, async (page) => {
-    await page.goto(`${BASE}?mock=1`);
+    await page.goto(`${BASE}?mock=1#/map`);
     await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
     assert.equal(await page.getByTestId("mode-sim").getAttribute("aria-pressed"), "true", "Simulation selected");
     assert.equal(await page.getByTestId("demo-badge").textContent(), "Demo", "demo badge");
     assert.equal(await page.locator(".home.is-simulation").count(), 1, "orange line state in Simulation");
     assert.equal(await page.locator(".tab").count(), 5, "five tabs");
-    assert.equal(await activeTab(page), "tab-plan", "Plan first");
+    assert.equal(await activeTab(page), "tab-itinerary", "the itinerary first inside a trip");
 
     for (const tab of TABS) {
       await page.getByTestId(`tab-${tab}`).click();
       await waitActive(page, tab);
-      assert.ok(["", "#/"].includes(await page.evaluate(() => window.location.hash)), "sections are part of the map home: the address stays #/");
+      assert.ok(["#/map"].includes(await page.evaluate(() => window.location.hash)), "sections are part of the map home: the address stays #/map");
       await noHorizontalOverflow(page);
       const box = await page.getByTestId(`tab-${tab}`).boundingBox();
       assert.ok(box && box.height >= 44 && box.width >= 44, `${tab} tap target is at least 44 px`);
@@ -95,7 +96,11 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
     await waitActive(page, "itinerary");
     assert.match(await page.getByTestId("empty-state").textContent(), /No trip yet/);
     await page.getByRole("link", { name: "Plan a trip" }).click();
-    await waitActive(page, "plan");
+    await page.getByTestId("wizard").waitFor(); // planning is the wizard (spec 15)
+    await page.goto(`${BASE}?mock=1#/map`);
+    await page.getByTestId("tab-plan").click();
+    await page.getByTestId("wizard").waitFor();
+    await page.goto(`${BASE}?mock=1#/map`);
 
     await page.getByTestId("tab-more").click();
     await waitActive(page, "more");
@@ -105,7 +110,12 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
 
     // Layout (spec 5, U3): the map fills the screen; the sheet is at the bottom on phones, a left panel on wide screens.
     const map = await page.getByTestId("trip-map").boundingBox();
-    assert.ok(map.x <= 0 && map.y <= 0 && map.width >= viewport.width - 1 && map.height >= viewport.height - 1, "full-screen map");
+    if (viewport.width < 1024) {
+      // spec 15 5.3: with the sheet at full the map is the live mini-map
+      assert.ok(map.width <= 140 && map.height <= 184, "mini-map while the sheet is up");
+    } else {
+      assert.ok(map.x <= 0 && map.y <= 0 && map.width >= viewport.width - 1 && map.height >= viewport.height - 1, "full-screen map");
+    }
     const sheet = await page.getByTestId("bottom-sheet").boundingBox();
     if (viewport.width < 1024) {
       assert.ok(sheet.y + sheet.height >= viewport.height - 1 && sheet.width >= viewport.width - 1, "bottom sheet");
@@ -120,19 +130,19 @@ for (const [label, viewport] of [["390", PHONE], ["1280", LAPTOP]]) {
   });
 }
 
-await check("old routes: #/trip opens the Trip section of the map home and the address becomes #/", PHONE, async (page) => {
+await check("old routes: #/trip opens the Trip section of the map home and the address becomes #/map", PHONE, async (page) => {
   await page.goto(`${BASE}?mock=1#/trip`);
   await waitActive(page, "trip");
-  await page.waitForFunction(() => window.location.hash === "#/");
+  await page.waitForFunction(() => window.location.hash === "#/map");
   assert.equal(await page.getByTestId("bottom-sheet").getAttribute("data-snap"), "half", "the sheet opens");
   await page.evaluate(() => (window.location.hash = "#/more"));
   await waitActive(page, "more");
-  await page.waitForFunction(() => window.location.hash === "#/");
+  await page.waitForFunction(() => window.location.hash === "#/map");
   assert.equal(await page.getByTestId("bottom-sheet").getAttribute("data-snap"), "full");
 });
 
 await check("offline banner appears and goes", PHONE, async (page, context) => {
-  await page.goto(`${BASE}?mock=1`);
+  await page.goto(`${BASE}?mock=1#/map`);
   await page.getByTestId("tab-plan").waitFor();
   assert.equal(await page.getByTestId("offline-banner").count(), 0, "no banner online");
   await context.setOffline(true);
@@ -154,15 +164,15 @@ await check("capabilities all false: Group hidden, no mode toggle, nothing throw
   assert.equal(await page.getByTestId("mode-switch").count(), 0, "no mode switch");
   assert.equal(await page.getByTestId("permission-notifications").count(), 0, "no push permission");
   assert.equal(await page.getByTestId("insights").count(), 0, "no insights");
-  await page.getByTestId("tab-plan").click();
-  await page.getByTestId("plan-submit").waitFor();
-  assert.equal(await page.getByTestId("nl-text").count(), 0, "no plain-language box");
   await page.getByTestId("tab-trip").click();
   await page.locator('.tab[aria-current="page"][data-testid="tab-trip"]').waitFor();
   assert.equal(await page.getByTestId("simulator").count(), 0, "no simulator");
+  await page.goto(`${BASE}#/plan/extras`);
+  await page.getByTestId("wizard").waitFor();
+  assert.equal(await page.getByTestId("free-text").count(), 0, "no plain-language box");
   await page.goto(`${BASE}#/group`);
   await page.getByTestId("tab-plan").waitFor();
-  assert.equal(await activeTab(page), "tab-plan", "hidden tab route shows Plan");
+  assert.equal(await activeTab(page), "tab-itinerary", "a hidden section route shows the itinerary");
 }, {
   routes: (route) => {
     const url = route.request().url();
@@ -171,17 +181,18 @@ await check("capabilities all false: Group hidden, no mode toggle, nothing throw
     if (url.includes("/api/weather?")) return route.fulfill({ json: WEATHER });
     return route.abort();
   },
+  allowFailedLoads: true, // the wizard asks for /api/regions and the pace profiles, which this stub refuses
 });
 
 await check("old backend (capabilities 404): v1 fallback, Group hidden", PHONE, async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await page.getByTestId("tab-more").click();
   await page.getByText("The server did not say").waitFor();
   assert.equal(await page.getByTestId("tab-group").count(), 0, "Group hidden");
 }, { routes: (route) => route.fulfill({ status: 404, json: { detail: "Not Found" } }), allowFailedLoads: true });
 
 await check("server with groups and mode: Group shown, toggle says Live", PHONE, async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
   assert.equal(await page.getByTestId("mode-live").getAttribute("aria-pressed"), "true", "Live selected");
   assert.equal(await page.locator(".home.is-simulation").count(), 0, "no orange line in Live");
@@ -205,7 +216,7 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
   let current = LIVE;
   await check("simulator stopped: switching to Simulation warns, Check again and Switch back to Live work", PHONE, async (page) => {
     current = LIVE;
-    await page.goto(BASE);
+    await page.goto(`${BASE}#/map`);
     await page.locator('[data-testid="mode-toggle"][data-mode="live"]').waitFor();
     await page.getByTestId("mode-toggle").getByTestId("mode-sim").click();
     await page.locator('[data-testid="mode-toggle"][data-mode="sim"]').waitFor();
@@ -239,20 +250,16 @@ await check("server with groups and mode: Group shown, toggle says Live", PHONE,
 
 // ---------- E9: intro (docs/webapp/2_DESIGN.md section 5) ----------
 
-await check("first visit: splash once, then welcome; Plan a trip remembers it; a reload has no intro", PHONE, async (page) => {
+await check("first visit: splash once, then the Launch page; a reload has no intro", PHONE, async (page) => {
   await page.goto(BASE);
   await page.getByTestId("splash").waitFor();
   await page.getByTestId("splash").waitFor({ state: "detached", timeout: 3000 }); // at most 1.6 s
-  await page.getByTestId("welcome").waitFor();
-  assert.equal(await page.evaluate(() => window.location.hash), "#/welcome");
-  await page.getByText("Plan once. Orbis adapts when the day changes.").waitFor();
-  await page.getByTestId("welcome-plan").click();
-  await page.getByTestId("plan-submit").waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem("orbis.onboarded")), "1");
+  await page.getByTestId("launch").waitFor(); // spec 15: Splash -> Launch; the welcome content is behind How it works
+  await page.getByTestId("plan-a-trip").click();
+  await page.getByTestId("wizard").waitFor();
   await page.reload();
-  await page.getByTestId("plan-submit").waitFor();
+  await page.getByTestId("wizard").waitFor();
   assert.equal(await page.getByTestId("splash").count(), 0, "splash only once per session");
-  assert.equal(await page.getByTestId("welcome").count(), 0, "welcome only on the first visit");
 }, { fresh: true, routes: (route) => route.abort(), allowFailedLoads: true });
 
 await check("splash is skipped by a tap; See how it works: three cards, Next, Start planning", PHONE, async (page) => {
@@ -262,24 +269,24 @@ await check("splash is skipped by a tap; See how it works: three cards, Next, St
   await page.mouse.click(200, 400);
   await page.getByTestId("splash").waitFor({ state: "detached", timeout: 1000 });
   assert.ok(Date.now() - t0 < 1000, "a tap ends the splash at once");
-  await page.getByTestId("welcome-how").click();
+  await page.getByTestId("how-it-works").click();
   await page.getByTestId("onboarding-card-1").getByText("Tell us what you like").waitFor();
   await page.getByTestId("onboarding-next").click();
   await page.getByTestId("onboarding-card-2").getByText("Get a day-by-day plan").waitFor();
   await page.getByTestId("onboarding-next").click();
   await page.getByTestId("onboarding-card-3").getByText("Stay on track").waitFor();
   await page.getByTestId("onboarding-start").click();
-  await page.getByTestId("plan-submit").waitFor();
+  await page.getByTestId("wizard").waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem("orbis.onboarded")), "1");
-  await page.getByTestId("tab-more").click();
+  await page.goto(`${BASE}#/more`);
   await page.getByTestId("open-how").click();
   await page.getByTestId("onboarding-skip").click();
-  await page.getByTestId("tab-more").waitFor();
+  await page.getByTestId("wizard").waitFor();
 }, { fresh: true, routes: (route) => route.abort(), allowFailedLoads: true });
 
 await check("intro never blocks ?mock=1 or ?trip=CODE", PHONE, async (page) => {
   await page.goto(`${BASE}?mock=1`);
-  await page.getByTestId("plan-submit").waitFor();
+  await page.getByTestId("launch").waitFor();
   assert.equal(await page.getByTestId("welcome").count(), 0, "no welcome in demo mode");
   await page.goto(`${BASE}?mock=1&trip=ABC123`);
   await page.getByTestId("tab-group").waitFor();

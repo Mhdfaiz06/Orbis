@@ -1,13 +1,15 @@
 // Backends for the whole app, chosen once at start. ?mock=1 answers everything offline: MockBackend (plans, edits,
 // proposals), MockRuntime (v2 endpoints) and MockGroupApi (group trips). Otherwise the real API on API_URL.
 // `runtime` and `groups` are module constants, so hooks that take them see a stable object.
-import { PlannerError, httpBackend, planTrip, type EditBackend } from "@shared/api";
+import { PlannerError, getPaceProfiles, httpBackend, listRegions, planTrip, type EditBackend } from "@shared/api";
+import { bundledPaceProfiles, mockProfilePlan } from "@shared/profile";
+import { MOCK_REGIONS } from "@shared/mockRegions";
 import { groupApi } from "@shared/groups";
 import { MOCK_PLAN, MockBackend, mockRequested } from "@shared/mock";
 import { MockGroupApi, type GroupApi } from "@shared/mockGroups";
 import { MockRuntime } from "@shared/mockRuntime";
 import { httpRuntime, type RuntimeApi } from "@shared/runtimeApi";
-import type { Itinerary, PlanRequest, PlanResponse } from "@shared/types";
+import type { Itinerary, PaceProfiles, PlanRequest, PlanResponse, RegionInfo } from "@shared/types";
 
 export const IS_MOCK = mockRequested();
 
@@ -99,7 +101,7 @@ function abortableWait(ms: number, signal?: AbortSignal): Promise<void> {
 export async function plan(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
   if (!IS_MOCK) return planTrip(request, signal);
   await abortableWait(MOCK_PLAN_MS, signal);
-  mockBackend = new MockBackend(exampleFrom(request.preferences.start_date));
+  mockBackend = new MockBackend(mockProfilePlan(exampleFrom(request.preferences.start_date), request.profile));
   rememberMockStart(request.preferences.start_date);
   return { ...MOCK_PLAN, itinerary: mockBackend.current() };
 }
@@ -119,4 +121,20 @@ export async function loadItinerary(id: string): Promise<Itinerary> {
     return head;
   }
   return httpBackend.itinerary(id);
+}
+
+/** GET /api/regions (spec 16), or the counts from the real data runs in mock mode. */
+export async function regions(): Promise<RegionInfo[]> {
+  if (IS_MOCK) return MOCK_REGIONS;
+  return listRegions();
+}
+
+/** GET /api/plan/pace-profiles; the bundled calibration when the backend does not have the route or is offline. */
+export async function paceProfiles(): Promise<PaceProfiles> {
+  if (IS_MOCK) return bundledPaceProfiles();
+  try {
+    return await getPaceProfiles();
+  } catch {
+    return bundledPaceProfiles();
+  }
 }

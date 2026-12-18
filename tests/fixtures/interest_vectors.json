@@ -1,0 +1,130 @@
+[
+ {
+  "weights": {
+   "nature": 70,
+   "historic": 30
+  },
+  "n": 10,
+  "expected": {
+   "nature": 7,
+   "historic": 3
+  }
+ },
+ {
+  "weights": {
+   "nature": 50,
+   "historic": 50
+  },
+  "n": 5,
+  "expected": {
+   "nature": 3,
+   "historic": 2
+  }
+ },
+ {
+  "weights": {
+   "nature": 90,
+   "devotional": 30
+  },
+  "n": 4,
+  "expected": {
+   "nature": 3,
+   "devotional": 1
+  }
+ },
+ {
+  "weights": {
+   "nature": 100
+  },
+  "n": 6,
+  "expected": {
+   "nature": 6
+  }
+ },
+ {
+  "weights": {
+   "nature": 40
+  },
+  "n": 6,
+  "expected": {
+   "nature": 6
+  }
+ },
+ {
+  "weights": {
+   "viewpoints": 50,
+   "nature": 30,
+   "wildlife": 20
+  },
+  "n": 24,
+  "expected": {
+   "nature": 7,
+   "viewpoints": 12,
+   "wildlife": 5
+  }
+ },
+ {
+  "weights": {
+   "tea": 33,
+   "waterfalls": 33,
+   "beaches": 34
+  },
+  "n": 7,
+  "expected": {
+   "tea": 2,
+   "waterfalls": 2,
+   "beaches": 3
+  }
+ },
+ {
+  "weights": {
+   "nature": 95,
+   "museums": 5
+  },
+  "n": 10,
+  "expected": {
+   "nature": 10,
+   "museums": 0
+  }
+ },
+ {
+  "weights": {
+   "nature": 85,
+   "museums": 30,
+   "historic": 30
+  },
+  "n": 3,
+  "expected": {
+   "nature": 1,
+   "historic": 1,
+   "museums": 1
+  }
+ },
+ {
+  "weights": {
+   "devotional": 25,
+   "nature": 75
+  },
+  "n": 8,
+  "expected": {
+   "nature": 6,
+   "devotional": 2
+  }
+ },
+ {
+  "weights": {},
+  "n": 5,
+  "expected": {}
+ },
+ {
+  "weights": {
+   "nature": 60,
+   "historic": 40
+  },
+  "n": 0,
+  "expected": {
+   "nature": 0,
+   "historic": 0
+  }
+ }
+]

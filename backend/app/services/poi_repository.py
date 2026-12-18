@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 CONTRACT_FIELDS = tuple(RecommenderPOI.model_fields)
 
-_EXTRA_FIELDS = ("subcategory", "wikidata_id", "poi_key", "osm_id", "google_place_id")
+_EXTRA_FIELDS = ("subcategory", "wikidata_id", "poi_key", "osm_id", "google_place_id", "opening_windows",
+                 "wheelchair_accessible")
 _NONEMPTY_STR_EXTRA_FIELDS = frozenset({"poi_key", "osm_id", "google_place_id"})
 
 _FIELD_OVERRIDES = ("entry_cost", "visit_duration_minutes", "indoor", "outdoor")

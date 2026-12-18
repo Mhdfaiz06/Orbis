@@ -353,6 +353,60 @@ checks only the watched trips; a watch lapses after 3 minutes. In Simulation the
 Proposals stay open at least 30 minutes. `POST /api/reroute` routes around active closures (OSRM alternatives);
 `no_alternative: true` when every road found passes through one.
 
+## 7e. Traveller profile, reasons, regions and pace (spec 16, expo cut, expo-ux-v1)
+
+Everything here is optional and additive: a `POST /api/plan` without `profile` plans exactly as before
+(`tests/backend/test_profile_golden.py` compares it with a plan made on the `expo-safe` tag).
+
+### `POST /api/plan` with `profile`
+```json
+{
+  "region": "munnar",
+  "preferences": { "...": "unchanged" },
+  "profile": {
+    "members": { "adults": 2, "elders": 1, "children": 1, "infants": 0 },
+    "group_type": "family",
+    "districts": ["idukki"],
+    "day_windows": [{ "date": "2026-12-19", "windows": [{ "start": "09:00", "end": "12:30" }, { "start": "16:00", "end": "20:00" }] }],
+    "interests": [{ "key": "nature", "weight": 70 }, { "key": "devotional", "weight": 30 }],
+    "pace": "relaxed",
+    "crowd_policy": "quiet_times",
+    "needs": { "step_free": false }
+  }
+}
+```
+| Field | Effect (backend/app/services/profile_plan.py, scheduling/profile.py) |
+|---|---|
+| `members` | `group_size` = the sum (entry cost for everyone, flat price); elders, children or infants: longest drive 35 min and 5 min rest after each drive |
+| `group_type` | none in the planner (the app shows suggestions the traveller taps) |
+| `day_windows` | 1 to 3 windows per day (each >= 60 min, gaps >= 30 min); visits and drives only inside them; the gaps are free time; 422 for overlaps or a date outside the trip |
+| `interests` | weights 1..100 over the catalogue (`shared/interests.ts` = `scheduling/interests.py`); 100 = only places matching the 100-weight interests (plus must-visit); otherwise a quota pool per interest sized by its share; unknown key or `festivals` (no data) = 422 |
+| `pace` | `fast` / `moderate` / `relaxed`: stay x0.75 / x1 / x1.35, at most 8 / 6 / 4 stops a day, 5 / 10 / 15 min after each drive, travel-share cap 0.45 / 0.35 / 0.35 |
+| `crowd_policy` | `avoid`: places crowded at every open hour of the day are left out (unless must-visit); `quiet_times`: the scheduler's time multiplier prefers quiet hours; `ignore`: nothing |
+| `needs.step_free` | `accessibility_required` and places tagged `wheelchair=no` left out |
+
+### Response additions
+- `itinerary.profile`: the profile used (null for old requests).
+- `itinerary.mix`: `[{ key, label, stops, share, estimated }]`, the plan's real split (each stop counts for its highest-share matching interest, else `other`). The app's Mix sentence reads it.
+- `itinerary.days[].windows`: `[{ start, end }]`, the windows of that day.
+- `itinerary.days[].visits[].reasons`: `[{ kind, text, weight? }]`, at most 4, most important first, from fixed templates (`scheduling/reasons.py`). Kinds: `must_visit`, `interest`, `crowd`, `weather`, `window`, `members`, `pace`, `on_the_way`, `budget`, `recommended`. Crowd texts say "(crowd data estimated)" when the profile is the category default.
+
+### Edit ops (`POST /api/itineraries/{id}/edit`)
+- `set_stay` = `set_duration` (`minutes`).
+- `set_arrival`: `{ "op": "set_arrival", "day": 1, "poi_id": "...", "arrival": "10:15" }` pins the stop's arrival (it becomes locked) and re-times the day. When the time does not work (opening hours, the day's windows, travel), the answer is `infeasible` with a violation `arrival_not_possible` whose `suggested_arrival` is the nearest time that works (5-minute steps, up to 3 h either way).
+
+### `GET /api/regions`
+`[{ key, label, kind: "district" | "area", district, place_count, categories, center: [lat, lon], bbox, with_hours_share, data_status: "ready" | "limited" | "none" }]` for the 14 districts and the preset areas (munnar, thekkady, alleppey, kochi, varkala). Counts come from `data/<key>_pois.json`; "ready" = at least 40 places in at least 3 categories. A plan for a region other than Munnar without `start` starts from the region's centre.
+
+### `GET /api/pois` (paged)
+Adds `limit` (default and maximum 1000), `offset`, `class` (category), `tag` (interest key) and `q` (name search). Still a JSON array; the `X-Total-Count` header says how many matched.
+
+### `GET /api/plan/pace-profiles`, `GET /api/plan/capacity`
+The three paces with the averages measured by `python scripts/simulate_trips.py --calibrate-pace` (`data/pace_calibration.json`), the interest catalogue, and the capacity rule: `round(avg_stops_per_day x window_minutes / 480)`, at most the pace's daily maximum. `GET /api/plan/capacity?minutes=420&pace=relaxed` answers `{ stops }`.
+
+### Not in the expo cut (after the exhibition)
+Serving places from the database and `POST /api/admin/pois/refresh`, the draft/commit API (`POST /api/itineraries/{id}/commit`: the app keeps a client-side draft instead and adds the trip to My trips on Proceed), per-age entry prices, pets, season and festival reasons, Google-added places, multi-district day blocks (one district per trip for now).
+
 ## 8. Endpoints that already exist (do not change)
 
 The app depends on these exactly as they are on `v1-complete`. Types are in `dashboard/src/types.ts`. Do not rename, remove or reshape anything here; add fields only.

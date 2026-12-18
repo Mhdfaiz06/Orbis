@@ -262,6 +262,25 @@ class JsonSignalStore:
         self.path = Path(path) if path is not None else DEFAULT_SNAPSHOT_PATH
         self._clock = clock
         self._lock = threading.Lock()
+        # read-only cache of the parsed file, keyed by (mtime, size): a plan in a district with thousands of places
+        # asked for each place's entry and re-read (and deep-copied) the whole file every time (18 Dec: 330 s)
+        self._cache: Optional[tuple[tuple[float, int], dict[str, dict], dict[str, str]]] = None
+
+    def _cached_signals_unlocked(self) -> tuple[dict[str, dict], dict[str, str]]:
+        """(signals, poi_id -> key) for reading only; callers copy what they hand out."""
+        if not self.path.exists():
+            return {}, {}
+        st = self.path.stat()
+        stamp = (st.st_mtime, st.st_size)
+        if self._cache is None or self._cache[0] != stamp:
+            signals, _ = self._read_file_unlocked()
+            by_poi = {}
+            for key, entry in signals.items():
+                pid = entry.get("poi_id")
+                if isinstance(pid, str) and pid not in by_poi:
+                    by_poi[pid] = key
+            self._cache = (stamp, signals, by_poi)
+        return self._cache[1], self._cache[2]
 
     def _read_file_unlocked(self) -> tuple[dict[str, dict], Optional[dict]]:
         if not self.path.exists():
@@ -357,8 +376,8 @@ class JsonSignalStore:
             return None
         identifier = poi_key.strip()
         with self._lock:
-            signals = self._read_snapshot_unlocked()
-            matched_key = self._resolve_entry_key(signals, identifier)
+            signals, by_poi = self._cached_signals_unlocked()
+            matched_key = identifier if identifier in signals else by_poi.get(identifier)
             if matched_key is None:
                 return None
             entry = deepcopy(signals[matched_key])

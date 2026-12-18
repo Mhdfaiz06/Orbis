@@ -5,7 +5,8 @@ import { PlannerError, type EditBackend } from "@shared/api";
 import { useEditor, type Editor } from "@shared/editor/useEditor";
 import type { Itinerary, PlanResponse } from "@shared/types";
 import { adoptItinerary, currentBackend, loadItinerary } from "../services";
-import { lastOpened, readTrips, removeTrip, saveTrip, setLastOpened, tripTitle, type TripEntry } from "./myTrips";
+import { deviceStorage, lastOpened, readTrips, removeTrip, saveTrip, setLastOpened, tripFacts, tripTitle, type TripEntry } from "./myTrips";
+import { fromTrash, readTrash, toTrash, type TrashEntry } from "../logic/tripLists";
 
 export type TripStatus = "none" | "loading" | "ready" | "missing" | "error";
 
@@ -27,6 +28,13 @@ export interface TripState {
   adopt(itinerary: Itinerary, info: { kind: TripEntry["kind"]; facts?: PlanFacts; trip_code?: string; member_id?: string; token?: string }): void;
   open(itineraryId: string): Promise<void>;
   forget(itineraryId: string): void;
+  /** Spec 15 U2: delete to the device trash (30 days); `restore` brings it back (Undo). */
+  trash: TrashEntry[];
+  remove(itineraryId: string): void;
+  restore(itineraryId: string): void;
+  rename(itineraryId: string, title: string): void;
+  /** Close the open trip (back to Launch) without forgetting it. */
+  close(): void;
 }
 
 const TripContext = createContext<TripState | null>(null);
@@ -53,6 +61,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       itinerary_id: current.itinerary_id,
       title: tripTitle(current),
       created_at: new Date().toISOString(),
+      ...tripFacts(current),
       kind: info.kind,
       ...(info.trip_code ? { trip_code: info.trip_code } : {}),
       ...(info.member_id ? { member_id: info.member_id } : {}),
@@ -107,6 +116,32 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const entry = useMemo(() => trips.find((t) => t.itinerary_id === openId) ?? null, [trips, openId]);
 
-  const value: TripState = { status, problem, openId, entry, trips, facts, backend, editor, adopt, open, forget };
+  const [trash, setTrash] = useState<TrashEntry[]>(() => readTrash(deviceStorage()));
+  const remove = useCallback(
+    (itineraryId: string) => {
+      const found = trips.find((t) => t.itinerary_id === itineraryId);
+      if (!found) return;
+      setTrash(toTrash(found, deviceStorage()));
+      forget(itineraryId);
+    },
+    [trips, forget],
+  );
+  const restore = useCallback((itineraryId: string) => {
+    const { entry: back, trash: rest } = fromTrash(itineraryId, deviceStorage());
+    setTrash(rest);
+    if (back) setTrips(saveTrip(back));
+  }, []);
+  const rename = useCallback(
+    (itineraryId: string, title: string) => {
+      const found = trips.find((t) => t.itinerary_id === itineraryId);
+      if (found && title.trim()) setTrips(saveTrip({ ...found, title: title.trim() }));
+    },
+    [trips],
+  );
+  const close = useCallback(() => {
+    setLastOpened(null);
+  }, []);
+
+  const value: TripState = { status, problem, openId, entry, trips, facts, backend, editor, adopt, open, forget, trash, remove, restore, rename, close };
   return <TripContext.Provider value={value}>{children}</TripContext.Provider>;
 }

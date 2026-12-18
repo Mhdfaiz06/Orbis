@@ -183,6 +183,11 @@ function retimeDay(itinerary: Itinerary, day: Day, here?: FromHere): Violation[]
     const meta = metaOf(visit.poi_id, visit.stay_minutes);
     let arrive = clock + l.minutes;
     let wait = 0;
+    const pinned = (visit as Visit & { pinned_arrival?: string }).pinned_arrival;
+    if (pinned && toMinutes(pinned) > arrive) {
+      wait = toMinutes(pinned) - arrive;
+      arrive = toMinutes(pinned);
+    }
 
     if (arrive < toMinutes(meta.opens)) {
       wait = toMinutes(meta.opens) - arrive;
@@ -459,6 +464,47 @@ export class MockBackend implements EditBackend {
             : `Moved ${visit.name} from day ${day.day} to day ${target.day}`;
         break;
       }
+      case "set_arrival": {
+        const { day, visit } = findVisit(it, req.poi_id);
+        const want = req.arrival ?? visit.arrival;
+        const trial = clone(it);
+        const tv = findVisit(trial, req.poi_id).visit as Visit & { pinned_arrival?: string };
+        tv.pinned_arrival = want;
+        tv.locked = true;
+        const problems = retimeDay(trial, dayOf(trial, day.day));
+        if (problems.length > 0 || findVisit(trial, req.poi_id).visit.arrival !== want) {
+          // nearest time that works, 5-minute steps up to 3 hours either way
+          let best: string | null = null;
+          for (let step = 1; step <= 36 && !best; step++) {
+            for (const sign of [1, -1]) {
+              const at = toMinutes(want) + 5 * step * sign;
+              if (at < 0 || at >= 24 * 60) continue;
+              const t2 = clone(it);
+              const v2 = findVisit(t2, req.poi_id).visit as Visit & { pinned_arrival?: string };
+              v2.pinned_arrival = fromMinutes(at);
+              if (retimeDay(t2, dayOf(t2, day.day)).length === 0 && findVisit(t2, req.poi_id).visit.arrival === fromMinutes(at)) {
+                best = fromMinutes(at);
+                break;
+              }
+            }
+          }
+          return {
+            itinerary: base,
+            violations: [{
+              code: "arrival_not_possible", poi_id: visit.poi_id, day: day.day, minutes_over: null,
+              message: best ? `${visit.name} cannot start at ${want}. Nearest time that works: ${best}.` : `${visit.name} cannot start at ${want}, and no time within 3 hours works.`,
+              fixes: best ? ["set_arrival"] : ["remove_stop"], suggested_arrival: best,
+            }],
+            warnings, summary: "", touched: [],
+          };
+        }
+        (visit as Visit & { pinned_arrival?: string }).pinned_arrival = want;
+        visit.locked = true;
+        touched = [day.day];
+        summary = `${visit.name} now starts at ${want}`;
+        break;
+      }
+      case "set_stay":
       case "set_duration": {
         const { day, visit } = findVisit(it, req.poi_id);
         const meta = metaOf(visit.poi_id, visit.stay_minutes);

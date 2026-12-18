@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { APP, makeRunner, startBackend, startSimulator, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
+import { APP, planWithWizard, makeRunner, startBackend, startSimulator, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 8013;
 const SIM_PORT = 8112;
@@ -51,14 +51,8 @@ const api = async (path, init) => (await fetch(`${backend.base}${path}`, init)).
 try {
   await check("simulation (real backend + simulator): plan -> Simulation -> rain at the first stop -> proposal -> accept -> plan changed", async (page, context) => {
     await stubTiles(context);
-    await page.goto(`${backend.base}/`);
-    // Plan tomorrow from 09:00, so the rain at 11:00-14:00 below meets the day whatever the time is now (the form's
-    // default is "today, Now", which late in the day leaves nothing for the rain to change).
-    const min = await page.getByTestId("field-start-date").getAttribute("min");
-    const tomorrow = new Date(Date.parse(`${min}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-    await page.getByTestId("field-start-date").fill(tomorrow);
-    await page.getByTestId("plan-submit").click();
-    await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+    // Plan tomorrow from 09:00 (the wizard's default), so the rain below meets the day whatever the time is now.
+    await planWithWizard(page, `${backend.base}/`, { interests: ["viewpoints"] });
     await raiseItinerary(page);
     await page.getByTestId("itinerary").waitFor();
     const [entry] = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));

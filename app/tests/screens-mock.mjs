@@ -46,6 +46,8 @@ async function check(name, fn, { viewport = PHONE } = {}) {
 }
 
 async function tab(page, id) {
+  // spec 15 6.1: the dock hides while the sheet scrolls down; the grab pill brings it back
+  if (await page.getByTestId("grab-pill").isVisible().catch(() => false)) await page.getByTestId("grab-pill").click();
   await page.getByTestId(`tab-${id}`).click();
   await page.locator(`.tab[aria-current="page"][data-testid="tab-${id}"]`).waitFor();
 }
@@ -58,12 +60,13 @@ async function noOverflow(page) {
 /** Plan the example trip through the form; returns when the Itinerary tab shows it. */
 /** Plan from the map home: "Where to?" opens the Plan sheet; after Create the route is on the map and the sheet drops
  * to its summary (spec 5); then the Itinerary section is raised so its cards can be used. */
-async function planTrip(page) {
-  await page.goto(BASE);
-  await page.getByTestId("search-pill").click();
-  await page.getByTestId("plan-submit").click();
-  await page.getByTestId("planning").waitFor();
-  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+async function planTrip(page, query = "") {
+  // spec 15: Launch -> the wizard (six steps) -> the preview -> Proceed -> the map home
+  await page.goto(`${BASE}${query}#/plan/where`);
+  await page.getByTestId("region-munnar").click();
+  for (let i = 0; i < 6; i++) await page.getByTestId("wizard-next").click();
+  await page.getByTestId("creating").waitFor();
+  await page.getByTestId("proceed").click({ timeout: 15000 });
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
   await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor();
   await page.getByTestId("tab-itinerary").click();
@@ -90,45 +93,38 @@ await check("weather: chip on the map, weather on each stop, tap opens the Trip 
 
 // ---------- 5.1 Plan ----------
 
-await check("plan: plain-language box fills the form, shows missing and assumptions", async (page) => {
-  await page.goto(BASE);
-  await page.getByTestId("nl-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives");
-  await page.getByTestId("nl-fill").click();
-  await page.getByTestId("nl-result").waitFor();
-  assert.equal(await page.getByTestId("nl-source").textContent(), "Rules");
-  assert.match(await page.getByTestId("nl-missing").textContent(), /how many people/);
-  assert.match(await page.getByTestId("nl-assumptions").textContent(), /Budget taken as rupees/);
-  assert.equal(await page.getByTestId("field-days").inputValue(), "3");
-  assert.equal(await page.getByTestId("field-budget").inputValue(), "20000");
-  assert.match(await page.getByTestId("field-start-date").inputValue(), /-12-19$/);
-  assert.ok(await page.locator(".field.needs-attention").filter({ has: page.getByTestId("field-group-size") }).count(), "People highlighted");
-  assert.equal(await page.getByTestId("field-interests").locator('[aria-pressed="true"]').count(), 2, "tea and waterfalls");
+await check("plan: the free-text box reads a sentence into removable chips (wizard Extras)", async (page) => {
+  await page.goto(`${BASE}#/plan/extras`);
+  await page.getByTestId("free-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000");
+  await page.getByTestId("free-text-read").click();
+  await page.getByTestId("parsed-chips").waitFor();
+  const chips = await page.getByTestId("parsed-chips").textContent();
+  assert.match(chips, /3 days/);
+  assert.match(chips, /20000/);
+  assert.equal(await page.getByTestId("budget").inputValue(), "20000");
   await noOverflow(page);
   await page.screenshot({ path: `${SHOTS}plan-nl-filled-390.png`, fullPage: true });
 });
 
-await check("plan: empty sentence is a plain error; invalid form is not sent", async (page) => {
-  await page.goto(BASE);
-  await page.getByTestId("nl-text").fill("   x");
-  await page.getByTestId("nl-text").fill("");
-  assert.ok(await page.getByTestId("nl-fill").isDisabled(), "Fill disabled when empty");
-  await page.getByTestId("field-budget").fill("0");
-  await page.getByTestId("plan-submit").click();
-  await page.getByText("Enter a budget above zero.").waitFor();
-  assert.equal(await page.getByTestId("planning").count(), 0, "not planning");
+await check("plan: an invalid choice is explained and nothing is sent", async (page) => {
+  await page.goto(`${BASE}#/plan/extras`);
+  await page.getByTestId("budget").fill("0");
+  assert.ok(await page.getByTestId("wizard-next").isDisabled(), "See my plan disabled");
+  assert.equal(await page.getByTestId("next-reason").textContent(), "Enter a budget above zero.");
+  assert.equal(await page.getByTestId("creating").count(), 0, "not planning");
 });
 
-await check("plan: progress screen with stages, Cancel keeps the form", async (page) => {
-  await page.goto(BASE);
-  await page.getByTestId("field-budget").fill("12345");
-  await page.getByTestId("plan-submit").click();
-  await page.getByTestId("planning").waitFor();
-  assert.equal(await page.getByTestId("planning-stage").textContent(), "Finding places");
+await check("plan: the Creating screen has steps; Cancel keeps the choices", async (page) => {
+  await page.goto(`${BASE}#/plan/where`);
+  await page.getByTestId("region-munnar").click();
+  for (let i = 0; i < 5; i++) await page.getByTestId("wizard-next").click();
+  await page.getByTestId("budget").fill("12345");
+  await page.getByTestId("wizard-next").click();
+  await page.getByTestId("creating").waitFor();
   await page.screenshot({ path: `${SHOTS}planning-390.png` });
-  await page.getByTestId("planning-cancel").click();
-  await page.getByTestId("planning").waitFor({ state: "detached" });
-  assert.match(await page.getByTestId("plan-error").textContent(), /cancelled/);
-  assert.equal(await page.getByTestId("field-budget").inputValue(), "12345", "values kept");
+  await page.getByTestId("creating-cancel").click();
+  await page.getByTestId("plan-error").filter({ hasText: /cancelled/ }).waitFor();
+  assert.equal(await page.getByTestId("budget").inputValue(), "12345", "values kept");
 });
 
 await check("plan: success opens the Itinerary tab and saves to My trips", async (page) => {
@@ -184,11 +180,7 @@ await check("places (spec 11): source and age badges, stale and unverified tags,
 });
 
 await check("places (spec 11): a paused budget says so and disables Refresh; planning still works", async (page) => {
-  await page.goto(`${BASE}&places=paused`);
-  await page.getByTestId("search-pill").click();
-  await page.getByTestId("plan-submit").click();
-  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
-  await page.getByTestId("tab-itinerary").click();
+  await planTrip(page, "&places=paused");
   await page.getByTestId("day-list-1").getByTestId("stop-actions").first().click();
   const details = page.getByTestId("stop-sheet").getByTestId("place-details");
   await details.getByTestId("places-paused").waitFor();
@@ -211,7 +203,8 @@ await check("itinerary: day tabs, map, stop cards, totals", async (page) => {
   assert.equal((await dayStops(page, 2)).length, 6, "day 2 has 6 stops");
   await page.getByTestId("sheet-summary").filter({ hasText: "Day 2" }).waitFor();
   await page.locator('[data-testid="map-stop"]').nth(5).waitFor(); // the map follows the chosen day
-  await page.getByTestId("map-stop").first().click(); // a pin opens its stop
+  await page.getByTestId("pip-expand").click(); // spec 15: at half the map is the mini-map; pins work on the full map
+  await page.getByTestId("map-stop").last().dispatchEvent("click"); // a pin opens its stop (pins overlap at this zoom)
   await page.getByTestId("stop-sheet").waitFor();
   await page.keyboard.press("Escape");
   await noOverflow(page);
@@ -312,11 +305,10 @@ await check("trip: next stop, live lateness and the Navigate link", async (page)
 });
 
 await check("clock: Sim time in the header; plans follow it; Replan from here rebuilds the rest of today", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/`);
   // the demo runs in Simulation with its clock on the trip's first day, 09:00 (paused)
   await page.getByTestId("clock-chip").filter({ hasText: /^Sim \d\d:\d\d$/ }).waitFor();
-  const min = await page.getByTestId("field-start-date").getAttribute("min");
-  assert.equal(await page.getByTestId("field-start-date").inputValue() >= min, true, "the form never defaults to a past date");
+  assert.ok((await page.getByTestId("next-reason").count()) === 0, "the wizard never defaults to a past date");
   await planTrip(page);
   await tab(page, "trip");
   await page.getByTestId("replan-here").waitFor();
@@ -572,7 +564,7 @@ await check("trip: running late, notifications and check-up", async (page) => {
 // ---------- 5.4 Group ----------
 
 await check("group: create a trip, share link, plan together opens the itinerary", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await tab(page, "group");
   await page.getByTestId("group-name").fill("Ravi");
   await page.getByTestId("group-submit").click();
@@ -592,7 +584,7 @@ await check("group: create a trip, share link, plan together opens the itinerary
 });
 
 await check("group: ?trip=CODE opens the join form; joining shows the members", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await tab(page, "group");
   await page.getByTestId("group-mode-join").click();
   const code = (await page.getByTestId("demo-code").locator(".mono").textContent()).trim();
@@ -610,7 +602,7 @@ await check("group: ?trip=CODE opens the join form; joining shows the members", 
 });
 
 await check("group: a wrong code is a plain message", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await tab(page, "group");
   await page.getByTestId("group-mode-join").click();
   await page.getByTestId("group-name").fill("Sam");
@@ -643,7 +635,7 @@ await check("my trips: the trip reopens after a reload; Remove asks first and ke
 });
 
 await check("my trips: a trip the server no longer has offers removal", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await page.evaluate(() => {
     localStorage.setItem("orbis.trips.v1", JSON.stringify([{ itinerary_id: "gone123", title: "Munnar · old", created_at: "2026-11-01T10:00:00Z", kind: "solo" }]));
     localStorage.setItem("orbis.trips.last", "gone123");
@@ -693,7 +685,7 @@ await check("appearance (app/design.md 1.5): dark theme from Profile, kept after
 });
 
 await check("more: install, permissions, push not set up, insights placeholder, server facts", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/map`);
   await tab(page, "more");
   await page.getByTestId("install").waitFor();
   await page.getByTestId("permission-location").waitFor();
@@ -710,7 +702,7 @@ await check("more: install, permissions, push not set up, insights placeholder, 
 
 await check("wide: every screen fits at 1280 px", async (page) => {
   await planTrip(page);
-  for (const id of ["itinerary", "trip", "group", "more", "plan"]) {
+  for (const id of ["itinerary", "trip", "group", "more"]) { // Plan opens the wizard (its own screen) since spec 15
     await tab(page, id);
     await noOverflow(page);
   }

@@ -338,7 +338,7 @@ function Learning() {
           <StatTile label="From simulation" value={`${Math.round(summary.simulated_share * 100)}%`} />
         </div>
       )}
-      {summary && <p className="small muted">{summary.last_run ? `Last learning run ${summary.last_run.replace("T", " ").slice(0, 16)}.` : "The nightly learning run has not happened yet."}</p>}
+      {summary && <p className="small muted">{lastRunText(summary.last_run)}</p>}
     </section>
   );
 }
@@ -513,4 +513,10 @@ function NavigationLimits() {
       </ul>
     </section>
   );
+}
+
+/** GET /api/learning/summary sends `last_run` as the run record ({ ran_at, ... }); older servers sent the time. */
+function lastRunText(lastRun: unknown): string {
+  const at = typeof lastRun === "string" ? lastRun : (lastRun as { ran_at?: unknown } | null)?.ran_at;
+  return typeof at === "string" ? `Last learning run ${at.replace("T", " ").slice(0, 16)}.` : "The nightly learning run has not happened yet.";
 }

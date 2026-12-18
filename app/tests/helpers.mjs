@@ -60,6 +60,8 @@ export function makeRunner(browser, { only = "", shots = null, contextOptions = 
 }
 
 export async function tab(page, id) {
+  // spec 15 6.1: the dock hides while the sheet scrolls down and on an idle full-screen map; the grab pill brings it back
+  if (await page.getByTestId("grab-pill").isVisible().catch(() => false)) await page.getByTestId("grab-pill").click();
   await page.getByTestId(`tab-${id}`).click();
   await page.locator(`.tab[aria-current="page"][data-testid="tab-${id}"]`).waitFor();
 }
@@ -121,6 +123,20 @@ export const TEST_STYLE = {
 };
 
 /** After planning: the sheet shows the trip's summary over the map; raise the Itinerary section to use its cards. */
+/** Spec 15: plan through the wizard (six steps with their defaults: tomorrow, 2 days, nature, moderate), wait for the
+ * preview, press Proceed; returns on the map home with the itinerary section. `base` ends with "/" or "?...". */
+export async function planWithWizard(page, base, { region = "munnar", interests = [], pace = null, timeout = 120000 } = {}) {
+  await page.goto(`${base}#/plan/where`);
+  await page.getByTestId(`region-${region}`).click({ timeout: 30000 });
+  for (let i = 0; i < 3; i++) await page.getByTestId("wizard-next").click(); // to Interests
+  for (const key of interests) await page.getByTestId(`interest-${key}`).click();
+  await page.getByTestId("wizard-next").click(); // to Pace
+  if (pace) await page.getByTestId(`pace-${pace}`).click();
+  for (let i = 0; i < 2; i++) await page.getByTestId("wizard-next").click(); // Extras, then See my plan
+  await page.getByTestId("proceed").click({ timeout });
+  await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout });
+}
+
 export async function raiseItinerary(page, timeout = 60000) {
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor({ timeout });
   await page.locator('[data-testid="bottom-sheet"][data-snap="peek"]').waitFor({ timeout });

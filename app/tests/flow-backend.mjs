@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { APP, dayStops, makeRunner, noOverflow, startBackend, stopCount, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
+import { APP, planWithWizard, dayStops, makeRunner, noOverflow, startBackend, stopCount, stubTiles, tab, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 8012;
 
@@ -23,21 +23,18 @@ if (!backend.base) {
 }
 
 const browser = await chromium.launch();
-const { check, summary } = makeRunner(browser);
+const { check, summary } = makeRunner(browser, { shots: process.env.ORBIS_FAIL_SHOTS ?? null });
 
 try {
   const capabilities = await (await fetch(`${backend.base}/api/capabilities`)).json();
 
   await check("journey (backend): plan -> remove with replacement -> undo -> restore -> trip -> My trips", async (page, context) => {
     await stubTiles(context);
-    await page.goto(`${backend.base}/`);
-    await page.getByTestId("plan-submit").waitFor();
-    if (!capabilities.features.nl_parse) assert.equal(await page.getByTestId("nl-text").count(), 0, "no plain-language box without nl_parse");
+    await page.goto(`${backend.base}/#/plan/extras`);
+    await page.getByTestId("wizard").waitFor();
+    if (!capabilities.features.nl_parse) assert.equal(await page.getByTestId("free-text").count(), 0, "no plain-language box without nl_parse");
 
-    await page.getByTestId("plan-submit").click();
-    await page.getByTestId("planning").waitFor();
-    await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 }); // the real planner
-    await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
+    await planWithWizard(page, `${backend.base}/`); // the real planner
     await raiseItinerary(page);
     await page.getByTestId("itinerary").waitFor();
     await noOverflow(page);
@@ -74,6 +71,8 @@ try {
     await tab(page, "itinerary");
     await page.getByTestId("itinerary").waitFor({ timeout: 30000 });
     assert.deepEqual(await dayStops(page, 1), before, "the server copy reopens after a reload");
+    const stored = await page.evaluate(() => localStorage.getItem("orbis.trips.v1"));
+    assert.ok(stored && JSON.parse(stored).length === 1, `My trips on this device: ${stored}`);
     await tab(page, "more");
     await page.getByTestId("my-trip").first().waitFor(); // More loads on first open
     assert.equal(await page.getByTestId("my-trip").count(), 1, "one trip in My trips");
@@ -101,9 +100,7 @@ try {
       const warnings = [];
       page.on("console", (m) => m.type() === "warning" && warnings.push(m.text()));
 
-      await page.goto(`${backend.base}/`);
-      await page.getByTestId("plan-submit").click();
-      await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+      await planWithWizard(page, `${backend.base}/`);
       await raiseItinerary(page);
       await page.getByTestId("itinerary").waitFor();
       await tab(page, "trip");
@@ -129,9 +126,7 @@ try {
       assert.equal(r.status, 202, "events accepted");
     }
 
-    await page.goto(`${backend.base}/`);
-    await page.getByTestId("plan-submit").click();
-    await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+    await planWithWizard(page, `${backend.base}/`);
     await raiseItinerary(page);
     await page.getByTestId("itinerary").waitFor();
     const first = page.getByTestId("day-list-1").locator(".stop-card").first();

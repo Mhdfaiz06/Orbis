@@ -75,6 +75,8 @@ class AdapterError(ValueError):
 def parse_hhmm(value: str) -> time:
     try:
         hour, minute = value.split(":")
+        if int(hour) == 24 and int(minute) == 0:  # "open until midnight" in place facts
+            return time(23, 59)
         return time(int(hour), int(minute))
     except ValueError as e:
         raise AdapterError(f"Invalid time '{value}', expected HH:MM.") from e

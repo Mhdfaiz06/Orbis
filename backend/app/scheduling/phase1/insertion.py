@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from ..models import (
+    day_end_at,
     day_start_at,
     POI,
     Route,
@@ -91,7 +92,7 @@ def place_visit(
         return None, _failure("closed_on_day", poi, None, f"{poi.name} is closed on {day:%A}s.")
 
     duration = timedelta(minutes=poi.visit_duration_minutes)
-    daily_end = datetime.combine(day, request.daily_end_time)
+    daily_end = day_end_at(request, day)
 
     if poi.opening_windows:
         arrival_time = departure_time = None

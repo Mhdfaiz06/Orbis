@@ -96,9 +96,10 @@ RETRY_BACKOFF_S = float(os.getenv("FETCH_RETRY_BACKOFF_S", "5"))
 OVERPASS_GROUP_DELAY_S = float(os.getenv("OVERPASS_GROUP_DELAY_S", "1.5"))
 CACHE_TTL_S = int(os.getenv("FETCH_CACHE_TTL_S", str(7 * 24 * 3600)))
 CACHE_DIR = Path(os.getenv("FETCH_CACHE_DIR", ".fetch_cache"))
-USER_AGENT = os.getenv(
-    "FETCH_USER_AGENT", "OrbisTourismPlanner/0.1 (student capstone project)"
-)
+# OSM_USER_AGENT: a descriptive client name with a contact, as the Overpass and Nominatim policies ask
+USER_AGENT = (os.getenv("OSM_USER_AGENT", "").strip() or os.getenv(
+    "FETCH_USER_AGENT", "OrbisTourismPlanner/0.2 (student capstone project, Kerala trip planner)"
+))
 
 
 def require_env(name: str) -> str:

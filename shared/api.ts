@@ -247,3 +247,19 @@ export const httpBackend: EditBackend = {
   reportClosure: (id, poiId, reason) =>
     editCall<AgentResult>(`/api/itineraries/${enc(id)}/report-closure`, post({ poi_id: poiId, reason })),
 };
+
+// ---------- spec 16: regions, pace profiles ----------
+
+/** GET /api/regions: the 14 districts and the preset areas, with place counts and a data status. */
+export async function listRegions(): Promise<import("./types").RegionInfo[]> {
+  const response = await call("/api/regions");
+  if (!response.ok) throw new PlannerError("Could not load the list of districts.", "data", await detailOf(response));
+  return (await response.json()) as import("./types").RegionInfo[];
+}
+
+/** GET /api/plan/pace-profiles: the three paces with the measured averages, and the interest catalogue. */
+export async function getPaceProfiles(): Promise<import("./types").PaceProfiles> {
+  const response = await call("/api/plan/pace-profiles");
+  if (!response.ok) throw new PlannerError("Could not load the pace profiles.", "data", await detailOf(response));
+  return (await response.json()) as import("./types").PaceProfiles;
+}

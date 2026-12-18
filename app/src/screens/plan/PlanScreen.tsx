@@ -374,7 +374,7 @@ function PlainLanguageBox({ onFilled }: { onFilled: (result: NlParseResult) => s
   );
 }
 
-function MustVisit({ region, selected, onChange }: { region: string; selected: string[]; onChange: (list: string[]) => void }) {
+export function MustVisit({ region, selected, onChange }: { region: string; selected: string[]; onChange: (list: string[]) => void }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<PoiSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -447,7 +447,7 @@ function planningStep(seconds: number): number {
   return seconds < 9 ? 0 : seconds < 24 ? 1 : 2;
 }
 
-function PlanningProgress({ started, onCancel }: { started: number; onCancel: () => void }) {
+export function PlanningProgress({ started, onCancel }: { started: number; onCancel: () => void }) {
   const [seconds, setSeconds] = useState(0);
   const cancel = useRef<HTMLButtonElement>(null);
 

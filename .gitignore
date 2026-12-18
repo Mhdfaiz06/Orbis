@@ -49,3 +49,6 @@ node_modules/
 # start-all.sh logs and process ids
 logs/
 *.pid
+# raw OSM answers and the ingestion checkpoint (spec 16)
+data/raw/
+data/raw_ingest.log

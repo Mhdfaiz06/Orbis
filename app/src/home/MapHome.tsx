@@ -1,7 +1,7 @@
 // The home screen IS the map (docs/webapp/5_MAPS_UX_PROMPT.md "Screen model"): the trip's day drawn full screen, a
 // floating top bar (Where to? / clock / Live-Simulation / More) and a bottom sheet whose sections are the old screens
 // (Plan, Itinerary, Trip, Group, More). Old routes (#/plan, #/trip, ...) open the matching section and become #/.
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { tokens } from "@shared/tokens";
 import { datePart, timePart } from "@shared/clock";
 import type { FeatureName } from "@shared/types";
@@ -17,7 +17,8 @@ import { useStopMode } from "../nav/stopMode";
 import AlertBar from "../nav/AlertBar";
 import { useAlerts } from "../nav/useAlerts";
 import { whereAmI } from "../pwa/whereAmI";
-import type { Alert, AlertAction } from "@shared/types";
+import type { Alert, AlertAction, Day } from "@shared/types";
+import { clampPip, cornerPos, dockVisible, PIP_SIZE, scrollDirection, type Corner } from "../logic/dockPip";
 import NavigationOverlay from "../nav/NavigationOverlay";
 import { useNavigation } from "../nav/useNavigation";
 import RerouteCard from "../nav/RerouteCard";
@@ -53,6 +54,12 @@ interface Props {
   /** Floating over the map (Start button, reroute card, snackbars). */
   overlay?: ReactNode;
   children: ReactNode;
+  /** #/nav: start navigation once the trip is open (spec 15 section 2). */
+  startNav?: boolean;
+  /** Back to the Launch page (top-left Back). */
+  onExit?: () => void;
+  /** The search pill starts a new plan (the wizard). */
+  onNewPlan?: () => void;
 }
 
 export default function MapHome(props: Props) {
@@ -63,7 +70,7 @@ export default function MapHome(props: Props) {
   );
 }
 
-function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, weather, banner, overlay, children }: Props) {
+function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulation, demo, badges = {}, features, controls, weather, banner, overlay, children, startNav, onExit, onNewPlan }: Props) {
   const { editor, entry } = useTrip();
   const home = useHome();
   const itinerary = editor.itinerary;
@@ -144,6 +151,109 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
   }, [nav.active]);
   const navStops = useMemo(() => (nav.active && today ? stopsOf(today, nav.leg?.to_poi_id ?? null) : stops), [nav.active, today, nav.leg?.to_poi_id, stops]);
 
+  // #/nav opens straight into navigation once today's plan can start (spec 15 section 2)
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!startNav || autoStarted.current || nav.active || !start) return;
+    autoStarted.current = true;
+    if (start.kind === "start") void nav.start();
+    else setHomeNote(start.kind === "later" ? `${start.label}. Navigation starts on the day of the trip.` : "Nothing to navigate today.");
+  }, [startNav, start, nav]);
+  // leaving navigation on #/nav goes back to the trip map, with a Resume chip for 10 s (spec 15 6.2)
+  const wasNav = useRef(false);
+  const [resumeChip, setResumeChip] = useState(false);
+  useEffect(() => {
+    if (nav.active) wasNav.current = true;
+    else if (wasNav.current) {
+      wasNav.current = false;
+      if (window.location.hash === "#/nav") window.history.replaceState(window.history.state, "", "#/map");
+      setResumeChip(true);
+      const t = window.setTimeout(() => setResumeChip(false), 10000);
+      return () => window.clearTimeout(t);
+    }
+  }, [nav.active]);
+
+  // spec 15 5.3: at half or full the map shrinks into a live, draggable mini-map (same map instance, resized)
+  const phone = usePhone();
+  const [fullMap, setFullMap] = useState(false);
+  const pip = phone && !nav.active && !fullMap && (snap === "half" || snap === "full");
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const [pipMenu, setPipMenu] = useState(false);
+  const pipInsets = { top: TOP_BAR_PX, bottom: covered.bottom, left: 0, right: 0 };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const pipAt = clampPip(pipPos ?? { x: 0, y: 0 }, PIP_SIZE, viewport, pipInsets);
+  const pipDrag = useRef<{ dx: number; dy: number; x0: number; y0: number; moved: boolean } | null>(null);
+  const beforeFull = useRef<Snap>("half");
+  const openFull = () => {
+    beforeFull.current = snap;
+    setFullMap(true);
+    bump();
+  };
+  const closeFull = () => {
+    setFullMap(false);
+    onSnap(beforeFull.current === "peek" ? "half" : beforeFull.current);
+  };
+
+  // spec 15 6.1: the dock hides after 3 s without interaction on the full-screen map and while the sheet's content
+  // scrolls down; the grab pill, a tap on the map, focus or a drag up brings it back
+  const [lastTouch, setLastTouch] = useState(() => Date.now());
+  const [tick, setTick] = useState(0);
+  const [scrollDown, setScrollDown] = useState(false);
+  // any interaction shows the dock again until the next scroll down or 3 s idle on the full map
+  const bump = useCallback(() => {
+    setLastTouch(Date.now());
+    setScrollDown(false);
+  }, []);
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    if (!fullMap) return;
+    const id = window.setInterval(() => setTick((n) => n + 1), 500);
+    return () => window.clearInterval(id);
+  }, [fullMap]);
+  useEffect(() => {
+    const body = document.querySelector(".sheet-body");
+    if (!body) return;
+    let prev = body.scrollTop;
+    // only the traveller's own scrolling hides the dock (wheel, touch, keys), not a focus moving into view
+    let userAt = 0;
+    const mark = () => (userAt = Date.now());
+    body.addEventListener("wheel", mark, { passive: true });
+    body.addEventListener("touchmove", mark, { passive: true });
+    body.addEventListener("keydown", mark);
+    const on = () => {
+      const y = body.scrollTop;
+      if (Date.now() - userAt > 800 && y > 0) {
+        prev = y;
+        return;
+      }
+      if (y <= 0) setScrollDown(false);
+      else if (Math.abs(y - prev) >= 8) setScrollDown(scrollDirection(prev, y, "up") === "down");
+      else return; // a small move changes nothing (and does not undo a tap on the grab pill)
+      prev = y;
+    };
+    body.addEventListener("scroll", on, { passive: true });
+    return () => {
+      body.removeEventListener("scroll", on);
+      body.removeEventListener("wheel", mark);
+      body.removeEventListener("touchmove", mark);
+      body.removeEventListener("keydown", mark);
+    };
+  }, [section, snap]);
+  useEffect(() => {
+    const check = () => {
+      const a = document.activeElement as HTMLElement | null;
+      setPinned(!!a && (a.matches("input, textarea, select") || !!a.closest(".dock")) || document.body.classList.contains("sheet-open"));
+    };
+    document.addEventListener("focusin", check);
+    document.addEventListener("focusout", check);
+    return () => {
+      document.removeEventListener("focusin", check);
+      document.removeEventListener("focusout", check);
+    };
+  }, []);
+  void tick;
+  const dockShown = dockVisible({ autoHide: fullMap, idleMs: Date.now() - lastTouch, scrolledDown: scrollDown && !fullMap, pinned });
+
   const choose = (id: TabId) => {
     onSection(id);
     // functional: a trip that finishes loading in the same moment must not leave the sheet lowered
@@ -152,13 +262,20 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
 
   return (
     <div
-      className={`home${simulation ? " is-simulation" : ""}${nav.active ? " is-navigating" : ""}`}
+      className={`home${simulation ? " is-simulation" : ""}${nav.active ? " is-navigating" : ""}${fullMap ? " is-fullmap" : ""}${pip ? " is-pip" : ""}`}
       data-mode={simulation ? "sim" : "live"}
       data-snap={snap}
       data-testid="map-home"
       style={{ "--sheet-covered": `${covered.bottom}px` } as CSSProperties}
     >
-      <div className="home-map">
+      <div
+        className="home-map"
+        style={pip ? { left: pipAt.x, top: pipAt.y, width: PIP_SIZE.width, height: PIP_SIZE.height } : undefined}
+        role={pip ? "region" : undefined}
+        aria-label={pip ? "Mini-map of the day" : undefined}
+        data-testid="home-map"
+        onPointerDown={fullMap ? bump : undefined}
+      >
         <MapView
           route={overview ? null : nav.active ? nav.progress?.remaining ?? nav.leg?.line ?? null : route}
           passed={nav.active ? (nav.preview && !nav.leg ? nav.preview.line : nav.progress?.passed ?? null) : null}
@@ -174,8 +291,8 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
           circles={circles}
           zoomOut={nav.active && mode === "sim" ? (clockSpeed >= 60 ? 2 : clockSpeed >= 10 ? 1 : 0) : 0}
           onUserPan={() => setPanned(true)}
-          padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : padding}
-          fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}`}
+          padding={nav.active ? { top: 120, right: 0, bottom: 96, left: 0 } : pip ? { top: 12, right: 12, bottom: 12, left: 12 } : fullMap ? { top: 120, right: 0, bottom: 72, left: 0 } : padding}
+          fitKey={`${itinerary?.itinerary_id ?? "none"}:${itinerary?.version ?? 0}:${day?.day ?? 0}:${pip ? "pip" : fullMap ? "full" : "main"}`}
           reducedMotion={reducedMotion}
           label={day ? `Map of day ${day.day}` : "Map"}
           onLongPress={
@@ -188,15 +305,78 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
               : undefined
           }
           onStopClick={(id) => {
+            setFullMap(false);
             home?.focusStop(id);
             onSection("itinerary");
             onSnap((s) => (s === "peek" ? "half" : s));
           }}
         />
+        {pip && (
+          <>
+            <div
+              className="pip-drag"
+              data-testid="pip"
+              onPointerDown={(e) => {
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                pipDrag.current = { dx: e.clientX - pipAt.x, dy: e.clientY - pipAt.y, x0: e.clientX, y0: e.clientY, moved: false };
+              }}
+              onPointerMove={(e) => {
+                const d = pipDrag.current;
+                if (!d) return;
+                if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6) d.moved = true;
+                if (d.moved) setPipPos(clampPip({ x: e.clientX - d.dx, y: e.clientY - d.dy }, PIP_SIZE, viewport, pipInsets));
+              }}
+              onPointerUp={() => {
+                const d = pipDrag.current;
+                pipDrag.current = null;
+                if (d && !d.moved) openFull();
+              }}
+              onPointerCancel={() => (pipDrag.current = null)}
+            />
+            <button type="button" className="pip-button pip-expand" aria-label="Full-screen map" onClick={openFull} data-testid="pip-expand">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+            </button>
+            <button type="button" className="pip-button pip-menu-button" aria-label="Move mini-map" aria-expanded={pipMenu} onClick={() => setPipMenu((m) => !m)} data-testid="pip-menu">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="6" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="18" cy="12" r="1.8" /></svg>
+            </button>
+          </>
+        )}
       </div>
+      {pip && pipMenu && (
+        <div className="pip-menu" role="menu" aria-label="Move mini-map" style={{ left: Math.min(pipAt.x, viewport.width - 200), top: pipAt.y + PIP_SIZE.height + 8 }}>
+          {(["top-left", "top-right", "bottom-left", "bottom-right"] as Corner[]).map((c) => (
+            <button key={c} type="button" role="menuitem" onClick={() => {
+              setPipPos(cornerPos(c, PIP_SIZE, viewport, pipInsets));
+              setPipMenu(false);
+            }} data-testid={`pip-${c}`}>
+              {CORNER_LABEL[c]}
+            </button>
+          ))}
+        </div>
+      )}
+      {fullMap && (
+        <button type="button" className="full-back-chip" onClick={closeFull} data-testid="back-to-details">
+          Back to details
+        </button>
+      )}
+      {!pip && !fullMap && !nav.active && phone && (
+        <button type="button" className="map-full-button" aria-label="Full-screen map" onClick={openFull} data-testid="map-full">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        </button>
+      )}
+      {resumeChip && !nav.active && start?.kind === "start" && (
+        <button type="button" className="full-back-chip resume-nav-chip" onClick={() => void nav.start()} data-testid="resume-nav">
+          Resume navigation
+        </button>
+      )}
 
       <header className="home-top">
-        <button type="button" className="search-pill" onClick={() => choose("plan")} data-testid="search-pill" aria-label={itinerary ? "Plan a new trip" : "Where to? Plan a trip"}>
+        {onExit && (
+          <button type="button" className="icon-button home-back" onClick={onExit} aria-label="Back to home" data-testid="home-back">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        )}
+        <button type="button" className="search-pill" onClick={() => (onNewPlan ? onNewPlan() : choose("plan"))} data-testid="search-pill" aria-label={itinerary ? "Plan a new trip" : "Where to? Plan a trip"}>
           <Icon name="search" size={18} />
           <span className="search-text">{itinerary ? entry?.title ?? "Your trip" : "Where to?"}</span>
         </button>
@@ -333,6 +513,7 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
                     {summary.next}
                   </p>
                 )}
+                {day && day.visits.length > 0 && <DayStrip day={day} nowTime={datePart(now) === day.date ? timePart(now) : null} />}
               </>
             ) : (
               <>
@@ -348,8 +529,21 @@ function MapHomeView({ tabs, section, onSection, snap, onSnap, online, simulatio
         </main>
       </BottomSheet>}
 
+      {!nav.active && !dockShown && (
+        <button type="button" className="grab-pill" aria-label="Show menu" onClick={bump} onFocus={bump} data-testid="grab-pill">
+          <span aria-hidden="true" />
+        </button>
+      )}
       {!nav.active && (
-        <nav className="dock on-navy" aria-label="Sections" data-testid="dock">
+        <nav
+          className={`dock on-navy${dockShown ? "" : " is-hidden"}${fullMap ? " is-low" : ""}`}
+          aria-label="Sections"
+          data-testid="dock"
+          aria-hidden={dockShown ? undefined : true}
+          {...(dockShown ? {} : { inert: "" })}
+          onFocus={bump}
+          onPointerDown={bump}
+        >
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -405,4 +599,54 @@ function useReducedMotion(): boolean {
     return () => mq.removeEventListener("change", on);
   }, []);
   return reduced;
+}
+
+const TOP_BAR_PX = 116;
+
+const CORNER_LABEL: Record<Corner, string> = { "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
+
+function usePhone(): boolean {
+  const query = "(max-width: 1023px)";
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+const CATEGORY_TOKEN: Record<string, string> = {
+  nature: "sage", viewpoint: "teal", historical: "orange-deep", religious: "orange", museum: "navy-soft", wildlife: "sage-deep",
+  adventure: "teal-deep", shopping: "warn", beach: "teal", leisure: "sage",
+};
+
+/** Spec 15 5.1: one dot per stop in its category colour, segments sized by travel time, the next stop ringed, a now
+ * marker; then stops, hours on the road and entry cost as pills. */
+function DayStrip({ day, nowTime }: { day: Day; nowTime: string | null }) {
+  const t = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const nextIndex = nowTime ? day.visits.findIndex((v) => t(v.arrival) >= t(nowTime)) : -1;
+  const first = day.visits[0];
+  const last = day.visits[day.visits.length - 1];
+  const span = Math.max(1, t(last.departure) - t(first.arrival) + first.travel_minutes);
+  const nowAt = nowTime ? (t(nowTime) - (t(first.arrival) - first.travel_minutes)) / span : null;
+  return (
+    <div className="day-strip" data-testid="day-strip">
+      <div className="day-strip-bar" aria-hidden="true">
+        {day.visits.map((v, i) => (
+          <span key={v.poi_id} className="day-strip-seg" style={{ flexGrow: Math.max(1, v.travel_minutes) }}>
+            <span className={`day-strip-dot${i === nextIndex ? " is-next" : ""}`} style={{ background: `var(--color-${CATEGORY_TOKEN[v.category] ?? "sage"})` }} />
+          </span>
+        ))}
+        {nowAt !== null && nowAt >= 0 && nowAt <= 1 && <span className="day-strip-now" style={{ left: `${nowAt * 100}%` }} />}
+      </div>
+      <p className="sr-only">{day.visits.map((v) => `${v.arrival} ${v.name}`).join(", ")}</p>
+      <div className="stat-pills">
+        <span className="stat-pill tabular">{day.visits.length} stops</span>
+        <span className="stat-pill tabular">{Math.round((day.totals.travel_minutes / 60) * 10) / 10} h on the road</span>
+        <span className="stat-pill tabular">₹{Math.round(day.totals.cost).toLocaleString("en-IN")}</span>
+      </div>
+    </div>
+  );
 }

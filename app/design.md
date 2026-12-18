@@ -73,7 +73,9 @@ Fills: navy text on teal 7.0; ink on orange 4.8; navy on sage 5.0. White on oran
 - No gradients except one subtle navy-to-navy-deep depth gradient behind hero headers. Blur only on the dock (blur 16, 78% navy) and it must keep text contrast.
 
 ## 4. Navigation pattern
-- Map first on every main screen. A floating **bottom dock** in navy (4 items: Explore, Trips, Navigate, Profile; icon and label; selected = teal pill with navy icon), 64 px high, 16 px from the edges.
+- Map first on every screen inside a trip. The Launch page (`#/`), the plan wizard (`#/plan/<step>`) and the preview (`#/preview`) have no dock: they have their own bottom action bar (spec 15 section 2).
+- A floating **bottom dock** in navy (items: Explore, Trips, Navigate, Group, Profile; icon and label; selected = teal pill with navy icon), **56 px high, `bottom: 8px + env(safe-area-inset-bottom)`**, 16 px from the side edges. It shows only inside a trip (`#/map`, its sections, `#/nav`).
+- **Dock auto-hide** (spec 15 6.1): on the full-screen map (and navigation) the dock slides down and fades out after **3 s** without interaction (translateY + opacity, 220 ms, ease-in) and comes back (220 ms, ease-out) on a tap on the map, a tap on the **grab pill** (28 x 6 px bar, 48 px target, label "Show menu"), a drag up from the bottom edge, or keyboard focus. On the trip's detail views it hides while the content scrolls down and returns on scroll up or at the top. It never hides while a text field, menu or modal is open, while the sheet is dragged, or while focus is inside it. Hidden = `inert` and `aria-hidden`; reduced motion = opacity only.
 - **Draggable bottom sheet** with three snap points (peek 96 px, half, full), cream or beige in light mode. Content scrolls only at full height. Scroll position is preserved per screen.
 - The main action button sits in the same spot on every screen: orange button full width in the sheet footer, or a round orange button above the dock.
 - Back and close are top-left. Destructive actions are separate, never next to the primary action, shown as text in danger colour and confirmed.
@@ -91,6 +93,12 @@ Fills: navy text on teal 7.0; ink on orange 4.8; navy on sage 5.0. White on oran
 - **Route overview:** dashed straight teal lines from the current position through the remaining stops, numbered markers with ETA, edit mode with Add place, Remove, Reorder, and an orange Reroute button enabled when there are edits.
 - **Loading, empty, error:** skeleton shimmer on beige; empty states have a small illustration, one sentence teaching what to do, and one action; errors explain the fix and offer retry.
 - **Navigation banner:** navy, cream text, 32 px turn icon, distance in hero size, street name below. ETA bar shows arrival time, minutes, km, and a separate End button in danger text.
+- **Mini-map (picture in picture, spec 15 5.3):** when the sheet is at half or full on a phone, the same live map shrinks to 132 x 176 px, radius 20, 2 px card border, float shadow, 16 px from the safe-area edges, below the top bar and above the sheet. Draggable anywhere in that area (pointer capture, clamped); a 48 px "Move mini-map" button (navy 80 %, top-left) offers the four corners; a 48 px Expand button (top-right) and a tap open the full-screen map, where a navy "Back to details" chip returns to the sheet. States: resting, dragging, menu open. The map credit stays visible.
+- **Intensity slider (spec 15 step 4):** 48 px tall track (6 px line in grey, filled part sage-deep), 24 px thumb (card fill, 3 px sage-deep ring), ticks at 0/25/50/75/100 with the names Off, A little, Balanced, Mostly, Only this; beside it 48 px − and + buttons and a numeric field (16 px text). `role="slider"`, `aria-valuetext` ("70 percent, Mostly"), arrows step 5, Page Up/Down 20, Home/End. Focus ring 2 px teal-deep.
+- **Stepper card (counter):** card fill, radius 20, card shadow; label (bold) and hint (muted); 48 px round − and + buttons (page fill, line border), the count in 20 px bold tabular figures; long press repeats; disabled − at the minimum in line colour.
+- **Person-glyph row:** beige panel, glyphs 24 x 40 px in navy (adults), sage-deep with a cane (elders), teal-deep at 78 % (children) and 60 % (infants); above 12 it shows "+N". A screen-reader sentence says the same ("2 adults, 1 elder, 1 child").
+- **Wizard chrome:** navy top bar (Back left, step name, Close right, 48 px buttons), a labelled stepper (numbered dots: navy = current, sage with a check = done, outline = to do), a bottom action bar with Back (outline) and Next (orange, the one filled button) and the reason in warn text above it when Next is disabled.
+- **Why chip:** teal-soft fill, teal-deep border, ink text, 48 px tall, "Why: <first reason>"; tapping opens a small sheet with all reasons.
 
 ## 6. Map style (MapLibre)
 - Muted, desaturated base map (warm light, or navy dark) so the teal route and the markers are the loudest things.
@@ -110,10 +118,12 @@ All motion respects `prefers-reduced-motion` (replace with fades under 120 ms). 
 - **Stage the focus:** when a card, alert or modal opens, the rest dims to 40 percent and the map eases to the relevant area.
 - Map camera moves ease 600 ms; the vehicle glides between GPS or simulator ticks, no jumping.
 - Progress: linear bar for known steps, skeletons for unknown.
+- **Spec 15 motion:** wizard step slide in from the side, 240 ms (transform + opacity); person glyph pop, scale 0.8 to 1 with the spring, 200 ms; dock slide, 220 ms (ease-in out, ease-out back); mini-map shrink and expand, a 240 ms fade; preview change highlight, teal-soft background for 2 s. Under reduced motion all of these are fades of 120 ms or less.
 
 ## 8. UX rules (apply everywhere)
 1. Main button in the same spot. 2. Labels above inputs. 3. Errors explain the fix. 4. Preserve scroll position. 5. Show progress. 6. Clear selected states. 7. Separate destructive actions. 8. Empty states teach. 9. Explain disabled buttons. 10. Readable line length.
 Laws: Fitts (48 px minimum targets, important actions in thumb reach at the bottom), Hick (3 to 5 choices per step, progressive disclosure), Doherty (feedback under 400 ms).
+**No dragging-only controls** (WCAG 2.2 SC 2.5.7): everything that can be dragged (sheet, mini-map, sliders, day-bar window edges, stop order) also works with taps: buttons, a menu, a number or time field, or keys. 48 px targets with at least 8 px between them.
 Avoid: an eyebrow above every heading, tracked-capital labels, one coloured word in a headline, fake or cluttered dashboards, decorative stats, empty frames.
 
 ## 9. Accessibility

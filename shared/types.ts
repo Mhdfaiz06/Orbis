@@ -23,6 +23,106 @@ export interface PlanRequest {
   include_lunch: boolean;
   /** Where the first day starts. For a trip today: the traveller's position (hard rule 0); else the default start. */
   start?: { lat: number; lon: number };
+  /** Spec 16: optional traveller profile; every field changes the plan. Absent = the old behaviour. */
+  profile?: Profile | null;
+}
+
+// ---------- spec 16 profile ----------
+
+export interface Members {
+  adults: number;
+  elders: number;
+  children: number;
+  infants: number;
+}
+
+export type GroupType = "solo" | "couple" | "family" | "friends" | "seniors" | "colleagues";
+export type Pace = "fast" | "moderate" | "relaxed";
+export type CrowdPolicy = "avoid" | "quiet_times" | "ignore";
+
+export interface TimeWindow {
+  start: string;
+  end: string;
+}
+
+export interface DayWindows {
+  date: string;
+  /** 1 to 3 windows, sorted, not overlapping */
+  windows: TimeWindow[];
+}
+
+export interface InterestWeight {
+  key: string;
+  /** 1..100; 100 = "only this" */
+  weight: number;
+}
+
+export interface Profile {
+  members?: Members | null;
+  group_type?: GroupType | null;
+  districts?: string[];
+  day_windows?: DayWindows[];
+  interests?: InterestWeight[];
+  pace?: Pace;
+  crowd_policy?: CrowdPolicy;
+  needs?: { step_free: boolean; pet?: boolean };
+}
+
+export type ReasonKind =
+  | "must_visit"
+  | "interest"
+  | "crowd"
+  | "weather"
+  | "window"
+  | "members"
+  | "pace"
+  | "on_the_way"
+  | "budget"
+  | "recommended";
+
+export interface VisitReason {
+  kind: ReasonKind;
+  text: string;
+  weight?: number;
+}
+
+export interface MixShare {
+  key: string;
+  label: string;
+  stops: number;
+  share: number;
+  estimated?: boolean;
+}
+
+export interface RegionInfo {
+  key: string;
+  label: string;
+  kind: "district" | "area";
+  district: string;
+  place_count: number;
+  categories: Record<string, number>;
+  center: [number, number] | null;
+  bbox: [number, number, number, number] | null;
+  with_hours_share: number;
+  data_status: "ready" | "limited" | "none";
+}
+
+export interface PaceInfo {
+  key: Pace;
+  max_stops_per_day: number;
+  stay_scale: number;
+  buffer_minutes: number;
+  avg_stops_per_day: number | null;
+  avg_stay_minutes: number | null;
+  avg_travel_minutes_per_stop: number | null;
+  calibrated: boolean;
+}
+
+export interface PaceProfiles {
+  paces: PaceInfo[];
+  calibrated_at: string | null;
+  calibration_window_minutes?: number;
+  interests: { key: string; label: string; icon: string; estimated: boolean; available: boolean }[];
 }
 
 export interface Visit {
@@ -52,6 +152,8 @@ export interface Visit {
   added_by?: "planner" | "user" | "monitor";
   notes?: string | null;
   conditions?: StopConditions | null;
+  /** Spec 16: why this stop, from the facts that chose it (most important first, at most 4). */
+  reasons?: VisitReason[];
 }
 
 export type FlagSource = "curated" | "estimate" | "forecast" | "mock" | "climatology" | "osm" | "manual";
@@ -168,6 +270,8 @@ export interface Day {
   totals: Totals;
   route: DayRoute | null;
   breaks: Break[];
+  /** Spec 16: the traveller's availability windows that day. */
+  windows?: TimeWindow[];
 }
 
 export interface Itinerary {
@@ -186,6 +290,9 @@ export interface Itinerary {
   warnings: string[];
   routing: { source: RouteSource; warning: string | null } | null;
   start: { poi_id: string; lat: number; lon: number } | null;
+  /** Spec 16: the profile the plan was made with, and the real split of stops per interest. */
+  profile?: (Profile & { derived?: boolean }) | null;
+  mix?: MixShare[];
 }
 
 export interface PlanResponse {
@@ -230,7 +337,9 @@ export type EditOpName =
   | "set_note"
   | "mark_status"
   | "optimise_day"
-  | "replan_from_here";
+  | "replan_from_here"
+  | "set_stay"
+  | "set_arrival";
 
 export type VisitStatus = "planned" | "completed" | "skipped";
 
@@ -247,6 +356,8 @@ export interface EditOp {
   to_index?: number;
   order?: string[];
   minutes?: number;
+  /** set_arrival: the new arrival "HH:MM" */
+  arrival?: string;
   locked?: boolean;
   note?: string;
   status?: VisitStatus;
@@ -284,6 +395,8 @@ export interface Violation {
   minutes_over: number | null;
   message: string;
   fixes: string[];
+  /** set_arrival: the nearest time that works */
+  suggested_arrival?: string | null;
 }
 
 export interface Slot {
@@ -603,7 +716,8 @@ export interface LearningSummary {
   trips: number;
   events: number;
   simulated_share: number;
-  last_run: string | null;
+  /** the last run's record ({ ran_at, took_ms, ... }); older servers sent its time as a string */
+  last_run: string | { ran_at: string; [key: string]: unknown } | null;
 }
 
 /** One field's origin in a curated place (docs/API_V2.md section 7b). */

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { APP, makeRunner, startBackend, startSimulator, stubTiles, raiseItinerary } from "./helpers.mjs";
+import { APP, planWithWizard, makeRunner, startBackend, startSimulator, stubTiles, raiseItinerary } from "./helpers.mjs";
 
 const PORT = 8015;
 const SIM_PORT = 8114;
@@ -48,12 +48,8 @@ async function setup(page, context, stopMode) {
   await stubTiles(context);
   await page.addInitScript((m) => localStorage.setItem("orbis.sim.stopMode", m), stopMode);
   await simPost("/sim/control/reset", {});
-  await page.goto(`${backend.base}/`);
-  const min = await page.getByTestId("field-start-date").getAttribute("min");
-  const tomorrow = new Date(Date.parse(`${min}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-  await page.getByTestId("field-start-date").fill(tomorrow);
-  await page.getByTestId("plan-submit").click();
-  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 120000 });
+  // the wizard plans tomorrow by default; two interests give the full day of stops this check drives
+  await planWithWizard(page, `${backend.base}/`, { interests: ["viewpoints"] });
   await raiseItinerary(page);
   const [entry] = await page.evaluate(() => JSON.parse(localStorage.getItem("orbis.trips.v1") ?? "[]"));
   const id = entry.itinerary_id;

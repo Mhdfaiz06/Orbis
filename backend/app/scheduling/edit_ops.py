@@ -12,7 +12,7 @@ import math
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Callable, ContextManager, Iterator, Optional
 
 from .constraints import party_cost, weather_window_conflict
@@ -39,7 +39,7 @@ FIXES = {
 
 OPS = (
     "remove_stop", "insert_stop", "move_stop", "reorder_day", "set_duration", "set_lock",
-    "mark_status", "optimise_day", "swap_days", "set_pace", "regenerate_day",
+    "mark_status", "optimise_day", "swap_days", "set_pace", "regenerate_day", "set_stay", "set_arrival",
 )
 
 
@@ -516,6 +516,54 @@ def _op_set_duration(ctx: EditContext, itinerary: Itinerary, op: dict) -> _Appli
     return _Applied({day: _rebuild(ctx, day, visits, reorder=True)})
 
 
+def _arrival_route(ctx: EditContext, day: int, route: Route, index: int, at: datetime) -> Optional[Route]:
+    visits = list(route.visits)
+    visit = visits[index]
+    stay = visit.visit_duration()
+    visits[index] = replace(visit, arrival_time=at, departure_time=at + timedelta(minutes=stay), locked=True)
+    try:
+        return _rebuild(ctx, day, visits, reorder=False)
+    except _Infeasible:
+        return None
+
+
+def _op_set_arrival(ctx: EditContext, itinerary: Itinerary, op: dict) -> _Applied:
+    """Pin a stop's arrival at `arrival` (HH:MM) on its day (spec 16 section 5). The day is re-timed around it and
+    checked against opening hours, the day's windows and travel times; when the time does not work, the violation
+    names the nearest time that does (5-minute steps, up to 3 hours either way)."""
+    day = _require_day(itinerary, op.get("day"))
+    route, index = _find(itinerary, day, op.get("poi_id"))
+    visit = route.visits[index]
+
+    if is_completed(visit):
+        raise _Infeasible([_anchor_violation(visit, day, "changed")])
+
+    try:
+        hh, mm = (int(x) for x in str(op.get("arrival") or "").split(":"))
+        at = datetime.combine(visit.arrival_time.date(), time(hh, mm))
+    except ValueError:
+        raise _Infeasible([violation("bad_time", day, visit.poi.id, "Give the arrival as HH:MM.", fixes=[])])
+
+    rebuilt = _arrival_route(ctx, day, route, index, at)
+
+    if rebuilt is not None:
+        return _Applied({day: rebuilt})
+
+    for step in range(1, 37):
+        for sign in (1, -1):
+            other = at + timedelta(minutes=5 * step * sign)
+            if other.date() == at.date() and _arrival_route(ctx, day, route, index, other) is not None:
+                v = violation("arrival_not_possible", day, visit.poi.id,
+                              f"{visit.poi.name} cannot start at {at:%H:%M}. Nearest time that works: {other:%H:%M}.",
+                              fixes=["set_arrival"])
+                v["suggested_arrival"] = other.strftime("%H:%M")
+                raise _Infeasible([v])
+
+    raise _Infeasible([violation("arrival_not_possible", day, visit.poi.id,
+                                 f"{visit.poi.name} cannot start at {at:%H:%M}, and no time within 3 hours works.",
+                                 fixes=["remove_stop"])])
+
+
 def _op_set_lock(ctx: EditContext, itinerary: Itinerary, op: dict) -> _Applied:
     day = _require_day(itinerary, op.get("day"))
     route, index = _find(itinerary, day, op.get("poi_id"))
@@ -684,6 +732,8 @@ HANDLERS = {
     "move_stop": _op_move_stop,
     "reorder_day": _op_reorder_day,
     "set_duration": _op_set_duration,
+    "set_stay": _op_set_duration,  # spec 16 name for the same edit
+    "set_arrival": _op_set_arrival,
     "set_lock": _op_set_lock,
     "mark_status": _op_mark_status,
     "optimise_day": _op_optimise_day,

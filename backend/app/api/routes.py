@@ -11,6 +11,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from fastapi import Response
+
+from .regions import _summary as region_summary, page_pois, page_view
+
+MAX_POI_PAGE = 1000
 from pydantic import BaseModel, Field
 
 from recommender.group import fits
@@ -22,7 +27,7 @@ from ..events.from_edits import events_for_edit
 from ..live import LiveService, LiveSimConflictError
 from ..observability import get_trace_store, record_span, span, trace
 from ..scheduling.group_split import MAX_WANTED, ORIGIN, Subgroup, plan_split_and_meet
-from ..scheduling.models import POIType
+from ..scheduling.models import POIType, windows_on
 from ..scheduling.travel import estimate_travel_time, haversine_distance
 from ..schemas import (
     BreakOut,
@@ -54,6 +59,7 @@ from ..schemas import (
     VersionOut,
     VisitOut,
 )
+from ..services import profile_plan
 from ..services.editing import EditRequestError, EditService, NothingToUndo
 from ..services.itinerary_store import ItineraryNotFound, StoredItinerary, VersionConflict
 from ..services.pipeline import AdapterError, parse_hhmm, parse_weather
@@ -110,6 +116,7 @@ def itinerary_out(
     itinerary = stored.itinerary
     start = itinerary.trip_request.start_date
     scores = {p.id: p.preference_score for p in stored.pois}
+    reasons = profile_plan.visit_reasons(stored)
     days = []
 
     for day in sorted(itinerary.daily_routes):
@@ -140,6 +147,7 @@ def itinerary_out(
                 added_by=v.added_by,
                 notes=stored.notes.get(v.poi.id),
                 place_data=((stored.selection or {}).get("place_data") or {}).get(v.poi.id),
+                reasons=reasons.get(v.poi.id, []),
             )
             for v in route.visits
         ]
@@ -156,6 +164,8 @@ def itinerary_out(
                 ),
                 route=_route_out(stored.day_routes.get(day)),
                 breaks=[BreakOut(**b) for b in day_breaks(itinerary.trip_request)],
+                windows=[{"start": a.strftime("%H:%M"), "end": b.strftime("%H:%M")}
+                         for a, b in windows_on(itinerary.trip_request, start + timedelta(days=day - 1))],
             )
         )
 
@@ -168,6 +178,8 @@ def itinerary_out(
         trip_code=stored.trip_code,
         source=stored.source,
         summary=stored.summary or None,
+        profile=(stored.selection or {}).get("profile"),
+        mix=profile_plan.plan_mix(stored),
         days=days,
         totals=DayTotals(
             cost=itinerary.total_cost,
@@ -238,24 +250,27 @@ def api_health(request: Request):
 
 
 @router.get("/api/pois")
-def list_pois(region: str = Query("munnar", pattern=r"^[a-z0-9_]+$")):
+def list_pois(
+    response: Response,
+    region: str = Query("munnar", pattern=r"^[a-z0-9_]+$"),
+    limit: int = Query(MAX_POI_PAGE, ge=1, le=MAX_POI_PAGE),
+    offset: int = Query(0, ge=0),
+    category: Optional[str] = Query(None, alias="class", pattern=r"^[a-z_]+$"),
+    tag: Optional[str] = Query(None, pattern=r"^[a-z_]+$"),
+    q: Optional[str] = Query(None, max_length=80),
+):
+    """A page of a region's places (spec 16 4.4): `class` (category), `tag` (interest key), `q` (name search).
+    Still a JSON array for old clients; X-Total-Count says how many matched."""
     settings = get_settings()
 
     try:
-        pois = load_region_pois(region, settings.data_dir, settings.poi_data_file)
+        all_rows = load_region_pois(region, settings.data_dir, settings.poi_data_file)
     except POIDataError as e:
         raise _http_error(e) from e
 
-    return [
-        {
-            **recommender_view(p),
-            "opening_windows": p.get("opening_windows"),
-            "closed_weekdays": p.get("closed_weekdays", []),
-            "override_source": p.get("override_source"),
-            "entry_cost_known": p.get("entry_cost_known", False),
-        }
-        for p in pois
-    ]
+    rows, total = page_pois(all_rows, limit=limit, offset=offset, category=category, tag=tag, q=q)
+    response.headers["X-Total-Count"] = str(total)
+    return page_view(rows)
 
 
 @router.get("/api/itineraries/{itinerary_id}", response_model=ItineraryOut)
@@ -652,7 +667,12 @@ def split_itinerary(
 def plan(body: PlanRequest, request: Request, planner: PlannerService = Depends(get_planner)):
     try:
         start = (body.start.lat, body.start.lon) if body.start else None
-        outcome = planner.plan(body.preferences, body.region, start, include_lunch=body.include_lunch)
+        if start is None and body.region != "munnar":  # the default start is Munnar town; elsewhere the region centre
+            centre = region_summary(body.region, get_settings().data_dir)["center"]
+            start = tuple(centre) if centre else None
+        profile = profile_plan.to_profile(body.profile, body.preferences) if body.profile is not None else None
+        outcome = planner.plan(body.preferences, body.region, start, include_lunch=body.include_lunch,
+                               profile=profile)
     except Exception as e:
         raise _http_error(e) from e
     places = getattr(request.app.state, "places", None)

@@ -456,6 +456,24 @@ def extract_poi_facts(
     }
 
 
+_BASELINE_MEMO: dict[tuple[int, int, Optional[int]], tuple[Any, Optional[float]]] = {}
+
+
+def _baseline_once(signal_index: Optional[Mapping[str, Any]], month: Optional[int]) -> Optional[float]:
+    """month_baseline_hazard for the same index and month asked once per place in a loop: computed once (a district
+    has thousands of places and the median scan made planning quadratic). The memo keeps the index object itself, so
+    an id reused by a later index never returns a stale value."""
+    key = (id(signal_index), len(signal_index or ()), month)
+    hit = _BASELINE_MEMO.get(key)
+    if hit is not None and hit[0] is signal_index:
+        return hit[1]
+    if len(_BASELINE_MEMO) > 64:
+        _BASELINE_MEMO.clear()
+    value = month_baseline_hazard(signal_index, month)
+    _BASELINE_MEMO[key] = (signal_index, value)
+    return value
+
+
 def month_baseline_hazard(signal_index: Optional[Mapping[str, Any]], month: Optional[int]) -> Optional[float]:
     """The region's median hazard for `month` across the places that have one (None when nothing is known).
 
@@ -559,7 +577,7 @@ def rank_by_gem(
             learned_row=learned,
             month=month,
             config=cfg,
-            baseline_hazard=month_baseline_hazard(signal_index, month),
+            baseline_hazard=_baseline_once(signal_index, month),
         )
         if evaluated["hard_hazard_blocked"] and not is_mandatory:
             continue

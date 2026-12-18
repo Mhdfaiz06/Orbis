@@ -29,7 +29,7 @@ import { Illustration, Skeleton } from "../../ui/Brand";
 import { useAppNow } from "../../state/ModeContext";
 import { datePart, timePart } from "@shared/clock";
 import { DiscoverCard } from "./Discover";
-import { initialDay, isPastTrip, moveWithinDay } from "./editActions";
+import { initialDay, isPastTrip, moveWithinDay, runEdit } from "./editActions";
 import { HistorySheet, StopSheet, SuggestionsSheet } from "./ItinerarySheets";
 const TripMap = lazy(() => import("./TripMap")); // only when the screen is used outside the map home
 import { useHome } from "../../home/HomeContext";
@@ -312,6 +312,8 @@ function DayList({ day, editor, readOnly, onActions, hours, nextId }: { day: Day
   }
 
   const last = day.visits[day.visits.length - 1];
+  // spec 15 5.2: one stop's details open at a time (accordion)
+  const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <section className="day-list" aria-label={`Day ${day.day}`} data-testid={`day-list-${day.day}`}>
@@ -337,6 +339,8 @@ function DayList({ day, editor, readOnly, onActions, hours, nextId }: { day: Day
                 hour={hours ? hourAt(hours, v.arrival) : null}
                 isNext={v.poi_id === nextId}
                 onActions={() => onActions(v, i)}
+                open={openId === v.poi_id}
+                onToggle={() => setOpenId((o) => (o === v.poi_id ? null : v.poi_id))}
               />
             ))}
           </ol>
@@ -356,9 +360,11 @@ interface CardProps {
   hour: HourWeather | null;
   isNext: boolean;
   onActions: () => void;
+  open?: boolean;
+  onToggle?: () => void;
 }
 
-function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, onActions }: CardProps) {
+function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, onActions, open = false, onToggle }: CardProps) {
   const sortable = useSortable({ id: visit.poi_id, disabled: readOnly || visit.locked });
   const t = sortable.transform;
   const style = t ? { transform: `translate3d(${Math.round(t.x)}px, ${Math.round(t.y)}px, 0)`, transition: sortable.transition } : undefined;
@@ -427,6 +433,12 @@ function StopCard({ visit, index, day, count, editor, readOnly, hour, isNext, on
           </div>
         )}
       </div>
+      {onToggle && (
+        <button type="button" className="link-button small details-toggle" aria-expanded={open} aria-controls={`details-${visit.poi_id}`} onClick={onToggle} data-testid="stop-details-toggle">
+          {open ? "Hide details" : visit.reasons?.[0] ? `Why: ${visit.reasons[0].text}` : "Details"}
+        </button>
+      )}
+      {open && <StopDetails visit={visit} day={day} editor={editor} readOnly={readOnly} onActions={onActions} />}
       {!readOnly && !visit.locked && count > 1 && (
         <div className="move-buttons">
           <button type="button" className="link-button small" disabled={index === 0 || editor.busy} onClick={() => void moveWithinDay(editor, day, visit.poi_id, visit.name, index - 1)} data-testid="move-up">
@@ -467,5 +479,50 @@ function StopWeather({ hour }: { hour: HourWeather }) {
       <Icon name={SKY_ICON[sky]} size={14} />
       {text}
     </span>
+  );
+}
+
+/** The stop's details in place (spec 15 5.2): its reasons, hours, crowd, entry cost, then Directions, Details and
+ * Remove (with Undo). Real data only; a missing value says "Not available". */
+function StopDetails({ visit, day, editor, readOnly, onActions }: { visit: Visit; day: number; editor: Editor; readOnly: boolean; onActions: () => void }) {
+  const c = visit.conditions;
+  const crowd = c?.flags.find((f) => f.code === "peak" || f.code === "quiet");
+  return (
+    <div className="stop-details card" id={`details-${visit.poi_id}`} data-testid="stop-details">
+      {visit.reasons && visit.reasons.length > 0 && (
+        <ul className="why-list small">
+          {visit.reasons.map((r) => (
+            <li key={r.kind + r.text}>{r.text}</li>
+          ))}
+        </ul>
+      )}
+      <dl className="detail-facts small">
+        <div>
+          <dt>Open</dt>
+          <dd>{c?.opens && c?.closes ? `${c.opens} to ${c.closes}${c.hours_source === "estimate" ? " (estimated)" : ""}` : "Not available"}</dd>
+        </div>
+        <div>
+          <dt>Crowd at {visit.arrival}</dt>
+          <dd>{crowd ? `${crowd.code === "peak" ? "Usually busy" : "Usually quiet"}${crowd.source === "estimate" ? " (estimated)" : ""}` : "Not available"}</dd>
+        </div>
+        <div>
+          <dt>Entry</dt>
+          <dd>{visit.entry_cost_known ? (visit.entry_cost > 0 ? rupees(visit.entry_cost) : "Free") : "Not available"}</dd>
+        </div>
+      </dl>
+      <div className="detail-actions">
+        <a className="button button-small" href={`https://www.google.com/maps/dir/?api=1&destination=${visit.lat},${visit.lon}`} target="_blank" rel="noreferrer">
+          Directions
+        </a>
+        <button type="button" className="button button-small" onClick={onActions} data-testid="stop-details-more">
+          Details
+        </button>
+        {!readOnly && (
+          <button type="button" className="link-button small danger-text" disabled={editor.busy} onClick={() => void runEdit(editor, { op: "remove_stop", day, poi_id: visit.poi_id }, `Removed ${visit.name}.`)} data-testid="stop-details-remove">
+            Remove
+          </button>
+        )}
+      </div>
+    </div>
   );
 }

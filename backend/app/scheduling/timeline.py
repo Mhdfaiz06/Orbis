@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .constraints import after_lunch
-from .models import POI, Route, TripRequest, Visit, VisitStatus, day_start_at
+from .models import POI, Route, TripRequest, Visit, VisitStatus, day_end_at, day_start_at
 from .phase1.insertion import place_visit, update_route_totals
 from .travel import TravelMatrix, get_travel_info, start_leg
 
@@ -71,7 +71,7 @@ def place_pinned(
                 "message": f"{poi.name} is locked at {arrival:%H:%M}; you would arrive {ready:%H:%M}.",
             }
 
-        day_end = datetime.combine(arrival.date(), request.daily_end_time)
+        day_end = day_end_at(request, arrival.date())
 
         if departure > day_end:
             over = int((departure - day_end).total_seconds() // 60)

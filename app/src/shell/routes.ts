@@ -38,8 +38,10 @@ export const hrefFor = (id: TabId): string => `#/${id}`;
  * Returns the section a hash asks for (a hidden or unknown one gives Plan), or null for "#/" and "". */
 export function sectionFromHash(hash: string, visible: TabDef[]): TabId | null {
   const id = hash.replace(/^#\/?/, "").split(/[/?]/)[0];
-  if (!id) return null;
-  return visible.find((t) => t.id === id)?.id ?? DEFAULT_TAB;
+  if (!id || id === "map" || id === "nav") return null; // the map home itself (spec 15): keep the open section
+  // planning is the wizard now (spec 15), so a hidden or unknown section inside a trip shows the itinerary
+  return visible.find((t) => t.id === id && t.id !== "plan")?.id ?? "itinerary";
 }
 
-export const HOME_HASH = "#/";
+/** The map home inside a trip (spec 15: "#/" is the Launch page now). */
+export const HOME_HASH = "#/map";

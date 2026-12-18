@@ -15,6 +15,11 @@ export interface TripEntry {
   trip_code?: string;
   member_id?: string;
   token?: string;
+  // spec 15 Launch page (optional: entries saved before it have none)
+  region?: string;
+  start_date?: string;
+  end_date?: string;
+  stops?: number;
 }
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
@@ -89,6 +94,16 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 function shortDate(iso: string): { day: number; month: string; year: string } {
   const [y, m, d] = iso.split("-");
   return { day: Number(d), month: MONTHS[Number(m) - 1] ?? m, year: y };
+}
+
+/** The Launch page's facts of a plan: region, first and last date, number of stops. */
+export function tripFacts(itinerary: Pick<Itinerary, "region" | "days">): Pick<TripEntry, "region" | "start_date" | "end_date" | "stops"> {
+  return {
+    region: itinerary.region,
+    start_date: itinerary.days[0]?.date,
+    end_date: itinerary.days[itinerary.days.length - 1]?.date,
+    stops: itinerary.days.reduce((n, d) => n + d.visits.length, 0),
+  };
 }
 
 /** "Munnar · 19–21 Dec 2026" from the plan's region and dates. */

@@ -269,6 +269,14 @@ class TripRequest:
 
     weather_windows: list[tuple[time, time, WeatherCondition]] = field(default_factory=list)
 
+    # spec 16 profile: per-date availability windows (1..3 per day, sorted). A date that is absent uses
+    # daily_start_time..daily_end_time. The gaps between windows are free time: no visit or travel in them.
+    day_windows: dict[date, list[tuple[time, time]]] = field(default_factory=dict)
+
+    # spec 16 pace: at most this many stops a day (None: no cap), and minutes of rest added after each drive
+    max_visits_per_day: Optional[int] = None
+    buffer_minutes: int = 0
+
 
 # visit
 
@@ -401,10 +409,25 @@ class SchedulingResult:
         default_factory=list
     )
 
+def windows_on(request: TripRequest, day_date: date) -> list[tuple[time, time]]:
+    """The day's availability windows (spec 16): its own `day_windows` entry, else one daily start-end window."""
+    own = (getattr(request, "day_windows", None) or {}).get(day_date)
+    return sorted(own) if own else [(request.daily_start_time, request.daily_end_time)]
+
+
+def day_end_at(request: TripRequest, day_date: Optional[date] = None) -> datetime:
+    """When the day's last window ends."""
+    day = day_date or request.start_date
+    # a replan may pull daily_end_time in; with day windows it is the latest end over all days
+    return datetime.combine(day, min(windows_on(request, day)[-1][1], request.daily_end_time))
+
+
 def day_start_at(request: TripRequest, day_date: Optional[date] = None) -> datetime:
     """When `day_date` (default: the request's start_date) starts: the daily start time, or `not_before` when that is
     later on the same date (hard rule 0: nothing is scheduled before now)."""
-    start = datetime.combine(day_date or request.start_date, request.daily_start_time)
+    day = day_date or request.start_date
+    # a replan pushes daily_start_time later (the rest of a day); with day windows it is the earliest start
+    start = datetime.combine(day, max(windows_on(request, day)[0][0], request.daily_start_time))
     nb = request.not_before
     if nb is not None and nb.date() == start.date() and nb > start:
         return nb

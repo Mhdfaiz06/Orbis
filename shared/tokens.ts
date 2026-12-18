@@ -104,7 +104,7 @@ export const tokens = {
     "tab-bar": "64px",
     "rail": "96px",
     "content-max": "960px",
-    "dock": "64px",
+    "dock": "56px",
     "field": "52px"
   },
   "color-dark": {

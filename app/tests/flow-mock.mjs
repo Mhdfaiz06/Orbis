@@ -19,18 +19,18 @@ const { check, summary } = makeRunner(browser, { shots: process.env.ORBIS_FAIL_S
 await check("journey (mock): plan in words -> edit -> undo -> restore -> proposal -> My trips -> past trip", async (page, context) => {
   await stubTiles(context);
   await page.clock.setFixedTime(FIXED_NOW);
-  await page.goto(BASE);
+  await page.goto(`${BASE}#/`);
 
-  // Plan with the plain-language box: it fills the form and says what is missing; the traveller presses Plan.
-  await page.getByTestId("nl-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives");
-  await page.getByTestId("nl-fill").click();
-  await page.getByTestId("nl-result").waitFor();
-  assert.equal(await page.getByTestId("field-start-date").inputValue(), "2026-12-19");
-  assert.match(await page.getByTestId("nl-missing").textContent(), /how many people/);
-  await page.getByTestId("field-group-size").fill("2");
-  await page.getByTestId("plan-submit").click();
-  await page.getByTestId("planning").waitFor();
-  await page.getByTestId("planning").waitFor({ state: "detached", timeout: 15000 });
+  // spec 15: Launch -> Plan a trip -> the wizard; the words box (Extras) reads the sentence into chips
+  await page.getByTestId("plan-a-trip").click();
+  await page.getByTestId("region-munnar").click();
+  for (let i = 0; i < 5; i++) await page.getByTestId("wizard-next").click();
+  await page.getByTestId("free-text").fill("3 days in Munnar from 19 December, we love tea and waterfalls, budget 20000, no long drives");
+  await page.getByTestId("free-text-read").click();
+  await page.getByTestId("parsed-chips").filter({ hasText: "3 days" }).waitFor();
+  await page.getByTestId("wizard-next").click();
+  await page.getByTestId("creating").waitFor();
+  await page.getByTestId("proceed").click({ timeout: 15000 });
   await page.locator('.tab[aria-current="page"][data-testid="tab-itinerary"]').waitFor();
   await raiseItinerary(page);
   await page.getByTestId("itinerary").waitFor();

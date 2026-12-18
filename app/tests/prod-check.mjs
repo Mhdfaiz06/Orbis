@@ -45,7 +45,7 @@ try {
     assert.match(await page.title(), /Orbis/i, "console at /console/");
 
     await page.goto(`${backend.base}/`);
-    await page.getByTestId("plan-submit").waitFor();
+    await page.getByTestId("launch").waitFor(); // spec 15: the Launch page is the first screen
     const controlled = await page.evaluate(async () => {
       const reg = await navigator.serviceWorker.ready;
       return !!reg.active;

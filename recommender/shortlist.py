@@ -8,7 +8,8 @@ from typing import Optional
 from datetime import date, datetime, timedelta
 
 from .canned import _category_score, _interest_score, _interest_tokens
-from .gem import (
+from .gem import (  # noqa: I001
+    _baseline_once,
     month_baseline_hazard,
     _lookup_signal,
     load_gem_config,
@@ -118,6 +119,8 @@ def wants_worship(user_preferences: dict) -> bool:
 
 
 def _minutes(hhmm: str) -> int:
+    if hhmm == "24:00":  # "open until midnight" in place facts (places/planning_facts.py)
+        return 24 * 60
     t = datetime.strptime(hhmm, "%H:%M")
     return t.hour * 60 + t.minute
 
@@ -247,6 +250,40 @@ def _same_place(a: dict, b: dict) -> bool:
     )
 
 
+class _SamePlaceIndex:
+    """`_same_place` against many places without comparing every pair (a district has thousands of places): exact
+    normalised names in one map, word prefixes in another; the distance rule is the same."""
+
+    def __init__(self) -> None:
+        self.exact: dict[str, list[dict]] = {}
+        self.prefix: dict[str, list[tuple[str, dict]]] = {}
+
+    def add(self, poi: dict) -> None:
+        name = normalise_name(poi["name"])
+        self.exact.setdefault(name, []).append(poi)
+        words = name.split(" ")
+        for i in range(1, len(words)):
+            self.prefix.setdefault(" ".join(words[:i]), []).append((name, poi))
+
+    def matches(self, poi: dict) -> bool:
+        name = normalise_name(poi["name"])
+        if name in self.exact:
+            return True
+        here = (poi["latitude"], poi["longitude"])
+        # a kept name that starts with this one plus a space
+        for longer, other in self.prefix.get(name, ()):
+            if longer.startswith(name + " ") and haversine_km(here, (other["latitude"], other["longitude"])) <= SHORTLIST_SAME_NAME_RADIUS_KM:
+                return True
+        # a kept name that this one starts with
+        words = name.split(" ")
+        for i in range(1, len(words)):
+            shorter = " ".join(words[:i])
+            for other in self.exact.get(shorter, ()):
+                if haversine_km(here, (other["latitude"], other["longitude"])) <= SHORTLIST_SAME_NAME_RADIUS_KM:
+                    return True
+        return False
+
+
 def build_shortlist(
     user_preferences: dict,
     pois: list[dict],
@@ -295,7 +332,7 @@ def build_shortlist(
             learned_row=learned,
             month=month,
             config=cfg,
-            baseline_hazard=month_baseline_hazard(signal_index, month),
+            baseline_hazard=_baseline_once(signal_index, month),
         )
         gem_scores[pid] = evaluated["gem_score"]
         facts_by_id[pid] = evaluated["facts"]
@@ -339,15 +376,18 @@ def build_shortlist(
     scored.sort(key=lambda item: (-item[0], item[1]))
 
     kept: list[tuple[float, str, dict, int, int]] = []
+    seen = _SamePlaceIndex()
+
+    for poi in must:
+        seen.add(poi)
 
     for item in scored:
-        if any(_same_place(item[2], other) for other in must) or any(
-            _same_place(item[2], other[2]) for other in kept
-        ):
+        if seen.matches(item[2]):
             dropped["same_name"] += 1
             continue
 
         kept.append(item)
+        seen.add(item[2])
 
     selected: list[dict] = list(must)
     per_category: dict[str, int] = {}

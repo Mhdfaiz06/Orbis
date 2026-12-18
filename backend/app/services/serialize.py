@@ -134,6 +134,10 @@ def request_to_dict(request: TripRequest) -> dict:
         "weather_condition": request.weather_condition.value,
         "weather_windows": [[_t(a), _t(b), c.value] for a, b, c in request.weather_windows],
         "not_before": request.not_before.isoformat() if request.not_before else None,
+        # spec 16 profile (absent in older stored plans)
+        "day_windows": {d.isoformat(): [[_t(a), _t(b)] for a, b in ws] for d, ws in request.day_windows.items()},
+        "max_visits_per_day": request.max_visits_per_day,
+        "buffer_minutes": request.buffer_minutes,
     }
 
 
@@ -160,6 +164,10 @@ def request_from_dict(data: dict) -> TripRequest:
         weather_condition=WeatherCondition(data["weather_condition"]),
         weather_windows=[(_pt(a), _pt(b), WeatherCondition(c)) for a, b, c in data.get("weather_windows", [])],
         not_before=datetime.fromisoformat(data["not_before"]) if data.get("not_before") else None,
+        day_windows={date.fromisoformat(d): [(_pt(a), _pt(b)) for a, b in ws]
+                     for d, ws in (data.get("day_windows") or {}).items()},
+        max_visits_per_day=data.get("max_visits_per_day"),
+        buffer_minutes=data.get("buffer_minutes", 0),
     )
 
 

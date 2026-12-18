@@ -16,11 +16,52 @@ class StartIn(BaseModel):
     lon: float = Field(ge=-180, le=180)
 
 
+class MembersIn(BaseModel):
+    adults: int = Field(default=1, ge=1, le=30)
+    elders: int = Field(default=0, ge=0, le=30)
+    children: int = Field(default=0, ge=0, le=30)
+    infants: int = Field(default=0, ge=0, le=30)
+
+
+class WindowIn(BaseModel):
+    start: str = Field(pattern=HHMM)
+    end: str = Field(pattern=HHMM)
+
+
+class DayWindowsIn(BaseModel):
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    windows: list[WindowIn] = Field(min_length=1, max_length=3)
+
+
+class InterestWeightIn(BaseModel):
+    key: str = Field(pattern=r"^[a-z_]+$")
+    weight: int = Field(ge=1, le=100)
+
+
+class NeedsIn(BaseModel):
+    step_free: bool = False
+    pet: bool = False
+
+
+class ProfileIn(BaseModel):
+    """Spec 16 section 2: optional; every field changes the plan (see scheduling/profile.py)."""
+
+    members: Optional[MembersIn] = None
+    group_type: Optional[Literal["solo", "couple", "family", "friends", "seniors", "colleagues"]] = None
+    districts: list[str] = Field(default_factory=list, max_length=14)
+    day_windows: list[DayWindowsIn] = Field(default_factory=list, max_length=14)
+    interests: list[InterestWeightIn] = Field(default_factory=list, max_length=14)
+    pace: Literal["fast", "moderate", "relaxed"] = "moderate"
+    crowd_policy: Literal["avoid", "quiet_times", "ignore"] = "quiet_times"
+    needs: NeedsIn = Field(default_factory=NeedsIn)
+
+
 class PlanRequest(BaseModel):
     preferences: UserPreferences
     region: str = Field(default="munnar", pattern=r"^[a-z0-9_]+$")
     start: Optional[StartIn] = None
     include_lunch: bool = True
+    profile: Optional[ProfileIn] = None
 
 
 class VisitOut(BaseModel):
@@ -52,6 +93,8 @@ class VisitOut(BaseModel):
     notes: Optional[str] = None
     # spec 11: the place facts the plan used for this stop (hours, status, rating with source and fetched_at)
     place_data: Optional[dict] = None
+    # spec 16: why this stop, from the facts that chose it (at most 4, most important first)
+    reasons: list[dict] = Field(default_factory=list)
 
 
 class DayTotals(BaseModel):
@@ -134,6 +177,8 @@ class DayOut(BaseModel):
     totals: DayTotals
     route: Optional[RouteOut] = None
     breaks: list[BreakOut] = Field(default_factory=list)
+    # spec 16: the traveller's availability windows that day (one window = the daily start-end)
+    windows: list[dict] = Field(default_factory=list)
 
 
 class StartOut(BaseModel):
@@ -166,6 +211,9 @@ class ItineraryOut(BaseModel):
     trip_code: Optional[str] = None
     source: Optional[str] = None
     summary: Optional[str] = None
+    # spec 16: the profile the plan was made with, and the plan's real split of stops per interest
+    profile: Optional[dict] = None
+    mix: list[dict] = Field(default_factory=list)
 
 
 class RecommendationOut(BaseModel):
@@ -257,7 +305,7 @@ class TraceIn(BaseModel):
 EditOp = Literal[
     "remove_stop", "insert_stop", "move_stop", "reorder_day", "set_duration", "set_lock", "set_note",
     "mark_status", "optimise_day", "swap_days", "shift_dates", "set_pace", "regenerate_day", "set_start",
-    "replan_from_here",
+    "replan_from_here", "set_stay", "set_arrival",
 ]
 RemovalReason = Literal["not_interested", "too_far", "too_expensive", "been_there", "too_crowded", "other"]
 
@@ -284,6 +332,8 @@ class EditRequest(BaseModel):
     to_index: Optional[int] = Field(default=None, ge=0)
     order: Optional[list[str]] = None
     minutes: Optional[int] = Field(default=None, ge=1, le=600)
+    # set_arrival (spec 16): the new arrival time of `poi_id` on `day`
+    arrival: Optional[str] = Field(default=None, pattern=HHMM)
     locked: Optional[bool] = None
     note: Optional[str] = Field(default=None, max_length=500)
     status: Optional[Literal["completed", "skipped", "planned"]] = None
@@ -320,6 +370,8 @@ class ViolationOut(BaseModel):
     minutes_over: Optional[int] = None
     message: str
     fixes: list[str] = Field(default_factory=list)
+    # set_arrival: the nearest arrival that works (spec 15 "nearest valid fix")
+    suggested_arrival: Optional[str] = None
 
 
 class SuggestionSlotOut(BaseModel):

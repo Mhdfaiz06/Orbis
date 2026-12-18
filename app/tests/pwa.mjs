@@ -98,9 +98,9 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
 
   await step("backend serves the production app at /, no console errors", async () => {
-    const response = await page.goto(`${BASE}/`);
+    const response = await page.goto(`${BASE}/`); // spec 15: the Launch page
     assert.equal(response?.status(), 200);
-    await page.getByTestId("tab-plan").waitFor();
+    await page.getByTestId("launch").waitFor();
     assert.deepEqual(errors, []);
   });
 
@@ -128,8 +128,8 @@ try {
 
   await step("shell is precached; no /api, /console or /health answer is in any cache", async () => {
     await page.reload(); // a controlled load: every /api call now passes the service worker
-    await page.getByTestId("tab-plan").waitFor();
-    await page.getByTestId("tab-more").click();
+    await page.getByTestId("launch").waitFor();
+    await page.evaluate(() => (window.location.hash = "#/more")); // the map home's More section
     await page.getByTestId("permissions").waitFor();
     const apiStatus = await page.evaluate(async () => (await fetch("/api/capabilities")).status);
     assert.equal(apiStatus, 200, "capabilities reached the network");

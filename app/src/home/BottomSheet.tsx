@@ -20,7 +20,7 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
   const [vh, setVh] = useState(() => window.innerHeight);
   const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
   const [drag, setDrag] = useState<number | null>(null);
-  const start = useRef<{ y: number; h: number; t: number; lastY: number; lastT: number } | null>(null);
+  const start = useRef<{ y: number; h: number; t: number; lastY: number; lastT: number; onHandle: boolean } | null>(null);
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
     if ((e.target as HTMLElement).closest("button:not(.sheet-handle), a, input, select, textarea")) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const now = performance.now();
-    start.current = { y: e.clientY, h: height, t: now, lastY: e.clientY, lastT: now };
+    start.current = { y: e.clientY, h: height, t: now, lastY: e.clientY, lastT: now, onHandle: !!(e.target as HTMLElement).closest(".sheet-handle") };
   };
   const move = (e: React.PointerEvent) => {
     const s = start.current;
@@ -78,6 +78,9 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
   const up = (e: React.PointerEvent) => {
     const s = start.current;
     start.current = null;
+    // with the pointer captured by the grip, the click lands on the grip, not on the handle: a tap on the handle
+    // (no drag) steps the sheet here
+    if (s && drag === null && s.onHandle && e.type === "pointerup") onSnap(nextSnap(snap));
     if (!s || drag === null) return;
     const dt = Math.max(1, performance.now() - s.t);
     const velocity = (e.clientY - s.y) / dt;
@@ -106,7 +109,7 @@ export default function BottomSheet({ snap, onSnap, summary, children, onCovered
           type="button"
           className="sheet-handle"
           aria-label={snap === "full" ? "Make the panel smaller" : "Make the panel bigger"}
-          onClick={() => drag === null && onSnap(nextSnap(snap))}
+          onClick={(e) => e.detail === 0 && drag === null && onSnap(nextSnap(snap)) /* keyboard; taps are handled on pointerup */}
           onKeyDown={key}
           data-testid="sheet-handle"
         >

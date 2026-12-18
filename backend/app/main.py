@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from agentic_ai.app.routes import router as agent_router
 
+from .api.regions import router as regions_router
 from .api.discover import router as discover_router
 from .api.places_v3 import router as places_v3_router
 from .api.providers import router as providers_router
@@ -228,6 +229,7 @@ def create_app() -> FastAPI:
                        expose_headers=["X-Trace-Id"])
     app.add_middleware(TraceMiddleware)
     app.include_router(router)
+    app.include_router(regions_router)
     app.include_router(discover_router)
     app.include_router(capabilities_router)
     app.include_router(monitor_router)
