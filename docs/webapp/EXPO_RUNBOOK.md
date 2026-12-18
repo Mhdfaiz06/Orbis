@@ -36,3 +36,10 @@ Rebuild any of them: `python scripts/ingest_districts.py --only <district>` (res
 
 ## 5. Known limits to say out loud
 One district per trip; place data from OpenStreetMap (mostly worship sites, few opening hours); crowd data estimated by kind of place; a day can come out thin with very narrow choices (the plan says so).
+
+## 6. Public https address (installable PWA) - Tailscale Funnel
+Quick tunnels (trycloudflare) stopped publishing addresses on 18-19 Dec, so the https route is Tailscale Funnel.
+- Phone: `https://faizideapad.tail86dd42.ts.net/` (stable name; Add to Home screen installs the PWA). Hotspot fallback stays `http://<laptop-ip>:8000`.
+- Chain: Funnel (443) -> `scripts/https_proxy.py` on 127.0.0.1:8090 -> backend :8000, and `/simproxy/*` -> simulator :8100. The proxy rewrites only `sim_public_url` in GET /api/mode to `<https origin>/simproxy`, so no backend restart and no change to SIM_PUBLIC_URL (which stays the hotspot address).
+- Start after start-all: `.venv\Scripts\python.exe scripts\https_proxy.py` (own window). Funnel is remembered by Tailscale (`tailscale funnel status`); to turn it on again: `tailscale funnel --bg http://127.0.0.1:8090`; off: `tailscale funnel --https=443 off`.
+- The laptop must stay awake and signed in to Tailscale; the phone needs no Tailscale app.
